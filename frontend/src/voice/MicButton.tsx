@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Loader2, Mic, Square } from 'lucide-react';
+import { Loader2, Mic, MicOff } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/common/UndoToast';
 import { voiceSocket, type VoiceServerMessage } from './voiceSocket';
@@ -22,11 +22,13 @@ import { fetchUserTrips } from '../store/reducers/tripsSlice';
 import { wsClient } from '../services/wsClient';
 import { getScreenPlace, SAVED_PLACES_CHANGED } from './screenPlace';
 import { VoiceLanguageChip } from './VoiceLanguageSelect';
+import { MIC_MSG, micStatusFor, startErrorMessage, type MicStatus } from './micStatus';
 
 // The test transcript panel: only when the build sets VITE_VOICE_TEST_TRANSCRIPT to exactly "true" (default off,
 // also in Docker). A build-time constant, so without the flag the panel is left out of the bundle entirely.
 const SHOW_TEST_PANEL = import.meta.env.VITE_VOICE_TEST_TRANSCRIPT === 'true';
 const REPLY_TIMEOUT_MS = 30_000; // covers STT + TTS: only times out if no "reply" arrives
+const MIC_ERROR_MS = 7_000; // how long a mic / connection problem stays in the status pill
 
 type Phase = 'idle' | 'starting' | 'recording' | 'waiting' | 'speaking';
 
@@ -65,6 +67,10 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   const confirmKindRef = useRef<'confirm' | 'cancel' | null>(null);
   const noteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (noteTimerRef.current) clearTimeout(noteTimerRef.current); }, []);
+  // A mic / connection problem, shown in the status pill next to the mic (not a silent fail).
+  const [micError, setMicError] = useState<string | null>(null);
+  const micErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (micErrorTimerRef.current) clearTimeout(micErrorTimerRef.current); }, []);
 
   const phaseRef = useRef<Phase>('idle');
   const conversationId = useRef(`conv_${newId()}`);
@@ -78,6 +84,12 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     setPhase(p);
   };
 
+  const clearMicError = () => {
+    if (micErrorTimerRef.current) clearTimeout(micErrorTimerRef.current);
+    micErrorTimerRef.current = null;
+    setMicError(null);
+  };
+
   // reason: the technical why (code / status / class names) for the test panel only; users see the message.
   const report = useCallback((message: string, reason?: string) => {
     if (SHOW_TEST_PANEL) {
@@ -87,6 +99,17 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
       showToast({ message, tone: 'error' });
     }
   }, [showToast]);
+
+  // Mic / connection problems: in the status pill by the mic (and in the test panel when it is on).
+  const showMicError = useCallback((message: string, reason?: string) => {
+    if (SHOW_TEST_PANEL) {
+      const text = reason ? `${message} ✖ ${reason}` : message;
+      setEntries((prev) => [{ id: newId(), kind: 'error' as const, text, at: Date.now() }, ...prev].slice(0, 50));
+    }
+    if (micErrorTimerRef.current) clearTimeout(micErrorTimerRef.current);
+    setMicError(message);
+    micErrorTimerRef.current = setTimeout(() => setMicError(null), MIC_ERROR_MS);
+  }, []);
 
   const recorder = useVoiceRecorder({
     onChunk: (chunk) => {
@@ -106,7 +129,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     streamingRef.current = false;
     queuedRef.current = [];
     if (!voiceSocket.stop()) {
-      report('Voice connection lost. Please try again.');
+      showMicError(MIC_MSG.lost);
       setPhaseBoth('idle');
       return;
     }
@@ -115,7 +138,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     clearReplyTimer();
     replyTimerRef.current = setTimeout(() => {
       if (phaseRef.current === 'waiting') {
-        report('No answer from the server. Please try again.');
+        showMicError(MIC_MSG.noAnswer);
         setPhaseBoth('idle');
       }
     }, REPLY_TIMEOUT_MS);
@@ -273,12 +296,12 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           clearReplyTimer();
           streamingRef.current = false;
           recorder.stop();
-          report(msg.code === 4401 ? 'Your login has expired. Please log in again.' : 'Voice connection lost. Please try again.');
+          showMicError(msg.code === 4401 ? 'Your login has expired. Please log in again.' : MIC_MSG.lost);
           setPhaseBoth('idle');
         }
       }
     });
-  }, [report, recorder, handlers, showToast]);
+  }, [report, showMicError, recorder, handlers, showToast]);
 
   // Step 4: the wizard created the trip (Proceed by tap or by voice): the voice draft goes too.
   useEffect(() => {
@@ -344,17 +367,23 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     // Inside the tap, before any await: unlock reply playback (iOS) and stop any playing reply.
     replyPlayer.prime();
     replyPlayer.stop();
+    clearMicError();
     setPhaseBoth('starting');
     queuedRef.current = [];
     streamingRef.current = false;
     // recorder.start() creates the AudioContext synchronously, inside this tap.
     const micReady = recorder.start();
     const socketReady = voiceSocket.ensureOpen();
-    try {
-      await Promise.all([micReady, socketReady]);
-    } catch (err) {
+    // Both settle first, so the message says which one failed (a blocked mic wins: the user has to fix it).
+    let micErr: unknown = null;
+    let socketErr: unknown = null;
+    await Promise.all([
+      micReady.catch((err: unknown) => { micErr = err || new Error(); }),
+      socketReady.catch((err: unknown) => { socketErr = err || new Error(); }),
+    ]);
+    if (micErr || socketErr) {
       await recorder.stop();
-      report((err as Error)?.message || "Couldn't start voice.");
+      showMicError(startErrorMessage(micErr, socketErr), micErr ? 'mic' : 'voice socket');
       setPhaseBoth('idle');
       return;
     }
@@ -364,7 +393,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     void deviceLocation.ensureFresh(); // mic tap: re-read if older than a minute (for the next turn; never blocks)
     if (!voiceSocket.start(conversationId.current, screen, currentTrip?.id ?? null, deviceLoc.reading ?? null, screenPlace)) {
       await recorder.stop();
-      report('Voice connection lost. Please try again.');
+      showMicError(MIC_MSG.lost);
       setPhaseBoth('idle');
       return;
     }
@@ -377,11 +406,13 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   };
 
   const label =
-    phase === 'recording' ? `Stop recording, ${remaining} seconds left`
-    : phase === 'waiting' ? 'Working on it'
-    : phase === 'speaking' ? 'Speaking. Tap to interrupt.'
+    phase === 'recording' ? `Sun raha hoon. Tap to stop, ${remaining} seconds left`
+    : phase === 'waiting' ? 'Soch raha hoon'
+    : phase === 'speaking' ? 'Bol raha hoon. Tap to interrupt.'
     : phase === 'starting' ? 'Starting microphone'
     : 'Start voice input';
+  // The pill next to the mic: what it is doing now, or the last mic / connection problem while idle.
+  const status: MicStatus | null = micStatusFor(phase, remaining) ?? (micError ? { tone: 'error', text: micError } : null);
 
   const inline = inlineTarget !== null;
   // The wizard has no bottom nav: sit above its Proceed button, and above the Confirm card while it shows.
@@ -406,10 +437,13 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
       style={inline ? undefined : { bottom: micBottom }}
     >
       {phase === 'recording' ? (
-        <>
-          <Square className="w-4 h-4 fill-white" aria-hidden="true" />
-          <span className="text-[10px] font-bold leading-none mt-0.5 tabular-nums">{remaining}s</span>
-        </>
+        // Listening: a filled mic (the tap stops it), with the seconds left on the floating button.
+        inline ? <Mic className="size-5 fill-current" aria-hidden="true" /> : (
+          <>
+            <Mic className="size-5 fill-current" aria-hidden="true" />
+            <span className="text-[10px] font-bold leading-none mt-0.5 tabular-nums">{remaining}s</span>
+          </>
+        )
       ) : phase === 'speaking' ? (
         <span className="flex items-center gap-[3px]" aria-hidden="true">
           {[0, 150, 300, 450].map((delay) => (
@@ -417,7 +451,9 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           ))}
         </span>
       ) : phase === 'idle' ? (
-        <Mic className={inline ? 'size-5' : 'size-6'} aria-hidden="true" />
+        micError
+          ? <MicOff className={inline ? 'size-5' : 'size-6'} aria-hidden="true" />
+          : <Mic className={inline ? 'size-5' : 'size-6'} aria-hidden="true" />
       ) : (
         <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
       )}
@@ -449,8 +485,18 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           {noteAttribution && <GoogleMapsAttribution className="block mt-0.5" />}
         </p>
       )}
+      {status && (
+        <MicStatusPill
+          status={status}
+          // Floating mic: left of it (in place of the language chip). Inline mic (Guide, map): top centre of the screen.
+          className={inline ? 'left-1/2 -translate-x-1/2' : ''}
+          style={inline
+            ? { top: 'calc(env(safe-area-inset-top, 0px) + 12px)' }
+            : { right: 'calc(1rem + 3.5rem + 0.5rem)', bottom: `calc(${micBottom} + 0.75rem)` }}
+        />
+      )}
       {/* The voice language (Auto / हिन्दी / English), left of the floating mic; also in More > Voice language. */}
-      {!inline && (
+      {!inline && !status && (
         <VoiceLanguageChip
           className="fixed z-[var(--z-floating)]"
           style={{ right: 'calc(1rem + 3.5rem + 0.5rem)', bottom: `calc(${micBottom} + 0.375rem)` }}
@@ -460,6 +506,42 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     </>
   );
 };
+
+const PILL_TONE: Record<MicStatus['tone'], string> = {
+  starting: 'bg-white text-[#355F58] border-[#D9DEDA] dark:bg-zinc-900 dark:text-emerald-300 dark:border-zinc-700',
+  listening: 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-200 dark:border-rose-800',
+  processing: 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-200 dark:border-amber-800',
+  speaking: 'bg-emerald-50 text-[#355F58] border-emerald-300 dark:bg-emerald-950 dark:text-emerald-200 dark:border-emerald-800',
+  error: 'bg-rose-600 text-white border-rose-700 dark:bg-rose-700 dark:border-rose-500',
+};
+
+/** The mic's state in words (not only a colour): listening / thinking / speaking, or what went wrong. */
+const MicStatusPill: React.FC<{ status: MicStatus; className?: string; style?: React.CSSProperties }> = ({ status, className = '', style }) => (
+  <div
+    role={status.tone === 'error' ? 'alert' : 'status'}
+    aria-live={status.tone === 'error' ? 'assertive' : 'polite'}
+    data-mic-status={status.tone}
+    className={`fixed z-[var(--z-floating)] flex items-center gap-2 px-3 py-1.5 rounded-full border shadow-md text-xs font-semibold max-w-[min(280px,calc(100vw-6rem))] pointer-events-none ${PILL_TONE[status.tone]} ${className}`}
+    style={style}
+  >
+    {status.tone === 'listening' ? (
+      <span className="relative flex size-2.5 shrink-0" aria-hidden="true">
+        <span className="absolute inline-flex size-full rounded-full bg-rose-500 opacity-75 animate-ping motion-reduce:animate-none" />
+        <span className="relative inline-flex size-2.5 rounded-full bg-rose-600 dark:bg-rose-400" />
+      </span>
+    ) : status.tone === 'speaking' ? (
+      <span className="flex items-center gap-[2px] h-3 shrink-0" aria-hidden="true">
+        {/* .voice-wave-bar is unlayered CSS, so the smaller size goes inline (a utility class would lose). */}
+        {[0, 150, 300].map((delay) => <span key={delay} className="voice-wave-bar" style={{ animationDelay: `${delay}ms`, height: 12, width: 2 }} />)}
+      </span>
+    ) : status.tone === 'error' ? (
+      <MicOff className="size-3.5 shrink-0" aria-hidden="true" />
+    ) : (
+      <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+    )}
+    <span className={`${status.tone === 'error' ? '' : 'whitespace-nowrap'} tabular-nums leading-snug`}>{status.text}</span>
+  </div>
+);
 
 /**
  * Only after login. `raised` stacks it above the floating AI button when that one is shown; `place` is "wizard" on

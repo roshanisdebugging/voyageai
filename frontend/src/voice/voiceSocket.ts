@@ -1,5 +1,6 @@
 import { getAuthToken, getWsBaseUrl } from '../config/apiConfig';
 import { getVoiceLanguage } from './voiceLanguage';
+import { MIC_MSG } from './micStatus';
 
 /** Messages from /ws/voice (see backend/voice/messages.py). */
 export type VoiceServerMessage =
@@ -53,6 +54,8 @@ type Listener = (msg: VoiceServerMessage) => void;
 const CLOSE_UNAUTHORIZED = 4401;
 const CLOSE_FORBIDDEN_ORIGIN = 4403;
 const MAX_RECONNECT_DELAY_MS = 10_000;
+/** No "ready" this long after the tap: say the server couldn't be reached instead of spinning forever. */
+const CONNECT_TIMEOUT_MS = 10_000;
 
 /**
  * The voice pipeline's own socket, separate from wsClient's /ws/app.
@@ -87,9 +90,22 @@ class VoiceSocket {
 
     this.readyPromise = new Promise<void>((resolve, reject) => {
       let settled = false;
-      const ws = new WebSocket(getWsBaseUrl('/ws/voice'));
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(getWsBaseUrl('/ws/voice'));
+      } catch {
+        // A malformed URL / blocked scheme (e.g. ws:// from an https page): the next tap tries again.
+        reject(new Error(MIC_MSG.connect));
+        return;
+      }
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
+      const connectTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(MIC_MSG.connect));
+        ws.close(); // onclose clears the socket and schedules the usual reconnect
+      }, CONNECT_TIMEOUT_MS);
 
       ws.onopen = () => {
         // Harmless if the cookie already logged us in.
@@ -106,10 +122,12 @@ class VoiceSocket {
         }
         if (!settled && msg.type === 'ready') {
           settled = true;
+          clearTimeout(connectTimer);
           this.reconnectDelay = 1000;
           resolve();
         } else if (!settled && msg.type === 'error') {
           settled = true;
+          clearTimeout(connectTimer);
           reject(new Error(msg.message));
         }
         this.emit(msg);
@@ -120,9 +138,10 @@ class VoiceSocket {
           this.ws = null;
           this.readyPromise = null;
         }
+        clearTimeout(connectTimer);
         if (!settled) {
           settled = true;
-          reject(new Error(event.code === CLOSE_UNAUTHORIZED ? 'Your login has expired. Please log in again.' : 'Voice connection failed.'));
+          reject(new Error(event.code === CLOSE_UNAUTHORIZED ? 'Your login has expired. Please log in again.' : MIC_MSG.connect));
         }
         this.emit({ type: 'closed', code: event.code });
         const permanent = event.code === CLOSE_UNAUTHORIZED || event.code === CLOSE_FORBIDDEN_ORIGIN;
@@ -130,8 +149,12 @@ class VoiceSocket {
       };
     });
     // Callers handle the rejection; avoid an unhandled-rejection warning for background reconnects.
-    this.readyPromise.catch(() => {});
-    return this.readyPromise;
+    // A failure without a socket (the constructor threw) must not stay cached, or every later tap fails at once.
+    const pending = this.readyPromise;
+    pending.catch(() => {
+      if (this.readyPromise === pending && !this.ws) this.readyPromise = null;
+    });
+    return pending;
   }
 
   private scheduleReconnect() {

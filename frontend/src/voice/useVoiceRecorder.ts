@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { MIC_MSG, type MicErrorKind } from './micStatus';
 
 export const MAX_RECORDING_MS = 30_000;
 
-export class MicPermissionError extends Error {}
+export class MicPermissionError extends Error {
+  readonly kind: MicErrorKind;
+  constructor(kind: MicErrorKind) {
+    super(MIC_MSG[kind]);
+    this.kind = kind;
+  }
+}
 
 interface Options {
   /** Each 100 ms chunk of 16 kHz, 16-bit mono PCM. */
@@ -69,9 +76,7 @@ export function useVoiceRecorder({ onChunk, onAutoStop }: Options) {
     if (activeRef.current) return;
     // Browsers allow the mic only on https or localhost; on plain http navigator.mediaDevices is missing.
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      throw new MicPermissionError(
-        'Mic ke liye https chahiye. Open this site over https (or on localhost) to use voice.',
-      );
+      throw new MicPermissionError('insecure');
     }
     // Created synchronously inside the tap (user gesture), before any await.
     const ctx = new AudioContext();
@@ -84,10 +89,10 @@ export function useVoiceRecorder({ onChunk, onAutoStop }: Options) {
       await ctx.close().catch(() => {});
       const name = (err as DOMException)?.name;
       if (name === 'NotAllowedError' || name === 'SecurityError') {
-        throw new MicPermissionError('Microphone access is blocked. Allow the mic for this site in your browser settings.');
+        throw new MicPermissionError('denied');
       }
-      if (name === 'NotFoundError') throw new MicPermissionError('No microphone was found on this device.');
-      throw new MicPermissionError("Couldn't start the microphone.");
+      if (name === 'NotFoundError') throw new MicPermissionError('noMic');
+      throw new MicPermissionError('micFailed');
     }
     try {
       await ctx.audioWorklet.addModule('/pcm-worklet.js');
@@ -109,10 +114,10 @@ export function useVoiceRecorder({ onChunk, onAutoStop }: Options) {
       activeRef.current = { ctx, stream, node, source, timer };
       setIsRecording(true);
       setStartedAt(Date.now());
-    } catch (err) {
+    } catch {
       stream.getTracks().forEach((t) => t.stop());
       await ctx.close().catch(() => {});
-      throw err;
+      throw new MicPermissionError('micFailed');
     }
   }, [stop]);
 
