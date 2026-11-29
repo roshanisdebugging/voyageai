@@ -67,8 +67,6 @@ Browsers allow the microphone only on **https** or **localhost**.
 
 `/api/admin/*`, `/metrics` and the API docs are not reachable through the proxy (404).
 
-The voice test transcript panel is off (`VITE_VOICE_TEST_TRANSCRIPT=false`). It is set when the web app is built: isko badalne par `docker compose up -d --build frontend` chalao.
-
 ---
 
 ## 🚀 Overview

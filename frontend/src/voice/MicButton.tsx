@@ -6,7 +6,6 @@ import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/common/UndoToast';
 import { voiceSocket, type VoiceServerMessage } from './voiceSocket';
 import { MAX_RECORDING_MS, useVoiceRecorder } from './useVoiceRecorder';
-import { TestTranscriptPanel, type PanelEntry } from './TestTranscriptPanel';
 import { replyPlayer } from './replyPlayer';
 import { runUiActions, type UiActionHandlers } from './uiActions';
 import { ConfirmCard } from './ConfirmCard';
@@ -24,9 +23,6 @@ import { getScreenPlace, SAVED_PLACES_CHANGED } from './screenPlace';
 import { VoiceLanguageChip } from './VoiceLanguageSelect';
 import { MIC_MSG, micStatusFor, startErrorMessage, type MicStatus } from './micStatus';
 
-// The test transcript panel: only when the build sets VITE_VOICE_TEST_TRANSCRIPT to exactly "true" (default off,
-// also in Docker). A build-time constant, so without the flag the panel is left out of the bundle entirely.
-const SHOW_TEST_PANEL = import.meta.env.VITE_VOICE_TEST_TRANSCRIPT === 'true';
 const REPLY_TIMEOUT_MS = 30_000; // covers STT + TTS: only times out if no "reply" arrives
 const MIC_ERROR_MS = 7_000; // how long a mic / connection problem stays in the status pill
 
@@ -57,7 +53,6 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   }, [trips, currentTrip, setCurrentTripId, setMapFocusTarget, refetchItinerary, fetchPackageData, openSwapAssistant, dispatch]);
   const { showToast } = useToast();
   const [phase, setPhase] = useState<Phase>('idle');
-  const [entries, setEntries] = useState<PanelEntry[]>([]);
   const [remaining, setRemaining] = useState(MAX_RECORDING_MS / 1000);
   const [note, setNote] = useState<string | null>(null);
   const [noteAttribution, setNoteAttribution] = useState<string | null>(null);
@@ -76,7 +71,6 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   const conversationId = useRef(`conv_${newId()}`);
   const streamingRef = useRef(false);          // "start" sent: chunks go straight to the socket
   const queuedRef = useRef<ArrayBuffer[]>([]);  // chunks captured before the socket was ready
-  const stopAtRef = useRef(0);
   const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setPhaseBoth = (p: Phase) => {
@@ -90,22 +84,13 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     setMicError(null);
   };
 
-  // reason: the technical why (code / status / class names) for the test panel only; users see the message.
-  const report = useCallback((message: string, reason?: string) => {
-    if (SHOW_TEST_PANEL) {
-      const text = reason ? `${message} ✖ ${reason}` : message;
-      setEntries((prev) => [{ id: newId(), kind: 'error' as const, text, at: Date.now() }, ...prev].slice(0, 50));
-    } else {
-      showToast({ message, tone: 'error' });
-    }
+  // Users see the message as a toast; the technical why is only in the console (see the "error" handler).
+  const report = useCallback((message: string) => {
+    showToast({ message, tone: 'error' });
   }, [showToast]);
 
-  // Mic / connection problems: in the status pill by the mic (and in the test panel when it is on).
-  const showMicError = useCallback((message: string, reason?: string) => {
-    if (SHOW_TEST_PANEL) {
-      const text = reason ? `${message} ✖ ${reason}` : message;
-      setEntries((prev) => [{ id: newId(), kind: 'error' as const, text, at: Date.now() }, ...prev].slice(0, 50));
-    }
+  // Mic / connection problems: in the status pill by the mic.
+  const showMicError = useCallback((message: string) => {
     if (micErrorTimerRef.current) clearTimeout(micErrorTimerRef.current);
     setMicError(message);
     micErrorTimerRef.current = setTimeout(() => setMicError(null), MIC_ERROR_MS);
@@ -133,7 +118,6 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
       setPhaseBoth('idle');
       return;
     }
-    stopAtRef.current = performance.now();
     setPhaseBoth('waiting');
     clearReplyTimer();
     replyTimerRef.current = setTimeout(() => {
@@ -206,28 +190,9 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     return voiceSocket.onMessage((msg: VoiceServerMessage) => {
       if (msg.type === 'transcript') {
         // The turn continues: the reply (step 1b) follows. The reply timer keeps running.
-        const roundTripMs = stopAtRef.current ? Math.round(performance.now() - stopAtRef.current) : undefined;
-        setEntries((prev) => [{
-          id: msg.turn_id,
-          kind: 'transcript' as const,
-          text: msg.text,
-          language: msg.language,
-          durationMs: msg.duration_ms,
-          sttMs: msg.latency_ms,
-          roundTripMs,
-          truncated: msg.truncated,
-          at: Date.now(),
-        }, ...prev].slice(0, 50));
       } else if (msg.type === 'reply') {
         clearReplyTimer();
         const turnId = msg.turn_id;
-        const update = (patch: Partial<PanelEntry>) =>
-          setEntries((prev) => prev.map((e) => (e.id === turnId ? { ...e, ...patch } : e)));
-        const navTo = (msg.ui_actions || []).find((a) => a.type === 'navigate')?.to;
-        update({
-          replyText: msg.reply_text, ttsMs: msg.tts_ms, action: msg.action, llmMs: msg.llm_ms, navTo,
-          errorCode: msg.error_code, errorDetail: msg.error_detail, ttsError: msg.tts_error,
-        });
         // Why a turn failed (LLM / tool / Sarvam): the reason is in the console, not just "error".
         if (msg.action === 'error' || msg.tts_error) {
           console.error('[voice] turn failed', {
@@ -255,9 +220,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
         }
         setPhaseBoth('speaking');
         replyPlayer
-          .play(msg.reply_audio_base64, msg.mime, () => {
-            if (stopAtRef.current) update({ totalMs: Math.round(performance.now() - stopAtRef.current) });
-          })
+          .play(msg.reply_audio_base64, msg.mime)
           .catch(() => report("Couldn't play the reply."))
           .finally(() => {
             if (phaseRef.current === 'speaking') setPhaseBoth('idle');
@@ -279,13 +242,12 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
         }
       } else if (msg.type === 'error') {
         console.error('[voice] error', { code: msg.code, message: msg.message, detail: msg.detail, turnId: msg.turn_id });
-        const reason = msg.detail ? `${msg.code}: ${msg.detail}` : msg.code;
         if (msg.code === 'tts_failed') {
-          report(msg.message, reason); // the turn itself worked; the state was already handled by "reply"
+          report(msg.message); // the turn itself worked; the state was already handled by "reply"
           return;
         }
         clearReplyTimer();
-        report(msg.message, reason);
+        report(msg.message);
         if (phaseRef.current === 'recording') {
           streamingRef.current = false;
           recorder.stop();
@@ -383,7 +345,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     ]);
     if (micErr || socketErr) {
       await recorder.stop();
-      showMicError(startErrorMessage(micErr, socketErr), micErr ? 'mic' : 'voice socket');
+      showMicError(startErrorMessage(micErr, socketErr));
       setPhaseBoth('idle');
       return;
     }
@@ -462,7 +424,6 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
 
   return (
     <>
-      {SHOW_TEST_PANEL && <TestTranscriptPanel entries={entries} onClear={() => setEntries([])} />}
       {confirmCard && (
         <ConfirmCard
           summary={confirmCard.summary}
