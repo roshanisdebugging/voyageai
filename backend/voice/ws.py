@@ -3,7 +3,9 @@
 
 Login: the `voyageai_session` cookie, or, when the browser doesn't send it, a first text
 message {"type":"auth","token":"..."} within 5 seconds. Tokens are never read from the URL.
-A browser Origin that isn't in ALLOWED_ORIGINS is refused, so another site can't ride the cookie.
+A browser Origin is accepted when it is in ALLOWED_ORIGINS or is the very address the socket was opened on
+(Origin host == Host header: the same-origin Docker build behind a tunnel such as ngrok, whose URL changes).
+Any other site is refused, so it can't ride the cookie (a page can't set Origin or Host on a WebSocket).
 
 Per connection: one recording at a time, 30 s / 960 KB per recording (cut, then transcribed).
 Per user: 15 recordings a minute and 100 a day (Redis, fails closed).
@@ -31,6 +33,24 @@ RATE_PER_DAY = 100
 
 CLOSE_UNAUTHORIZED = 4401
 CLOSE_FORBIDDEN_ORIGIN = 4403
+
+
+def is_same_origin(origin: Optional[str], host: Optional[str]) -> bool:
+    """True when the browser's Origin names the same host[:port] the socket was opened on."""
+    if not origin or not host:
+        return False
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(origin.strip())
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return False
+    default_port = ":443" if parts.scheme == "https" else ":80"
+    def _norm(netloc: str) -> str:
+        netloc = netloc.strip().lower()
+        return netloc[: -len(default_port)] if netloc.endswith(default_port) else netloc
+    return _norm(parts.netloc) == _norm(host)
 
 
 @dataclass
@@ -352,7 +372,8 @@ def mount_voice(app: FastAPI, origin_allowed: Callable[[Optional[str]], bool]) -
     @app.websocket("/ws/voice")
     async def voice_socket(websocket: WebSocket):
         origin = websocket.headers.get("origin")
-        if origin and not origin_allowed(origin):
+        if origin and not (origin_allowed(origin) or is_same_origin(origin, websocket.headers.get("host"))):
+            logger.warning("voice socket refused: origin not allowed (set PUBLIC_URL or ALLOWED_ORIGINS)")
             await websocket.close(code=CLOSE_FORBIDDEN_ORIGIN)
             return
         await websocket.accept()

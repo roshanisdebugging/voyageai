@@ -141,7 +141,11 @@ class VoiceSocket {
         clearTimeout(connectTimer);
         if (!settled) {
           settled = true;
-          reject(new Error(event.code === CLOSE_UNAUTHORIZED ? 'Your login has expired. Please log in again.' : MIC_MSG.connect));
+          reject(new Error(
+            event.code === CLOSE_UNAUTHORIZED ? 'Your login has expired. Please log in again.'
+              : event.code === CLOSE_FORBIDDEN_ORIGIN ? MIC_MSG.origin
+                : MIC_MSG.connect,
+          ));
         }
         this.emit({ type: 'closed', code: event.code });
         const permanent = event.code === CLOSE_UNAUTHORIZED || event.code === CLOSE_FORBIDDEN_ORIGIN;

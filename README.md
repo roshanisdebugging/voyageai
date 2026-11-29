@@ -61,7 +61,9 @@ Browsers allow the microphone only on **https** or **localhost**.
 3. Give it https, using one of:
    - **A domain:** put a TLS proxy (Caddy, nginx + certbot, a load balancer) in front of `PUBLIC_PORT`, and set `PROXY_HOPS=2`.
    - **A Cloudflare tunnel:** `cloudflared tunnel --url http://localhost:8080` (or a named tunnel to `PUBLIC_PORT`). Set `PUBLIC_URL` to the tunnel's https address and `PROXY_HOPS=2`, then `docker compose up -d` again.
-4. Logs: `docker compose logs -f backend worker`. Status: `docker compose ps`. Update: `git pull && docker compose up -d --build`.
+   - **ngrok:** `ngrok http 8080` (the same port as `PUBLIC_PORT`), then open the `https://….ngrok-free.app` address it prints. The frontend and the backend are both behind it, so there's no URL to put into the frontend. Voice works on the tunnel address without setting `PUBLIC_URL`, because the backend accepts a voice socket from the same address it was opened on. Set `PROXY_HOPS=2` and run `docker compose up -d`. Don't use `--host-header=rewrite`: voice needs the original host. Free ngrok shows a warning page the first time; click "Visit Site".
+4. If the mic says "Voice is address se allowed nahi hai", the page's address isn't allowed: put it in `PUBLIC_URL` (or `ALLOWED_ORIGINS`) and run `docker compose up -d` again.
+5. Logs: `docker compose logs -f backend worker`. Status: `docker compose ps`. Update: `git pull && docker compose up -d --build`.
 
 `/api/admin/*`, `/metrics` and the API docs are not reachable through the proxy (404).
 

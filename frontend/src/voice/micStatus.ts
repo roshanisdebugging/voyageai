@@ -12,6 +12,7 @@ export const MIC_MSG = {
   noMic: 'Is device par mic nahi mila.',
   micFailed: 'Mic shuru nahi ho paya. Dobara try karein.',
   connect: 'Voice server se connect nahi ho paya. Dobara try karein.',
+  origin: 'Voice is address se allowed nahi hai. Server ke PUBLIC_URL mein yeh address daalein.',
   lost: 'Voice server se connection toot gaya. Dobara try karein.',
   noAnswer: 'Server se jawab nahi aaya. Dobara try karein.',
 } as const;
