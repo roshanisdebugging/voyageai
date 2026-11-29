@@ -7,8 +7,9 @@
 # features without a key say "key not set". Everything else has a default here, so .env needs only keys.
 # The database is always the compose Postgres below: a DATABASE_URL in .env (e.g. Neon) is never used.
 
-x-backend-env: &backend-env
+x-backend-env:
   # ---- fixed: this stack's own services (never what .env says)
+  &backend-env
   DATABASE_URL: ${APP_DATABASE_URL:-postgresql://${POSTGRES_USER:-voyage}:${POSTGRES_PASSWORD:-voyage}@postgres:5432/${POSTGRES_DB:-voyage}}
   REDIS_HOST: redis
   REDIS_PORT: "6379"
@@ -49,7 +50,7 @@ x-backend: &backend
       required: false
   environment: *backend-env
   restart: unless-stopped
-  networks: [voyage]
+  networks: [ voyage ]
 
 services:
   postgres:
@@ -59,37 +60,39 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-voyage}
       POSTGRES_DB: ${POSTGRES_DB:-voyage}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - /home/pi/Desktop/projects/voyageai/volume:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
       interval: 5s
       timeout: 5s
       retries: 20
     restart: unless-stopped
-    networks: [voyage]
+    networks: [ voyage ]
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
+    command: [ "redis-server", "--appendonly", "yes" ]
     volumes:
-      - redisdata:/data
+      - /home/pi/Desktop/projects/voyageai/redis_volume:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
       timeout: 3s
       retries: 20
     restart: unless-stopped
-    networks: [voyage]
+    networks: [ voyage ]
 
   backend:
     <<: *backend
     # tables + demo guard + idempotent seed, then the API (one process; WebSockets need sticky state per socket)
-    command: ["sh", "-c", "python -m scripts.docker_start && exec uvicorn main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=* --ws-ping-interval 20 --ws-ping-timeout 20"]
+    command: [ "sh", "-c", "python -m scripts.docker_start && exec uvicorn main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=* --ws-ping-interval 20 --ws-ping-timeout 20" ]
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      test: [ "CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health" ]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -98,11 +101,11 @@ services:
   worker:
     <<: *backend
     # itinerary generation (and background POI jobs); always running
-    command: ["python", "worker.py"]
+    command: [ "python", "worker.py" ]
     depends_on:
       backend: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "python", "-c", "import redis,sys; sys.exit(0 if redis.Redis(host='redis').exists('voyageai:worker:heartbeat') else 1)"]
+      test: [ "CMD", "python", "-c", "import redis,sys; sys.exit(0 if redis.Redis(host='redis').exists('voyageai:worker:heartbeat') else 1)" ]
       interval: 15s
       timeout: 5s
       retries: 4
@@ -116,15 +119,14 @@ services:
         # same-origin: API and WebSockets use the page's own address (works on localhost, a domain, a tunnel)
         VITE_API_BASE_URL: same-origin
         # the voice test transcript panel: off unless "true" (build-time: docker compose up -d --build frontend)
-        VITE_VOICE_TEST_TRANSCRIPT: ${VITE_VOICE_TEST_TRANSCRIPT:-false}
     image: voyageai-frontend:local
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/" ]
       interval: 10s
       timeout: 3s
       retries: 6
     restart: unless-stopped
-    networks: [voyage]
+    networks: [ voyage ]
 
   proxy:
     image: nginx:1.27-alpine
@@ -136,12 +138,12 @@ services:
       backend: { condition: service_healthy }
       frontend: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/" ]
       interval: 10s
       timeout: 3s
       retries: 6
     restart: unless-stopped
-    networks: [voyage]
+    networks: [ voyage ]
 
 volumes:
   pgdata:
