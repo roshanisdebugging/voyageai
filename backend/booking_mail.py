@@ -46,6 +46,10 @@ def _settings() -> Dict[str, Any]:
            "port": os.getenv("SMTP_PORT", "").strip() or "587",
            "user": os.getenv("SMTP_USER", "").strip(), "password": os.getenv("SMTP_PASSWORD", ""),
            "to": os.getenv("PARTNER_EMAIL", "").strip()}
+    # A public demo (DEMO_MODE=true) never emails the partner: only DEMO_NOTIFY_EMAIL, or nobody when it is unset.
+    demo_to = os.getenv("DEMO_NOTIFY_EMAIL", "").strip()
+    if demo_to or os.getenv("DEMO_MODE", "").strip().lower() == "true":
+        cfg["to"] = demo_to
     try:
         cfg["port"] = int(cfg["port"])
     except ValueError:

@@ -5,6 +5,7 @@ An AI-powered travel planning and itinerary management platform built with a **F
 ---
 
 ## 📌 Table of Contents
+- [Run everything with Docker](#-run-everything-with-docker-one-command)
 - [Overview](#overview)
 - [Key Features](#key-features)
 - [System Architecture](#system-architecture)
@@ -19,6 +20,50 @@ An AI-powered travel planning and itinerary management platform built with a **F
 - [API Reference](#api-reference)
 - [Environment Variables](#environment-variables)
 - [Troubleshooting](#troubleshooting)
+
+---
+
+## 🐳 Run everything with Docker (one command)
+
+The whole app, voice included: Postgres, Redis, the API, the itinerary worker, the web app and an nginx proxy.
+
+```sh
+git clone <this repo> voyageai && cd voyageai
+cp .env.example .env          # then fill in the keys you have (see the comments in the file)
+docker compose up -d
+```
+
+Open **http://localhost:8080**. The first build takes a few minutes. `docker compose ps` shows the services; all of them should become `healthy`.
+
+- **Only one port** is published: `PUBLIC_PORT` (default 8080). Postgres, Redis and the API are reachable only inside Docker.
+- **Keys** come only from `.env` (gitignored). Every other setting has a default in `docker-compose.yml`. A missing key never crashes the app: that feature says "key not set", and the backend log lists missing keys at start (`[KEYS] not set: ...`).
+- **The database** is always the fresh compose Postgres. A `DATABASE_URL` in `.env` (e.g. Neon) is ignored.
+
+### Demo mode (default on)
+
+With `DEMO_MODE=true` the app opens straight into a seeded demo account with a ready sample trip (made-up data), with no login screen. The account is created once at startup (`test@gmail.com` / `test123`, set by `DEMO_USER_EMAIL` / `DEMO_USER_PASSWORD`). The credentials live only in the backend, never in the web app.
+- The demo account has daily limits: `DEMO_TRIPS_PER_DAY` (3), `DEMO_ITINERARY_CALLS_PER_DAY` (5) and `DEMO_VOICE_MINUTES_PER_DAY` (5).
+- Booking requests are only saved (`BOOKING_NOTIFY_ENABLED=false`). If emails are switched on, demo mode sends them only to `DEMO_NOTIFY_EMAIL`, never to the partner.
+- Demo mode refuses to start on an external database unless `ALLOW_DEMO_WITH_EXTERNAL_DB=true`.
+- `DEMO_MODE=false` gives the normal login screen.
+
+### Voice and the microphone
+
+Browsers allow the microphone only on **https** or **localhost**.
+- On `http://localhost:8080` voice works.
+- On a plain `http://<server-ip>:8080` the mic button says "Mic ke liye https chahiye". Put the site behind https (below).
+- Voice uses OpenAI for listening (`OPENAI_API_KEY`) and Sarvam for the spoken reply (`SARVAM_API_KEY`). Both calls go out from the backend container. The language selector (Auto / हिन्दी / English / বাংলা) works the same as outside Docker.
+
+### On a live server
+
+1. Install Docker, then clone, create `.env` and run `docker compose up -d` as above.
+2. In `.env`, set `PUBLIC_URL=https://your.domain` (the address people open; it is allowed for API calls and voice).
+3. Give it https, using one of:
+   - **A domain:** put a TLS proxy (Caddy, nginx + certbot, a load balancer) in front of `PUBLIC_PORT`, and set `PROXY_HOPS=2`.
+   - **A Cloudflare tunnel:** `cloudflared tunnel --url http://localhost:8080` (or a named tunnel to `PUBLIC_PORT`). Set `PUBLIC_URL` to the tunnel's https address and `PROXY_HOPS=2`, then `docker compose up -d` again.
+4. Logs: `docker compose logs -f backend worker`. Status: `docker compose ps`. Update: `git pull && docker compose up -d --build`.
+
+`/api/admin/*`, `/metrics` and the API docs are not reachable through the proxy (404).
 
 ---
 

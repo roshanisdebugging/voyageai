@@ -2,8 +2,11 @@ import type { SessionData, LoginPayload, RegisterPayload, OnboardingUpdatePayloa
 import { wsClient } from '../services/wsClient';
 import { getApiBaseUrl, getAuthHeaders, setAuthToken, getAuthToken } from '../config/apiConfig';
 import { clearPersistedCache } from '../store/cache/persist';
+import { getPublicConfig } from '../config/publicConfig';
 
 let inMemorySession: SessionData | null = null;
+/** Logged out on this page: no automatic demo login until the next page load. */
+let loggedOutThisPage = false;
 
 export const authService = {
   clearSessionCache() {
@@ -196,6 +199,10 @@ export const authService = {
       return cached;
     }
 
+    // Demo mode (the server says so; DEMO_MODE=true in Docker): open the demo account instead of the login screen.
+    const demo = await this.demoLogin();
+    if (demo) return demo;
+
     // No session. Drop only the in-memory session; the caller probes the server and purges the
     // persisted data cache only when the server confirms there is no session (not on an outage).
     inMemorySession = null;
@@ -203,7 +210,28 @@ export const authService = {
     return null;
   },
 
+  /** POST /api/auth/demo-login when the server runs in demo mode. No credentials in the app: the server knows them. */
+  async demoLogin(): Promise<SessionData | null> {
+    if (loggedOutThisPage) return null;
+    try {
+      if (!(await getPublicConfig()).demoMode) return null;
+      const response = await fetch(`${getApiBaseUrl()}/api/auth/demo-login`, {
+        method: 'POST',
+        headers: this.getAuthHeaders(),
+        credentials: 'include',
+      });
+      if (!response.ok) return null;
+      const data: SessionData = await response.json();
+      if (!data?.authUser) return null;
+      this.saveCachedSession(data);
+      return data;
+    } catch {
+      return null;
+    }
+  },
+
   async logout(): Promise<void> {
+    loggedOutThisPage = true;
     const url = `${getApiBaseUrl()}/api/auth/logout`;
     try {
       await fetch(url, {

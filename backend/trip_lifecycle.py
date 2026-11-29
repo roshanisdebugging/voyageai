@@ -6,6 +6,7 @@ create_trip_for_user, so validation, limits and queueing behave the same way.
 The voice agent's create_trip tool must call it too.
 """
 import json
+import os
 import unicodedata
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -274,6 +275,13 @@ def _build_from_card_now(db: Session, trip: TripModel, card_id: str, total_days:
     return True
 
 
+def _itinerary_key_set() -> bool:
+    """An itinerary needs OpenAI or Groq (AI_PROVIDER=mock needs neither). Names only, never the values."""
+    if (os.getenv("AI_PROVIDER") or "").strip().lower() == "mock":
+        return True
+    return bool((os.getenv("OPENAI_API_KEY") or "").strip() or (os.getenv("GROQ_API_KEY") or "").strip())
+
+
 def create_trip_for_user(
     db: Session,
     auth_user: AuthUser,
@@ -301,6 +309,15 @@ def create_trip_for_user(
 
     destination = _parse_place(trip_data.get("destination"), "Destination")
     dest_name = destination["name"].strip()
+
+    if not _itinerary_key_set():
+        raise TripValidationError("AI key not set on the server (OPENAI_API_KEY): itineraries can't be made right now.")
+
+    import demo   # the public demo account's daily trip limit (DEMO_MODE only; anyone else: nothing)
+    try:
+        demo.check("trips", auth_user.id)
+    except demo.DemoLimitError as err:
+        raise TripValidationError(str(err))
 
     origin = _parse_origin(trip_data.get("origin"))
     purpose_type, purpose_text, base_area = _parse_purpose(trip_data, destination)

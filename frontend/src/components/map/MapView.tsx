@@ -116,6 +116,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
 
   // Google map state
   const [mapStatus, setMapStatus] = useState<MapStatus>('loading');
+  const [mapNoKey, setMapNoKey] = useState(false);
   const [mapGen, setMapGen] = useState(0);           // bumps each time a map is (re)created
   const [isVector, setIsVector] = useState(false);   // tilt / 3D only on vector maps (weak GPUs get raster)
   const [mapType, setMapType] = useState<MapTypeKey>('roadmap');
@@ -399,6 +400,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
       } catch (err) {
         if (cancelled) return;
         console.warn('[MAP] map unavailable:', err instanceof MapUnavailableError ? err.code : 'error');
+        setMapNoKey(err instanceof MapUnavailableError && err.code === 'no_key');
         setMapStatus('unavailable');
       }
     })();
@@ -1132,7 +1134,9 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
         <div className="absolute inset-0 z-[1] flex items-center justify-center p-6 pointer-events-none">
           <div className="max-w-xs text-center rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-sm p-5 space-y-2" role="status">
             <MapPinOff className="w-6 h-6 mx-auto text-[color:var(--color-text-secondary)]" aria-hidden="true" />
-            <p className="text-sm font-semibold text-[color:var(--color-text-primary)]">Map isn&apos;t available right now</p>
+            <p className="text-sm font-semibold text-[color:var(--color-text-primary)]">
+              {mapNoKey ? 'Map key not set (GOOGLE_MAPS_BROWSER_KEY on the server)' : 'Map isn’t available right now'}
+            </p>
             <p className="text-xs text-[color:var(--color-text-secondary)]">Search and the places list still work.</p>
           </div>
         </div>

@@ -60,6 +60,8 @@ class ErrorCode:
     UNAVAILABLE = "unavailable"          # limiter/Redis down: fail closed
     TTS_FAILED = "tts_failed"            # the spoken reply couldn't be made (the turn still worked)
     TURN_CRASHED = "turn_crashed"        # an unexpected exception while handling the turn
+    KEY_NOT_SET = "key_not_set"          # the server has no API key for this step (OPENAI_API_KEY / SARVAM_API_KEY)
+    DEMO_LIMIT = "demo_limit"            # the public demo account used up today's voice minutes
 
 
 # Messages the app can show as they are.
@@ -74,6 +76,8 @@ ERROR_MESSAGES = {
     ErrorCode.UNAVAILABLE: "Voice is unavailable right now. Please try again shortly.",
     ErrorCode.TTS_FAILED: "Couldn't play the reply.",
     ErrorCode.TURN_CRASHED: "Something went wrong. Please try again.",
+    ErrorCode.KEY_NOT_SET: "Voice key not set on the server (OPENAI_API_KEY for listening). Ask the admin to add it to .env.",
+    ErrorCode.DEMO_LIMIT: "Demo ki aaj ki voice limit poori ho gayi. Kal phir try kijiye.",
 }
 
 

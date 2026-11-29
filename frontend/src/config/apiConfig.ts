@@ -5,6 +5,9 @@
  * Update VITE_API_URL, VITE_API_BASE_URL and VITE_WS_URL in `.env`, and
  * `DEFAULT_BACKEND_URL` below (used when the env vars are missing).
  * Test mode: everything runs on http://localhost:8000.
+ *
+ * VITE_API_BASE_URL=same-origin (the Docker build): API and WebSockets use the page's own address
+ * (http -> ws://, https -> wss://), so one build works on localhost, a domain and a tunnel alike.
  */
 
 import axios from 'axios';
@@ -18,7 +21,16 @@ export const DEFAULT_BACKEND_URL = 'http://localhost:80';
  * 1. Environment variable (VITE_API_URL or VITE_API_BASE_URL)
  * 2. DEFAULT_BACKEND_URL
  */
+/** True when the build asks for the page's own origin (VITE_API_BASE_URL / VITE_API_URL = "same-origin"). */
+export const isSameOriginBuild = (): boolean =>
+  [import.meta.env.VITE_API_URL, import.meta.env.VITE_API_BASE_URL].some(
+    (v) => typeof v === 'string' && v.trim().toLowerCase() === 'same-origin',
+  );
+
 export const getApiBaseUrl = (): string => {
+  if (isSameOriginBuild() && typeof window !== 'undefined') {
+    return window.location.origin.replace(/\/$/, '');
+  }
   const envUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL;
   if (envUrl && envUrl.trim().length > 0) {
     return envUrl.trim().replace(/\/$/, '');
@@ -31,7 +43,7 @@ export const getApiBaseUrl = (): string => {
  * Returns the WebSocket URL (ws:// or wss://) for any given endpoint path.
  */
 export const getWsBaseUrl = (endpointPath: string = '/ws/app'): string => {
-  const envWsUrl = import.meta.env.VITE_WS_URL || import.meta.env.VITE_WS_BASE_URL;
+  const envWsUrl = isSameOriginBuild() ? '' : import.meta.env.VITE_WS_URL || import.meta.env.VITE_WS_BASE_URL;
   let baseWs = '';
 
   if (envWsUrl && envWsUrl.trim().length > 0) {

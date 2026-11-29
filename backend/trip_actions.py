@@ -135,7 +135,9 @@ def swap_activity(db: Session, user_id: str, trip_id: str, activity_id: Optional
 def regenerate_itinerary(db: Session, user_id: str, trip_id: str) -> Dict[str, Any]:
     """Marks the itinerary GENERATING and queues the job (the worker rebuilds it). Rate limiting is the caller's."""
     from task_queue import enqueue_itinerary_generation
+    import demo
     trip = _owned_trip(db, user_id, trip_id)
+    demo.check("itinerary", user_id, count=False)   # demo account over today's limit -> DemoLimitError (a ValueError)
     trip.itinerary_status = "GENERATING"
     db.commit()
     enqueue_itinerary_generation(trip.id)

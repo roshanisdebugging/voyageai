@@ -31,7 +31,22 @@ try:
 except Exception:
     pass
 
+HEARTBEAT_KEY = "voyageai:worker:heartbeat"   # Docker healthcheck: the key exists while a worker is alive
+
+
+def _heartbeat_loop():
+    """Every 10 s (also during a long itinerary job): refresh the heartbeat key for 30 s."""
+    while running:
+        try:
+            redis_conn.set(HEARTBEAT_KEY, "1", ex=30)
+        except Exception:
+            pass
+        time.sleep(10)
+
+
 def start_worker():
+    import threading
+    threading.Thread(target=_heartbeat_loop, name="worker-heartbeat", daemon=True).start()
     import pilgrimage
     pilgrimage.init_cards()   # checked plans, used for trips made from a card
     logger.info(f"VoyageAI Background Task Worker listening on queue: {TASK_QUEUE_KEY}")

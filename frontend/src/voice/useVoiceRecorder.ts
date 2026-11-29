@@ -67,6 +67,12 @@ export function useVoiceRecorder({ onChunk, onAutoStop }: Options) {
 
   const start = useCallback(async () => {
     if (activeRef.current) return;
+    // Browsers allow the mic only on https or localhost; on plain http navigator.mediaDevices is missing.
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      throw new MicPermissionError(
+        'Mic ke liye https chahiye. Open this site over https (or on localhost) to use voice.',
+      );
+    }
     // Created synchronously inside the tap (user gesture), before any await.
     const ctx = new AudioContext();
     let stream: MediaStream;

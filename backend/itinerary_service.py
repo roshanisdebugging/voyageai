@@ -385,6 +385,9 @@ def process_async_itinerary_generation(trip_id: str, db_session_factory):
         if not cached_base_plan or not is_valid:
             from ai_provider import ai_provider_name, generate_itinerary
             current_provider = ai_provider_name()
+            if current_provider != "mock":
+                import demo   # the demo account's daily model-call limit (raises -> the trip becomes FAILED)
+                demo.check("itinerary", trip.user_id)
             print(f">>> [CACHE MISS] Generating a fresh itinerary for {cache_key} (OpenAI, Groq as backup; "
                   f"often 20-60 s for longer trips)...", flush=True)
             print("[TRIP CREATION STEP 2/3] Invoking AI Provider...", flush=True)

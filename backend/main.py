@@ -3,6 +3,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional, List, Dict, Any, Union
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 import json
 import os
@@ -143,6 +144,8 @@ _DEFAULT_ALLOWED_ORIGINS = [
 ALLOWED_ORIGINS = list(dict.fromkeys(
     _DEFAULT_ALLOWED_ORIGINS
     + [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+    # PUBLIC_URL: the address people open (Docker: http://localhost:8080, or the live domain)
+    + [u.strip().rstrip("/") for u in [os.getenv("PUBLIC_URL", "")] if u.strip()]
 ))
 
 
@@ -560,6 +563,58 @@ async def register(req: RegisterRequest, request: Request, response: Response, d
     except Exception as e:
         log_event(f"❌ Registration Execution Error: {str(e)}")
         raise HTTPException(status_code=400, detail=str(e))
+
+@app.get("/api/health", include_in_schema=False)
+def health():
+    """Docker healthcheck: the database answers a query and Redis answers PING."""
+    from redis_client import redis_conn
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
+        redis_conn.ping()
+    except Exception as err:
+        raise HTTPException(status_code=503, detail=f"not ready: {type(err).__name__}")
+    return {"status": "ok"}
+
+
+@app.get("/api/public-config")
+def public_config():
+    """What the app needs to know before login. Never a secret: the Maps BROWSER key is a public, referrer-locked
+    key served here so it is not baked into the bundle; which features have their keys set (names only)."""
+    import demo
+    return {
+        "demoMode": demo.demo_active(),
+        "mapsBrowserKey": (os.getenv("GOOGLE_MAPS_BROWSER_KEY") or "").strip(),
+        "features": demo.feature_status(),
+    }
+
+
+import demo as _demo  # noqa: E402
+
+if _demo.demo_mode():
+    @app.post("/api/auth/demo-login", dependencies=[Depends(auth_login_limiter)])
+    async def demo_login(request: Request, response: Response, db: Session = Depends(get_db)):
+        """DEMO_MODE only (the route isn't registered otherwise): a session for the seeded demo account."""
+        if not _demo.demo_active():
+            raise HTTPException(status_code=404, detail="Not Found")
+
+        def _open():
+            uid = _demo.demo_user_id(db)
+            if not uid:
+                raise LookupError("demo account missing")
+            token, _ = auth.create_session_record(db, uid)
+            db.commit()
+            user, profile, prefs = auth.get_session_user(db, token)
+            return token, user, profile, prefs
+
+        try:
+            token, auth_user, user_profile, user_prefs = await run_in_threadpool(_open)
+        except LookupError:
+            raise HTTPException(status_code=503, detail="Demo account is not ready yet.")
+        set_session_cookie(response, token, request)
+        await cache_user_session(token, auth_user.id)
+        return {"token": token, "authUser": auth_user, "userProfile": user_profile, "userPreferences": user_prefs}
+
 
 @app.post("/api/auth/login", dependencies=[Depends(auth_login_limiter)])
 async def login(req: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
@@ -3371,6 +3426,10 @@ def regenerate_itinerary(
     db: Session = Depends(get_db)
 ):
     trip = verify_trip_ownership(trip_id, current_user.id, db)
+    try:
+        _demo.check("itinerary", current_user.id, count=False)
+    except _demo.DemoLimitError as err:
+        raise HTTPException(status_code=429, detail=str(err))
 
     trip.itinerary_status = "GENERATING"
     db.commit()

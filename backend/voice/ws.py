@@ -133,9 +133,23 @@ async def _check_rate_limits(user_id: str) -> Optional[str]:
         return m.ErrorCode.UNAVAILABLE
 
 
+def _demo_voice_message(user_id: str, add_seconds: int = 0) -> Optional[str]:
+    """The public demo account's daily voice minutes (DEMO_MODE only): the message when used up, else None.
+    add_seconds > 0 counts a finished recording."""
+    import demo
+    try:
+        demo.check("voice_seconds", user_id, add=add_seconds, count=add_seconds > 0)
+        return None
+    except demo.DemoLimitError as err:
+        return str(err)
+    except Exception:
+        return None
+
+
 async def _process_turn(ws: WebSocket, conn: _Conn, pcm: bytes, ctx: pipeline.TurnContext, stop_at: float) -> None:
     result: Optional[pipeline.TurnResult] = None
     total_ms = 0
+    await run_in_threadpool(_demo_voice_message, conn.user_id, max(1, len(pcm) // 32_000))
     try:
         result = await run_in_threadpool(pipeline.run_turn, pcm, ctx)
         if result.ok:
@@ -158,7 +172,11 @@ async def _process_turn(ws: WebSocket, conn: _Conn, pcm: bytes, ctx: pipeline.Tu
                                     tts_error=result.tts_error if pipeline.tts_failed(result) else None))
             total_ms = int((time.perf_counter() - stop_at) * 1000)  # stop received -> reply sent
             logger.info("[VOICE] turn=%s total_ms=%s action=%s", ctx.turn_id, total_ms, result.action)
-            if result.tts_error and result.tts_error != "tts_disabled":
+            if result.tts_error == "sarvam: no_api_key":     # SARVAM_API_KEY is not set
+                await _send(ws, m.error(m.ErrorCode.KEY_NOT_SET, turn_id=ctx.turn_id, detail="SARVAM_API_KEY",
+                                        message="Voice reply key not set on the server (SARVAM_API_KEY). "
+                                                "The reply is shown as text."))
+            elif result.tts_error and result.tts_error != "tts_disabled":
                 await _send(ws, m.error(m.ErrorCode.TTS_FAILED, turn_id=ctx.turn_id, detail=result.tts_error))
     except Exception as err:
         logger.exception("[VOICE] turn=%s crashed", ctx.turn_id)   # server log: full traceback
@@ -214,6 +232,10 @@ async def _handle_text(ws: WebSocket, conn: _Conn, raw: str) -> bool:
         limited = await _check_rate_limits(conn.user_id)
         if limited:
             await _send(ws, m.error(limited))
+            return True
+        demo_msg = await run_in_threadpool(_demo_voice_message, conn.user_id)
+        if demo_msg:
+            await _send(ws, m.error(m.ErrorCode.DEMO_LIMIT, message=demo_msg))
             return True
         trip = await run_in_threadpool(_resolve_trip, msg.get("trip_id"), conn.user_id)
         screen = str(msg.get("screen") or "")[:200] or None

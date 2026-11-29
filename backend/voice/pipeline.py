@@ -103,8 +103,10 @@ def run_turn(pcm: bytes, ctx: TurnContext) -> TurnResult:
         result = TurnResult(turn_id=ctx.turn_id, ok=False, duration_ms=duration_ms,
                             error_code=ErrorCode.RATE_LIMITED, error_detail=str(err))
     except STTError as err:
+        missing_key = "is not set" in str(err)    # e.g. "OPENAI_API_KEY is not set": say so plainly
         result = TurnResult(turn_id=ctx.turn_id, ok=False, duration_ms=duration_ms,
-                            error_code=ErrorCode.STT_FAILED, error_detail=str(err))
+                            error_code=ErrorCode.KEY_NOT_SET if missing_key else ErrorCode.STT_FAILED,
+                            error_detail=str(err))
     except Exception as err:  # never let a turn crash the socket
         logger.exception("[VOICE] turn=%s speech-to-text crashed", ctx.turn_id)
         result = TurnResult(turn_id=ctx.turn_id, ok=False, duration_ms=duration_ms,

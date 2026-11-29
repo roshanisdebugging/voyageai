@@ -1,55 +1,149 @@
-version: '3.8'
+# VoyageAI: the whole app (voice included) with one command:  docker compose up -d   ->  http://localhost:8080
+#
+# Services: postgres, redis, backend (FastAPI), worker (itineraries; same image), frontend (production build on
+# nginx), proxy (nginx: the ONLY port published on the host, PUBLIC_PORT, default 8080).
+#
+# Keys come ONLY from ./.env (gitignored; copy .env.example and fill it). Without .env everything still starts:
+# features without a key say "key not set". Everything else has a default here, so .env needs only keys.
+# The database is always the compose Postgres below: a DATABASE_URL in .env (e.g. Neon) is never used.
+
+x-backend-env: &backend-env
+  # ---- fixed: this stack's own services (never what .env says)
+  DATABASE_URL: ${APP_DATABASE_URL:-postgresql://${POSTGRES_USER:-voyage}:${POSTGRES_PASSWORD:-voyage}@postgres:5432/${POSTGRES_DB:-voyage}}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_URL: redis://redis:6379/0
+  VOICE_DEBUG_STORE: "false"
+  VOICE_DEBUG_DATABASE_URL: ""
+  PYTHONIOENCODING: utf-8
+  # ---- the address people open, and who may call the API (CORS + WebSocket origin check)
+  PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PUBLIC_PORT:-8080}}
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://127.0.0.1:${PUBLIC_PORT:-8080}}
+  # proxies in front of the backend: 1 = our nginx; 2 = nginx + a tunnel / TLS proxy (cloudflared, a load balancer)
+  TRUSTED_PROXY_HOPS: ${PROXY_HOPS:-1}
+  # ---- demo mode (public link): auto-login into a seeded demo account, strict daily limits
+  DEMO_MODE: ${DEMO_MODE:-true}
+  ALLOW_DEMO_WITH_EXTERNAL_DB: ${ALLOW_DEMO_WITH_EXTERNAL_DB:-false}
+  DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-test@gmail.com}
+  DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-test123}
+  DEMO_TRIPS_PER_DAY: ${DEMO_TRIPS_PER_DAY:-3}
+  DEMO_ITINERARY_CALLS_PER_DAY: ${DEMO_ITINERARY_CALLS_PER_DAY:-5}
+  DEMO_VOICE_MINUTES_PER_DAY: ${DEMO_VOICE_MINUTES_PER_DAY:-5}
+  DEMO_NOTIFY_EMAIL: ${DEMO_NOTIFY_EMAIL:-}
+  # ---- behaviour
+  BOOKING_NOTIFY_ENABLED: ${BOOKING_NOTIFY_ENABLED:-false}
+  AI_PROVIDER: ${AI_PROVIDER:-openai}
+  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+  ITINERARY_MODEL_TIMEOUT_S: ${ITINERARY_MODEL_TIMEOUT_S:-120}
+  VOICE_TTS_ENABLED: ${VOICE_TTS_ENABLED:-true}
+  VOICE_TTS_SPEAKER: ${VOICE_TTS_SPEAKER:-ritu}
+  TRIP_AREA_RADIUS_KM: ${TRIP_AREA_RADIUS_KM:-60}
+
+x-backend: &backend
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+  image: voyageai-backend:local
+  env_file:
+    - path: ./.env
+      required: false
+  environment: *backend-env
+  restart: unless-stopped
+  networks: [voyage]
 
 services:
-  db:
-    image: postgres:15-alpine
-    container_name: cruiser_db
-    restart: always
+  postgres:
+    image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      POSTGRES_DB: ${POSTGRES_DB:-cruiser_db}
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-voyage}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-voyage}
+      POSTGRES_DB: ${POSTGRES_DB:-voyage}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-    networks:
-      - cruiser_net
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    networks: [voyage]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [voyage]
 
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: cruiser_backend
-    restart: always
-    env_file:
-      - ./backend/.env
-    ports:
-      - "5247:8000"
+    <<: *backend
+    # tables + demo guard + idempotent seed, then the API (one process; WebSockets need sticky state per socket)
+    command: ["sh", "-c", "python -m scripts.docker_start && exec uvicorn main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=* --ws-ping-interval 20 --ws-ping-timeout 20"]
     depends_on:
-      - db
-    networks:
-      - cruiser_net
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  worker:
+    <<: *backend
+    # itinerary generation (and background POI jobs); always running
+    command: ["python", "worker.py"]
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import redis,sys; sys.exit(0 if redis.Redis(host='redis').exists('voyageai:worker:heartbeat') else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
-        VITE_GOOGLE_MAPS_BROWSER_KEY: ${VITE_GOOGLE_MAPS_BROWSER_KEY:-}
-    container_name: cruiser_frontend
-    restart: always
+        # same-origin: API and WebSockets use the page's own address (works on localhost, a domain, a tunnel)
+        VITE_API_BASE_URL: same-origin
+    image: voyageai-frontend:local
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+    networks: [voyage]
+
+  proxy:
+    image: nginx:1.27-alpine
     ports:
-      - "5248:80"
+      - "${PUBLIC_PORT:-8080}:80"
+    volumes:
+      - ./deploy/nginx/proxy.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
-      - backend
-    networks:
-      - cruiser_net
+      backend: { condition: service_healthy }
+      frontend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+    networks: [voyage]
 
 volumes:
-  postgres_data:
+  pgdata:
+  redisdata:
 
 networks:
-  cruiser_net:
-    driver: bridge
+  voyage:

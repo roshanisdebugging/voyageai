@@ -39,6 +39,17 @@ UNAVAILABLE = (
     "If you are in immediate danger, contact local emergency services directly."
 )
 OFF_TOPIC = "Main travel, local food, stays aur local assistance mein madad karta hoon. Kahan chalna hai?"
+KEY_NOT_SET = (
+    "AI key not set on the server (OPENAI_API_KEY), so the travel assistant is off. "
+    "If you are in immediate danger, contact local emergency services directly."
+)
+
+
+def _classifier_key_missing() -> bool:
+    """The model-based classifiers need OPENAI_API_KEY or GEMINI_API_KEY; with neither, say so (still refused)."""
+    if os.getenv("COST_GUARD_BACKEND", "openai") == "semantic":
+        return False
+    return not ((os.getenv("OPENAI_API_KEY") or "").strip() or (os.getenv("GEMINI_API_KEY") or "").strip())
 
 
 def corpus_fingerprint(corpus: dict) -> str:
@@ -401,6 +412,8 @@ def get_guard() -> CostGuard:
 
 
 def evaluate_cost_guards(query: str) -> tuple[bool, str, str]:
+    if _classifier_key_missing():           # fail closed, with a plain reason
+        return False, "KEY_NOT_SET", KEY_NOT_SET
     try:
         decision = get_guard().evaluate(query)
     except Exception as exc:
