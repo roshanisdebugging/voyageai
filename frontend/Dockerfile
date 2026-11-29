@@ -8,6 +8,10 @@ WORKDIR /app
 ARG VITE_API_BASE_URL=same-origin
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 ENV VITE_API_URL=$VITE_API_BASE_URL
+# The voice test transcript panel (testing only). Off unless explicitly "true"; build-time, so changing it
+# needs a rebuild: docker compose up -d --build frontend
+ARG VITE_VOICE_TEST_TRANSCRIPT=false
+ENV VITE_VOICE_TEST_TRANSCRIPT=$VITE_VOICE_TEST_TRANSCRIPT
 
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund

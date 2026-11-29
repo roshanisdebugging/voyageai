@@ -115,6 +115,8 @@ services:
       args:
         # same-origin: API and WebSockets use the page's own address (works on localhost, a domain, a tunnel)
         VITE_API_BASE_URL: same-origin
+        # the voice test transcript panel: off unless "true" (build-time: docker compose up -d --build frontend)
+        VITE_VOICE_TEST_TRANSCRIPT: ${VITE_VOICE_TEST_TRANSCRIPT:-false}
     image: voyageai-frontend:local
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]

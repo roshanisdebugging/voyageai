@@ -23,6 +23,8 @@ import { wsClient } from '../services/wsClient';
 import { getScreenPlace, SAVED_PLACES_CHANGED } from './screenPlace';
 import { VoiceLanguageChip } from './VoiceLanguageSelect';
 
+// The test transcript panel: only when the build sets VITE_VOICE_TEST_TRANSCRIPT to exactly "true" (default off,
+// also in Docker). A build-time constant, so without the flag the panel is left out of the bundle entirely.
 const SHOW_TEST_PANEL = import.meta.env.VITE_VOICE_TEST_TRANSCRIPT === 'true';
 const REPLY_TIMEOUT_MS = 30_000; // covers STT + TTS: only times out if no "reply" arrives
 
