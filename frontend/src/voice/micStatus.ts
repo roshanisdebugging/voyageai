@@ -7,14 +7,14 @@ export type MicStatusTone = 'starting' | 'listening' | 'processing' | 'speaking'
 export interface MicStatus { tone: MicStatusTone; text: string }
 
 export const MIC_MSG = {
-  insecure: 'Mic ke liye https chahiye (ya localhost).',
-  denied: 'Mic ki permission do: browser settings mein is site ke liye mic allow karein.',
-  noMic: 'Is device par mic nahi mila.',
-  micFailed: 'Mic shuru nahi ho paya. Dobara try karein.',
-  connect: 'Voice server se connect nahi ho paya. Dobara try karein.',
-  origin: 'Voice is address se allowed nahi hai. Server ke PUBLIC_URL mein yeh address daalein.',
-  lost: 'Voice server se connection toot gaya. Dobara try karein.',
-  noAnswer: 'Server se jawab nahi aaya. Dobara try karein.',
+  insecure: 'The mic needs https (or localhost).',
+  denied: 'Allow mic permission: enable the mic for this site in your browser settings.',
+  noMic: 'No microphone found on this device.',
+  micFailed: "Couldn't start the mic. Please try again.",
+  connect: "Couldn't connect to the voice server. Please try again.",
+  origin: "Voice isn't allowed from this address. Add it to the server's PUBLIC_URL.",
+  lost: 'Lost connection to the voice server. Please try again.',
+  noAnswer: 'No answer from the server. Please try again.',
 } as const;
 
 export type MicErrorKind = 'insecure' | 'denied' | 'noMic' | 'micFailed';
@@ -22,10 +22,10 @@ export type MicErrorKind = 'insecure' | 'denied' | 'noMic' | 'micFailed';
 /** The pill for a phase; null when idle (nothing to show). */
 export function micStatusFor(phase: MicPhase, remainingS: number): MicStatus | null {
   switch (phase) {
-    case 'starting': return { tone: 'starting', text: 'Mic shuru ho raha hai...' };
-    case 'recording': return { tone: 'listening', text: `Sun raha hoon... ${Math.max(0, Math.round(remainingS))}s` };
-    case 'waiting': return { tone: 'processing', text: 'Soch raha hoon...' };
-    case 'speaking': return { tone: 'speaking', text: 'Bol raha hoon...' };
+    case 'starting': return { tone: 'starting', text: 'Processing...' };
+    case 'recording': return { tone: 'listening', text: `Listening... ${Math.max(0, Math.round(remainingS))}s` };
+    case 'waiting': return { tone: 'processing', text: 'Thinking...' };
+    case 'speaking': return { tone: 'speaking', text: 'Speaking...' };
     default: return null;
   }
 }

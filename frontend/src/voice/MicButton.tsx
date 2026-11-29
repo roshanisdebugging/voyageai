@@ -406,9 +406,9 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   };
 
   const label =
-    phase === 'recording' ? `Sun raha hoon. Tap to stop, ${remaining} seconds left`
-    : phase === 'waiting' ? 'Soch raha hoon'
-    : phase === 'speaking' ? 'Bol raha hoon. Tap to interrupt.'
+    phase === 'recording' ? `Listening. Tap to stop, ${remaining} seconds left`
+    : phase === 'waiting' ? 'Thinking'
+    : phase === 'speaking' ? 'Speaking. Tap to interrupt.'
     : phase === 'starting' ? 'Starting microphone'
     : 'Start voice input';
   // The pill next to the mic: what it is doing now, or the last mic / connection problem while idle.
