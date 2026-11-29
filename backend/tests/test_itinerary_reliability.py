@@ -4,7 +4,10 @@ Run from backend/: python -m tests.test_itinerary_reliability
 No real AI call: requests.post inside openai_client is a fake routed by URL (OpenAI / Groq); Gemini is counted
 and must never be called. A throwaway SQLite database holds the trips; the itinerary cache is patched out.
 """
+import contextlib
+import io
 import json
+import time
 import os
 import sys
 import tempfile
@@ -19,7 +22,8 @@ os.environ["OPENAI_API_KEY"] = "test-openai-key-not-real"
 os.environ["GROQ_API_KEY"] = "test-groq-key-not-real"
 os.environ["OPENAI_MODEL"] = "gpt-4.1-mini"
 os.environ["OPENAI_REASONING_EFFORT"] = "low"     # the owner's .env has this; gpt-4.1-mini must still not get it
-for k in ("GROQ_MODEL", "OPENAI_ITINERARY_TIMEOUT_S", "GROQ_ITINERARY_TIMEOUT_S"):
+for k in ("GROQ_MODEL", "OPENAI_ITINERARY_TIMEOUT_S", "GROQ_ITINERARY_TIMEOUT_S", "ITINERARY_MODEL_TIMEOUT_S",
+          "ITINERARY_TOTAL_BUDGET_S"):
     os.environ.pop(k, None)
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -168,7 +172,7 @@ groq_body, groq_timeout = calls[1][1], calls[1][2]
 check("Groq: OpenAI-compatible endpoint, Groq key, JSON mode, temperature 0.2, gpt-oss-120b",
       calls[1][3] == "Bearer test-groq-key-not-real" and groq_body["response_format"] == {"type": "json_object"}
       and groq_body["temperature"] == 0.2 and groq_body["model"] == "openai/gpt-oss-120b", groq_body)
-check("Groq timeout: 10 s connect, 60 s read by default", groq_timeout == (10.0, 60.0), groq_timeout)
+check("Groq timeout: 10 s connect, 120 s read by default", groq_timeout == (10.0, 120.0), groq_timeout)
 check("Groq: explicit output limit 16384 (the default cut a 6-day plan off)",
       groq_body.get("max_completion_tokens") == 16384, groq_body.get("max_completion_tokens"))
 
@@ -237,15 +241,22 @@ good6 = valid_json_for(tid)
 reset(openai=[answer(good6)])
 status, _, provider = run(tid)
 check("6-day trip on OpenAI: READY, provider OPENAI", (status, provider) == ("READY", "OPENAI"))
-check("OpenAI itinerary timeout: 10 s connect, 90 s read by default", calls[0][2] == (10.0, 90.0), calls[0][2])
+check("OpenAI itinerary timeout: 10 s connect, 120 s read by default", calls[0][2] == (10.0, 120.0), calls[0][2])
 os.environ["OPENAI_ITINERARY_TIMEOUT_S"] = "150"
 os.environ["GROQ_ITINERARY_TIMEOUT_S"] = "45"
 check("OPENAI_ITINERARY_TIMEOUT_S / GROQ_ITINERARY_TIMEOUT_S read from env",
       ai_provider.itinerary_openai_timeout() == 150.0 and ai_provider.itinerary_groq_timeout() == 45.0)
 os.environ["OPENAI_ITINERARY_TIMEOUT_S"] = "nonsense"
-check("bad timeout value -> default 90", ai_provider.itinerary_openai_timeout() == 90.0)
+check("bad timeout value -> default 120", ai_provider.itinerary_openai_timeout() == 120.0)
 os.environ.pop("OPENAI_ITINERARY_TIMEOUT_S")
 os.environ.pop("GROQ_ITINERARY_TIMEOUT_S")
+check("Groq itinerary timeout default 120 s too", ai_provider.itinerary_groq_timeout() == 120.0)
+os.environ["ITINERARY_MODEL_TIMEOUT_S"] = "200"
+check("ITINERARY_MODEL_TIMEOUT_S sets both providers",
+      ai_provider.itinerary_openai_timeout() == 200.0 and ai_provider.itinerary_groq_timeout() == 200.0)
+check("total budget default = 4 x model timeout + 60 s", ai_provider.itinerary_total_budget() == 860.0)
+os.environ.pop("ITINERARY_MODEL_TIMEOUT_S")
+check("total budget default with 120 s = 540 s", ai_provider.itinerary_total_budget() == 540.0)
 
 reset(openai=[answer("{}")])
 openai_client.chat_json("x")   # a short non-itinerary call
@@ -279,6 +290,89 @@ reset(openai=[answer("{\"bad\": true}"), answer("{\"bad\": 2}")], groq=[answer(v
 status, _, provider = run(tid)
 check("OpenAI invalid twice -> next step Groq answers, provider GROQ",
       who_called() == ["OPENAI", "OPENAI", "GROQ"] and provider == "GROQ", who_called())
+
+# ---------------------------------------------------------------- 10. a slow model (fake clock, no real waiting)
+class Slow:
+    """The model answers after `delay` seconds. Over the call's read timeout -> ReadTimeout after exactly that
+    timeout (as requests does); else the answer. The fake clock moves by the time waited."""
+    def __init__(self, delay, resp):
+        self.delay, self.resp = delay, resp
+
+
+clock = [1000.0]
+ai_provider._now = lambda: clock[0]
+_plain_post = openai_client.requests.post
+
+
+def slow_post(url, headers=None, json=None, timeout=None, **kw):
+    who = "GROQ" if "api.groq.com" in url else "OPENAI"
+    step = script[who][0] if script[who] else None
+    if isinstance(step, Slow):
+        script[who].pop(0)
+        calls.append((who, dict(json), timeout, ""))
+        read = timeout[1]
+        if step.delay > read:
+            clock[0] += read
+            raise requests.exceptions.ReadTimeout()
+        clock[0] += step.delay
+        return step.resp
+    return _plain_post(url, headers=headers, json=json, timeout=timeout, **kw)
+
+
+openai_client.requests.post = slow_post
+
+tid = make_trip(6)
+reset(openai=[Slow(100, answer(valid_json_for(tid)))])
+status, istatus, provider = run(tid)
+check("slow model 100 s (under 120 s): trip READY from OpenAI, one call",
+      (status, istatus, provider) == ("READY", "READY", "OPENAI") and who_called() == ["OPENAI"], (status, who_called()))
+
+tid = make_trip(6)
+reset(openai=[Slow(130, answer(valid_json_for(tid)))], groq=[answer(valid_json_for(tid))])
+t0 = clock[0]
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    status, istatus, provider = run(tid)
+log = out.getvalue()
+check("slow model 130 s: OpenAI stopped at 120 s (timeout), NOT retried, Groq answers -> READY",
+      (status, istatus, provider) == ("READY", "READY", "GROQ") and who_called() == ["OPENAI", "GROQ"]
+      and int(clock[0] - t0) == 120, (status, who_called(), clock[0] - t0))
+check("the log says 'timeout' for the slow OpenAI call", "OPENAI#1 timeout 120000ms" in log, log[-400:])
+
+tid = make_trip(6)
+reset(openai=[Slow(130, answer("{}"))], groq=[Slow(130, answer("{}"))])
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    status, istatus, provider = run(tid)
+log = out.getvalue()
+check("130 s on both: OpenAI timeout -> Groq timeout -> FAILED (after the fallback), reason 'timeout'",
+      (status, istatus) == ("FAILED", "FAILED") and who_called() == ["OPENAI", "GROQ"]
+      and 'reason="OPENAI: timeout; GROQ: timeout"' in log, (status, who_called(), log[-400:]))
+
+# the total budget: slow invalid answers use it up; the last call's read timeout is cut to the time left
+os.environ["ITINERARY_TOTAL_BUDGET_S"] = "300"
+tid = make_trip(6)
+reset(openai=[Slow(110, answer("{\"bad\": 1}")), Slow(110, answer("{\"bad\": 2}"))],
+      groq=[Slow(200, answer(valid_json_for(tid)))])
+t0 = clock[0]
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    status, istatus, provider = run(tid)
+log = out.getvalue()
+check("total budget 300 s: OpenAI 110 + 110, Groq gets only the 80 s left, then FAILED at 300 s",
+      [c[2][1] for c in calls] == [120.0, 120.0, 80.0] and status == "FAILED" and int(clock[0] - t0) == 300,
+      ([c[2] for c in calls], status, clock[0] - t0))
+os.environ["ITINERARY_TOTAL_BUDGET_S"] = "240"
+tid = make_trip(6)
+reset(openai=[Slow(110, answer("{\"bad\": 1}")), Slow(119, answer("{\"bad\": 2}"))], groq=[answer(valid_json_for(tid))])
+with contextlib.redirect_stdout(io.StringIO()) as out:
+    status, istatus, provider = run(tid)
+check("under 15 s left: Groq is not called at all (budget_exhausted), FAILED",
+      who_called() == ["OPENAI", "OPENAI"] and status == "FAILED" and "budget_exhausted" in out.getvalue(),
+      (who_called(), status, out.getvalue()[-300:]))
+os.environ.pop("ITINERARY_TOTAL_BUDGET_S")
+ai_provider._now = time.monotonic
+openai_client.requests.post = _plain_post
 
 # ---------------------------------------------------------------- 9. the old fallback object can't reach Gemini
 reset(openai=[Resp(500), Resp(500)], groq=[Resp(500)])

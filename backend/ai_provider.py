@@ -1242,15 +1242,52 @@ def _env_seconds(name: str, default: float) -> float:
         return default
 
 
+def itinerary_model_timeout() -> float:
+    """ITINERARY_MODEL_TIMEOUT_S (default 120): read timeout for one itinerary model call (OpenAI or Groq). A 6-day
+    plan is ~4-5k output tokens; gpt-4.1-mini needs well over 30 s for that and sometimes over 90 s.
+    Only itinerary generation uses it: short calls (swap, chat, verification, cost guard), Google and Sarvam keep
+    their own timeouts."""
+    return _env_seconds("ITINERARY_MODEL_TIMEOUT_S", 120.0)
+
+
 def itinerary_openai_timeout() -> float:
-    """OPENAI_ITINERARY_TIMEOUT_S (default 90): read timeout for one OpenAI itinerary call. A 6-day plan is
-    ~4-5k output tokens; gpt-4.1-mini needs well over 30 s for that, which is why 30 s ended in ReadTimeout."""
-    return _env_seconds("OPENAI_ITINERARY_TIMEOUT_S", 90.0)
+    """OPENAI_ITINERARY_TIMEOUT_S if set (an older per-provider override), else ITINERARY_MODEL_TIMEOUT_S."""
+    return _env_seconds("OPENAI_ITINERARY_TIMEOUT_S", itinerary_model_timeout())
 
 
 def itinerary_groq_timeout() -> float:
-    """GROQ_ITINERARY_TIMEOUT_S (default 60)."""
-    return _env_seconds("GROQ_ITINERARY_TIMEOUT_S", 60.0)
+    """GROQ_ITINERARY_TIMEOUT_S if set (an older per-provider override), else ITINERARY_MODEL_TIMEOUT_S."""
+    return _env_seconds("GROQ_ITINERARY_TIMEOUT_S", itinerary_model_timeout())
+
+
+# The whole chain can make up to 4 slow calls (OpenAI, OpenAI correction, Groq, Groq correction); quick retries after
+# a 429 / 5xx / connection error add little. ITINERARY_TOTAL_BUDGET_S (default 4 x the model timeout + 60 s) caps
+# the user's total wait: every call's read timeout is cut to the time left, and no call starts with less than
+# ITINERARY_MIN_CALL_S left (the chain then stops with "budget_exhausted" and the trip becomes FAILED).
+ITINERARY_MIN_CALL_S = 15.0
+
+
+def itinerary_total_budget() -> float:
+    return _env_seconds("ITINERARY_TOTAL_BUDGET_S", 4 * itinerary_model_timeout() + 60.0)
+
+
+class ItineraryBudgetExhausted(RuntimeError):
+    code = "budget_exhausted"
+    status = None
+
+
+# Patched by tests (a fake clock); the real clock otherwise.
+_now = time.monotonic
+
+
+def _read_timeout(provider_timeout: float, deadline: Optional[float]) -> float:
+    """The read timeout for the next call: the provider's, cut to the time left before the deadline."""
+    if deadline is None:
+        return provider_timeout
+    left = deadline - _now()
+    if left < ITINERARY_MIN_CALL_S:
+        raise ItineraryBudgetExhausted(f"itinerary time budget used up ({int(left)} s left)")
+    return min(provider_timeout, left)
 
 
 def _strip_fences(raw_text: str) -> str:
@@ -1260,10 +1297,10 @@ def _strip_fences(raw_text: str) -> str:
     return raw_text
 
 
-def _openai_itinerary_once(prompt: str) -> str:
+def _openai_itinerary_once(prompt: str, deadline: Optional[float] = None) -> str:
     from openai_client import chat_json
-    return _strip_fences(chat_json(prompt, temperature=0.2,
-                                   timeout=(ITINERARY_CONNECT_TIMEOUT_S, itinerary_openai_timeout())))
+    read = _read_timeout(itinerary_openai_timeout(), deadline)
+    return _strip_fences(chat_json(prompt, temperature=0.2, timeout=(ITINERARY_CONNECT_TIMEOUT_S, read)))
 
 
 # Groq's default output limit cut a 6-day plan off (finish_reason "length"; gpt-oss also spends part of it on
@@ -1271,10 +1308,11 @@ def _openai_itinerary_once(prompt: str) -> str:
 GROQ_ITINERARY_MAX_TOKENS = 16384
 
 
-def _groq_itinerary_once(prompt: str) -> str:
+def _groq_itinerary_once(prompt: str, deadline: Optional[float] = None) -> str:
     from openai_client import GROQ_CHAT_URL, chat_json, groq_api_key, groq_model
+    read = _read_timeout(itinerary_groq_timeout(), deadline)
     return _strip_fences(chat_json(prompt, temperature=0.2,
-                                   timeout=(ITINERARY_CONNECT_TIMEOUT_S, itinerary_groq_timeout()),
+                                   timeout=(ITINERARY_CONNECT_TIMEOUT_S, read),
                                    model=groq_model(), url=GROQ_CHAT_URL, api_key=groq_api_key(),
                                    max_completion_tokens=GROQ_ITINERARY_MAX_TOKENS))
 
@@ -1289,8 +1327,14 @@ _FAST_FAILURE_CODES = {"ConnectionError", "ConnectTimeout", "SSLError", "Chunked
 _groq_missing_logged = False
 
 
+_TIMEOUT_CODES = {"ReadTimeout", "Timeout"}
+
+
 def _failure_reason(err: Exception) -> str:
+    """A short reason for the log. A model that did not answer within its read timeout is "timeout"."""
     code = getattr(err, "code", None)
+    if code in _TIMEOUT_CODES or isinstance(err, requests.exceptions.ReadTimeout):
+        return "timeout"
     status = getattr(err, "status", None)
     if status and status != 200:
         return f"http_{status}" + (f"_{code}" if code else "")
@@ -1306,15 +1350,15 @@ def _is_fast_failure(err: Exception) -> bool:
     return status is None and getattr(err, "code", None) in _FAST_FAILURE_CODES
 
 
-def _call_openai(prompt: str, attempts: List[Tuple[str, str, int]]) -> str:
+def _call_openai(prompt: str, attempts: List[Tuple[str, str, int]], deadline: Optional[float] = None) -> str:
     for attempt in range(2):
-        started = time.monotonic()
+        started = _now()
         try:
-            raw = _openai_itinerary_once(prompt)
-            attempts.append(("OPENAI", "ok", int((time.monotonic() - started) * 1000)))
+            raw = _openai_itinerary_once(prompt, deadline)
+            attempts.append(("OPENAI", "ok", int((_now() - started) * 1000)))
             return raw
         except Exception as err:
-            attempts.append(("OPENAI", _failure_reason(err), int((time.monotonic() - started) * 1000)))
+            attempts.append(("OPENAI", _failure_reason(err), int((_now() - started) * 1000)))
             if attempt == 0 and _is_fast_failure(err):
                 _sleep(random.uniform(1.0, 2.0))
                 continue
@@ -1322,16 +1366,16 @@ def _call_openai(prompt: str, attempts: List[Tuple[str, str, int]]) -> str:
     raise RuntimeError("unreachable")  # pragma: no cover
 
 
-def _call_groq(prompt: str, attempts: List[Tuple[str, str, int]]) -> str:
+def _call_groq(prompt: str, attempts: List[Tuple[str, str, int]], deadline: Optional[float] = None) -> str:
     from openai_client import LLMRateLimited
     for attempt in range(2):
-        started = time.monotonic()
+        started = _now()
         try:
-            raw = _groq_itinerary_once(prompt)
-            attempts.append(("GROQ", "ok", int((time.monotonic() - started) * 1000)))
+            raw = _groq_itinerary_once(prompt, deadline)
+            attempts.append(("GROQ", "ok", int((_now() - started) * 1000)))
             return raw
         except Exception as err:
-            attempts.append(("GROQ", _failure_reason(err), int((time.monotonic() - started) * 1000)))
+            attempts.append(("GROQ", _failure_reason(err), int((_now() - started) * 1000)))
             if attempt == 0 and isinstance(err, LLMRateLimited):
                 try:
                     wait = float(err.retry_after) if err.retry_after else None
@@ -1346,8 +1390,9 @@ def _call_groq(prompt: str, attempts: List[Tuple[str, str, int]]) -> str:
 
 def generate_itinerary(prompt: str, validate, correction_prompt) -> Tuple[Any, str]:
     """
-    The itinerary chain: OpenAI (90 s, one retry only for 429/5xx/connection errors), then Groq (60 s, one retry
-    only after a 429 whose retry-after is <= 5 s), then STOP. No Gemini.
+    The itinerary chain: OpenAI (ITINERARY_MODEL_TIMEOUT_S, default 120 s; one retry only for 429/5xx/connection
+    errors, never after a timeout), then Groq (same timeout; one retry only after a 429 whose retry-after is <= 5 s),
+    then STOP. No Gemini. All calls together stay within ITINERARY_TOTAL_BUDGET_S (default 4 x 120 + 60 = 540 s).
     validate(raw_json) -> (parsed, "") when the output passes GeneratedItinerarySchema (and the integrity check),
     else (None, reason). An invalid output is retried once with the same provider (correction_prompt(reason)),
     then the chain moves on. Returns (parsed, "OPENAI" | "GROQ"); raises ItineraryGenerationError.
@@ -1355,14 +1400,15 @@ def generate_itinerary(prompt: str, validate, correction_prompt) -> Tuple[Any, s
     """
     global _groq_missing_logged
     from openai_client import groq_api_key
-    started = time.monotonic()
+    started = _now()
+    deadline = started + itinerary_total_budget()
     attempts: List[Tuple[str, str, int]] = []
     reasons: List[str] = []
 
     def summary(result: str, extra: str) -> None:
         steps = "; ".join(f"{p}#{i + 1} {outcome} {ms}ms" for i, (p, outcome, ms) in
                           enumerate(attempts))
-        print(f"[ITINERARY GEN] result={result} {extra} total_ms={int((time.monotonic() - started) * 1000)} "
+        print(f"[ITINERARY GEN] result={result} {extra} total_ms={int((_now() - started) * 1000)} "
               f"attempts=[{steps}]", flush=True)
 
     for label, call in (("OPENAI", _call_openai), ("GROQ", _call_groq)):
@@ -1374,7 +1420,7 @@ def generate_itinerary(prompt: str, validate, correction_prompt) -> Tuple[Any, s
             reasons.append("GROQ: no key")
             continue
         try:
-            raw = call(prompt, attempts)
+            raw = call(prompt, attempts, deadline)
         except Exception as err:
             reasons.append(f"{label}: {_failure_reason(err)}")
             continue
@@ -1386,7 +1432,7 @@ def generate_itinerary(prompt: str, validate, correction_prompt) -> Tuple[Any, s
         attempts[-1] = (label, "invalid_output", attempts[-1][2])
         print(f"[ITINERARY GEN] {label} output failed validation; retrying once with {label}: {why[:200]}", flush=True)
         try:
-            raw = call(correction_prompt(why), attempts)
+            raw = call(correction_prompt(why), attempts, deadline)
         except Exception as err:
             reasons.append(f"{label}: {_failure_reason(err)}")
             continue
