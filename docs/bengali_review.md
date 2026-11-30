@@ -88,6 +88,7 @@ for Bengali and are not listed. Generated from the source (`voice/*.py`, `bookin
 | `booking_flow.py:CANCELLED` | Okay. | ঠিক আছে। |
 | `booking_flow.py:DONE` | This is a test for now. Nothing was sent. | এখন এটা পরীক্ষামূলক। কিছু পাঠানো হয়নি। |
 | `booking_flow.py:ERRORS[age_invalid]` | Please give an age as a whole number from 0 to 110. | বয়সটা 0 থেকে 110-এর মধ্যে একটা পূর্ণ সংখ্যায় বলুন। |
+| `booking_flow.py:ERRORS[age_mismatch]` | Check and confirm ages that differ from the trip’s adult and child categories. | ট্রিপের বড়দের আর বাচ্চাদের হিসেবের সঙ্গে যে বয়সগুলো মিলছে না, সেগুলো দেখে কনফার্ম করুন। |
 | `booking_flow.py:ERRORS[airline_invalid]` | Please say the airline's name in letters only. | এয়ারলাইনের নামটা শুধু অক্ষরে বলুন। |
 | `booking_flow.py:ERRORS[airline_name_needed]` | Which airline? | কোন এয়ারলাইন? |
 | `booking_flow.py:ERRORS[airline_script]` | Please write the airline's name in English or Hindi. | এয়ারলাইনের নামটা ইংরেজি, হিন্দি বা বাংলায় লিখুন। |
