@@ -515,6 +515,10 @@ def get_current_user_optional(
 def verify_trip_ownership(trip_id: str, user_id: str, db: Session) -> TripModel:
     return require_owned_trip(db, trip_id, user_id)
 
+# LiveKit voice prototype (step 1): POST /api/voice/token. Separate from /ws/voice.
+from livekit_voice.token_route import build_token_router  # noqa: E402
+app.include_router(build_token_router(get_current_user))
+
 
 
 @app.get("/")

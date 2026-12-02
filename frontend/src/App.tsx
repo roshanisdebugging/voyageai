@@ -43,6 +43,8 @@ import { RefreshCw, AlertTriangle } from 'lucide-react';
 const PlaceDetailsPage = React.lazy(() => import('./components/places/PlaceDetailsPage'));
 // DEV ONLY: Google Maps feature probe (/dev/map-lab). Not linked, and dropped from production builds.
 const MapLab = import.meta.env.DEV ? React.lazy(() => import('./dev/MapLab')) : null;
+// DEV ONLY: LiveKit audio-path test (/dev/livekit-test). Not linked, and dropped from production builds.
+const LiveKitTest = import.meta.env.DEV ? React.lazy(() => import('./voice/livekit/LiveKitTestPage')) : null;
 const MapView = React.lazy(() =>
   import('./components/map/MapView').then((mod) => ({ default: mod.MapView }))
 );
@@ -294,6 +296,9 @@ export default function App() {
                   <Routes>
                     {MapLab && (
                       <Route path="/dev/map-lab" element={<React.Suspense fallback={null}><MapLab /></React.Suspense>} />
+                    )}
+                    {LiveKitTest && (
+                      <Route path="/dev/livekit-test" element={<React.Suspense fallback={null}><LiveKitTest /></React.Suspense>} />
                     )}
                     {/* Public Auth Route */}
                     <Route path="/login" element={<LoginScreen />} />

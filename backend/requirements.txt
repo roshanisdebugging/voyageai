@@ -31,6 +31,10 @@ python-dotenv>=1.0.0
 # Monitoring
 prometheus-fastapi-instrumentator>=6.1.0
 
+# LiveKit voice prototype: token for /api/voice/token. The agent worker has its own
+# venv and deps (livekit_voice/requirements-agent.txt) so it can't change openai here.
+livekit-api>=1.2,<2
+
 # Optional: only for COST_GUARD_BACKEND=semantic (local embedding cost guard, see docs/COST_GUARD.md).
 # The default cost guard (openai) doesn't need them.
 numpy>=1.24.0

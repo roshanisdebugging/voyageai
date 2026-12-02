@@ -1,0 +1,6 @@
+# Agent worker only, in its own venv (backend/livekit_voice/.venv).
+# Kept out of backend/requirements.txt because livekit-agents 1.9 needs openai 3,
+# and the backend uses openai 2.
+livekit-agents~=1.9
+livekit-plugins-silero~=1.9   # VAD (step 2); the model is bundled, no download
+python-dotenv>=1.0.0

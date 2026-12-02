@@ -54,6 +54,7 @@ AGENTS.override.md
 # Voice test recordings, local only
 test_audio_folder/
 backend/logs/
+backend/livekit_voice/recordings/
 
 # Redis persistence snapshots (runtime artifact)
 dump.rdb
