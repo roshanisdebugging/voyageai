@@ -21,12 +21,25 @@ import { fetchUserTrips } from '../store/reducers/tripsSlice';
 import { wsClient } from '../services/wsClient';
 import { getScreenPlace, SAVED_PLACES_CHANGED } from './screenPlace';
 import { VoiceLanguageChip } from './VoiceLanguageSelect';
-import { MIC_MSG, micStatusFor, startErrorMessage, type MicStatus } from './micStatus';
+import { liveStatusFor, MIC_MSG, micStatusFor, startErrorMessage, type LivePhase, type MicStatus } from './micStatus';
+import { VOICE_ENGINE } from './voiceEngine';
+import { liveKitVoice } from './livekit/liveKitVoice';
+import { useLiveKitVoice } from './livekit/useLiveKitVoice';
 
 const REPLY_TIMEOUT_MS = 30_000; // covers STT + TTS: only times out if no "reply" arrives
 const MIC_ERROR_MS = 7_000; // how long a mic / connection problem stays in the status pill
 
 type Phase = 'idle' | 'starting' | 'recording' | 'waiting' | 'speaking';
+
+// The voice engine, fixed for the page load (voiceEngine.ts). "websocket" (default): everything below runs as before.
+// "livekit": one tap starts an always-on session (livekit/liveKitVoice.ts), the next tap ends it; its messages come
+// in as /ws/voice's, so the same handler runs ui_actions, the note, the Confirm card and errors.
+const LIVE = VOICE_ENGINE === 'livekit';
+const engine = LIVE ? liveKitVoice : voiceSocket;
+// A live session's phase drawn with the push-to-talk button's looks.
+const LIVE_LOOK: Record<LivePhase, Phase> = {
+  idle: 'idle', connecting: 'starting', reconnecting: 'starting', listening: 'recording', thinking: 'waiting', speaking: 'speaking',
+};
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
@@ -43,6 +56,8 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   const { currentTrip, trips, setCurrentTripId, refetchItinerary, fetchPackageData } = useTrip();
   // The device's current location, sent with "start" for "how far is X" (that turn only); read when the app opens
   const deviceLoc = useDeviceLocation();
+  // LiveKit engine only (does nothing otherwise): its state, and the context it sends to the agent.
+  const live = useLiveKitVoice(LIVE, { pathname: location.pathname, tripId: currentTrip?.id ?? null, location: deviceLoc.reading ?? null });
   const { setMapFocusTarget } = useNavigation();
   const { openSwapAssistant } = useApp();
   const dispatch = useAppDispatch();
@@ -187,7 +202,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
 
   // Server messages
   useEffect(() => {
-    return voiceSocket.onMessage((msg: VoiceServerMessage) => {
+    return engine.onMessage((msg: VoiceServerMessage) => {
       if (msg.type === 'transcript') {
         // The turn continues: the reply (step 1b) follows. The reply timer keeps running.
       } else if (msg.type === 'reply') {
@@ -206,7 +221,8 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           ? { id: pc.id, summary: pc.summary.slice(0, 400), title: typeof pc.title === 'string' ? pc.title.slice(0, 60) : undefined }
           : null);
         setConfirmBusy(false);
-        if (phaseRef.current !== 'waiting') return; // the user already moved on (e.g. started recording)
+        // the user already moved on (e.g. started recording); a live session has no such step: always handled
+        if (!LIVE && phaseRef.current !== 'waiting') return;
         // A note (e.g. "Details badal sakti hain.") is shown as small text for a few seconds, never spoken.
         if (noteTimerRef.current) clearTimeout(noteTimerRef.current);
         setNote(typeof msg.note === 'string' && msg.note ? msg.note.slice(0, 120) : null);
@@ -214,6 +230,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
         if (msg.note) noteTimerRef.current = setTimeout(() => setNote(null), 6000);
         // Step 2: run the agent's ui_actions FIRST (e.g. open the map), then speak.
         runUiActions(msg.ui_actions, handlers());
+        if (LIVE) return; // the agent speaks it on its own audio track (liveKitVoice tracks speaking / listening)
         if (!msg.reply_audio_base64) {
           setPhaseBoth('idle'); // the error ("Couldn't play the reply.") follows as its own message
           return;
@@ -246,6 +263,10 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           report(msg.message); // the turn itself worked; the state was already handled by "reply"
           return;
         }
+        if (LIVE) {
+          report(msg.message); // the session goes on (liveKitVoice handles its own state)
+          return;
+        }
         clearReplyTimer();
         report(msg.message);
         if (phaseRef.current === 'recording') {
@@ -269,7 +290,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   useEffect(() => {
     const onCreated = () => {
       setConfirmCard(null);
-      voiceSocket.draftDone(conversationId.current);
+      engine.draftDone(conversationId.current);
     };
     window.addEventListener(TRIP_CREATED, onCreated);
     return () => window.removeEventListener(TRIP_CREATED, onCreated);
@@ -279,7 +300,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     if (!confirmCard || confirmBusy) return;
     confirmKindRef.current = 'confirm';
     setConfirmBusy(true);
-    if (!voiceSocket.confirm(conversationId.current, confirmCard.id, currentTrip?.id ?? null)) {
+    if (!engine.confirm(conversationId.current, confirmCard.id, currentTrip?.id ?? null)) {
       setConfirmBusy(false);
       confirmKindRef.current = null;
       report('Voice connection lost. Tap Proceed on the review page instead.');
@@ -289,7 +310,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     if (!confirmCard || confirmBusy) return;
     confirmKindRef.current = 'cancel';
     setConfirmBusy(true);
-    if (!voiceSocket.cancel(conversationId.current, confirmCard.id)) {
+    if (!engine.cancel(conversationId.current, confirmCard.id)) {
       setConfirmBusy(false);
       setConfirmCard(null);
       confirmKindRef.current = null;
@@ -300,7 +321,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   useEffect(() => () => {
     clearReplyTimer();
     replyPlayer.close();
-    voiceSocket.close();
+    engine.close();
   }, []);
 
   // 30 s countdown while recording
@@ -314,6 +335,10 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   }, [phase, recorder.startedAt]);
 
   const handleTap = async () => {
+    if (LIVE) {
+      liveKitVoice.toggle(); // start the session (mic stays on) or end it
+      return;
+    }
     if (phaseRef.current === 'recording') {
       await recorder.stop(); // flushes the last chunk to the socket first
       sendStop();
@@ -367,14 +392,23 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     setPhaseBoth('recording');
   };
 
-  const label =
+  const label = LIVE ? (
+    live.phase === 'idle' ? 'Start voice. The mic stays on until you tap again.'
+    : live.phase === 'connecting' ? 'Connecting'
+    : `Mic on, ${live.phase}. Tap to turn the mic off.`
+  ) :
     phase === 'recording' ? `Listening. Tap to stop, ${remaining} seconds left`
     : phase === 'waiting' ? 'Thinking'
     : phase === 'speaking' ? 'Speaking. Tap to interrupt.'
     : phase === 'starting' ? 'Starting microphone'
     : 'Start voice input';
   // The pill next to the mic: what it is doing now, or the last mic / connection problem while idle.
-  const status: MicStatus | null = micStatusFor(phase, remaining) ?? (micError ? { tone: 'error', text: micError } : null);
+  // A live session's pill shows for the whole session ("Mic on · ..."), then why it ended for a few seconds.
+  const status: MicStatus | null = LIVE
+    ? liveStatusFor(live.phase) ?? (live.notice ? { tone: live.notice.tone, text: live.notice.text } : null)
+    : micStatusFor(phase, remaining) ?? (micError ? { tone: 'error', text: micError } : null);
+  const look: Phase = LIVE ? LIVE_LOOK[live.phase] : phase;
+  const liveOn = LIVE && live.phase !== 'idle';
 
   const inline = inlineTarget !== null;
   // The wizard has no bottom nav: sit above its Proceed button, and above the Confirm card while it shows.
@@ -387,33 +421,38 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
       onClick={handleTap}
       aria-label={label}
       title={label}
-      aria-pressed={phase === 'recording'}
-      disabled={phase === 'waiting' || phase === 'starting'}
-      className={`${inline ? 'size-11 shrink-0 rounded-lg' : 'fixed z-[var(--z-floating)] right-4 size-14 rounded-full shadow-lg'} flex flex-col items-center justify-center press-scale transition-colors disabled:cursor-wait ${
-        phase === 'recording'
+      aria-pressed={LIVE ? liveOn : phase === 'recording'}
+      // A live session stays tappable (to turn the mic off) except while it connects.
+      disabled={LIVE ? live.phase === 'connecting' : (phase === 'waiting' || phase === 'starting')}
+      className={`${inline ? 'size-11 shrink-0 rounded-lg' : 'fixed z-[var(--z-floating)] right-4 size-14 rounded-full shadow-lg'}${LIVE && inline ? ' relative' : ''} flex flex-col items-center justify-center press-scale transition-colors disabled:cursor-wait ${
+        look === 'recording'
           ? 'bg-rose-600 text-white ring-4 ring-rose-300/60 animate-pulse'
-          : phase === 'speaking'
+          : look === 'speaking'
           ? 'bg-[#355F58] dark:bg-emerald-600 text-white ring-4 ring-[#355F58]/30 dark:ring-emerald-400/30'
           : 'bg-white dark:bg-zinc-900 text-[#355F58] dark:text-emerald-400 border border-[#D9DEDA] dark:border-zinc-700'
       }`}
       style={inline ? undefined : { bottom: micBottom }}
     >
-      {phase === 'recording' ? (
+      {liveOn && (
+        // Live session: a red dot on the button in every state, so it is always clear the mic is on.
+        <span data-mic-on className="absolute -top-0.5 -right-0.5 size-3 rounded-full bg-rose-600 ring-2 ring-white dark:ring-zinc-900" aria-hidden="true" />
+      )}
+      {look === 'recording' ? (
         // Listening: a filled mic (the tap stops it), with the seconds left on the floating button.
-        inline ? <Mic className="size-5 fill-current" aria-hidden="true" /> : (
+        inline || LIVE ? <Mic className="size-5 fill-current" aria-hidden="true" /> : (
           <>
             <Mic className="size-5 fill-current" aria-hidden="true" />
             <span className="text-[10px] font-bold leading-none mt-0.5 tabular-nums">{remaining}s</span>
           </>
         )
-      ) : phase === 'speaking' ? (
+      ) : look === 'speaking' ? (
         <span className="flex items-center gap-[3px]" aria-hidden="true">
           {[0, 150, 300, 450].map((delay) => (
             <span key={delay} className="voice-wave-bar" style={{ animationDelay: `${delay}ms` }} />
           ))}
         </span>
-      ) : phase === 'idle' ? (
-        micError
+      ) : look === 'idle' ? (
+        micError || (LIVE && live.notice?.tone === 'error')
           ? <MicOff className={inline ? 'size-5' : 'size-6'} aria-hidden="true" />
           : <Mic className={inline ? 'size-5' : 'size-6'} aria-hidden="true" />
       ) : (
@@ -446,6 +485,15 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           {noteAttribution && <GoogleMapsAttribution className="block mt-0.5" />}
         </p>
       )}
+      {LIVE && live.heard && (
+        // What the always-on mic picked up, for about 3 s.
+        <HeardLine
+          key={live.heard.id}
+          text={live.heard.text}
+          className={inline ? 'left-1/2 -translate-x-1/2' : 'right-4'}
+          style={inline ? { top: 'calc(env(safe-area-inset-top, 0px) + 52px)' } : { bottom: `calc(${micBottom} + 104px)` }}
+        />
+      )}
       {status && (
         <MicStatusPill
           status={status}
@@ -474,6 +522,25 @@ const PILL_TONE: Record<MicStatus['tone'], string> = {
   processing: 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-200 dark:border-amber-800',
   speaking: 'bg-emerald-50 text-[#355F58] border-emerald-300 dark:bg-emerald-950 dark:text-emerald-200 dark:border-emerald-800',
   error: 'bg-rose-600 text-white border-rose-700 dark:bg-rose-700 dark:border-rose-500',
+  info: 'bg-white text-[#5F6863] border-[#D9DEDA] dark:bg-zinc-900 dark:text-zinc-300 dark:border-zinc-700',
+};
+
+/** LiveKit engine: "Heard: <words>", fading out after about 3 s (liveKitVoice clears it at 3 s). */
+const HeardLine: React.FC<{ text: string; className?: string; style?: React.CSSProperties }> = ({ text, className = '', style }) => {
+  const [fading, setFading] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setFading(true), 2_400);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <p
+      data-voice-heard
+      className={`fixed z-[var(--z-floating)] max-w-[min(280px,calc(100vw-2rem))] px-2.5 py-1 rounded-lg bg-white/95 dark:bg-zinc-900/95 border border-[#D9DEDA] dark:border-zinc-700 text-[11px] text-[#1F2522] dark:text-zinc-200 shadow-sm pointer-events-none transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'} ${className}`}
+      style={style}
+    >
+      <span className="font-semibold">Heard: </span>{text}
+    </p>
+  );
 };
 
 /** The mic's state in words (not only a colour): listening / thinking / speaking, or what went wrong. */
@@ -495,7 +562,7 @@ const MicStatusPill: React.FC<{ status: MicStatus; className?: string; style?: R
         {/* .voice-wave-bar is unlayered CSS, so the smaller size goes inline (a utility class would lose). */}
         {[0, 150, 300].map((delay) => <span key={delay} className="voice-wave-bar" style={{ animationDelay: `${delay}ms`, height: 12, width: 2 }} />)}
       </span>
-    ) : status.tone === 'error' ? (
+    ) : status.tone === 'error' || status.tone === 'info' ? (
       <MicOff className="size-3.5 shrink-0" aria-hidden="true" />
     ) : (
       <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />

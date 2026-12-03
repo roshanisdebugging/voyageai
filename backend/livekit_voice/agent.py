@@ -1,26 +1,42 @@
-"""LiveKit agent worker (step 2): detect speech with the Silero VAD plugin.
+"""LiveKit agent worker (steps 2-5): detect speech with Silero VAD, transcribe it, ask the voice brain, speak the reply.
 
 A separate process, not part of the FastAPI app, with its own venv (see README.md).
 Start it with backend/run_livekit_agent.ps1 (or: python livekit_voice/agent.py dev).
 
 For every mic track in the room: audio -> Silero VAD stream -> log
-"speech started" / "speech ended (duration X.XX s)". Nothing is sent anywhere yet.
-With VOICE_DEBUG_WAV=1 each utterance is saved as recordings/<room>/utt-NNN.wav.
+"speech started" / "speech ended (duration X.XX s)". Each kept utterance then goes to
+Sarvam speech-to-text (plus OpenAI in parallel with STT_COMPARE=1; stt_compare.py), and the
+results are sent to the room as one data message on the topic "transcript".
+Step 4: the Sarvam transcript goes to the backend's voice brain (brain_client.py -> /internal/voice/turn),
+one turn at a time in speech order (BrainTurns), and the reply goes out on the topic "reply".
+Step 5: the reply text is spoken with Sarvam TTS (tts_live.py) on the agent's own audio track (Speaker), one reply at
+a time; while it plays (and SPEAK_GUARD_TAIL_S after), new speech is ignored so the agent can't answer itself.
+The real app's mic (VITE_VOICE_ENGINE=livekit): the page sends "voice_context" (screen, open trip, location, place
+on screen, voice language; hints the backend checks) and "voice_control" (the Confirm card's confirm / cancel,
+draft_done); both accepted only from the session's own user. The agent ends the session itself after
+IDLE_TIMEOUT_S without speech, after MAX_SESSION_S, or when the brain says rate_limited / demo_limit.
+With VOICE_DEBUG_WAV=1 each utterance is saved as recordings/<room>/utt-NNN.wav (+ .txt).
 """
 
 import asyncio
+import json
 import logging
 import os
+import time
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from livekit import rtc
 from livekit.agents import AgentServer, AutoSubscribe, JobContext, JobProcess, cli
 from livekit.agents.vad import VADEventType
 from livekit.plugins import silero
+
+import brain_client
+import tts_live
+from stt_compare import describe, transcribe_both
 
 HERE = Path(__file__).parent
 # Same keys file as the backend (LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET).
@@ -31,7 +47,8 @@ load_dotenv(HERE.parent / ".env")
 ACTIVATION_THRESHOLD = 0.6  # silero activation_threshold (deactivation = plugin default, 0.6 - 0.15)
 MIN_SILENCE_S = 1.1         # silero min_silence_duration: silence that ends a turn
 PREFIX_PADDING_S = 0.5      # silero prefix_padding_duration: audio kept from before speech starts
-MAX_SPEECH_S = 30.0         # ours: a longer utterance is closed and a new one starts
+MAX_SPEECH_S = 29.0         # ours: a longer utterance is closed and a new one starts
+                            # (29 + 0.5 s padding stays under Sarvam's 30 s REST limit)
 MIN_UTTERANCE_S = 0.5       # ours: filter after "speech ended"; shorter = "dropped (too short)"
 # min_speech_duration stays at the plugin default (0.05 s) so "speech started" isn't delayed.
 # The plugin's own buffer must hold more than one of our pieces; we never use its copy.
@@ -39,6 +56,26 @@ MAX_BUFFERED_SPEECH_S = MAX_SPEECH_S + 5
 SAMPLE_RATE = 16000         # mic audio is resampled to this (Silero supports 8k/16k)
 DEBUG_WAV = os.getenv("VOICE_DEBUG_WAV", "0") == "1"
 RECORDINGS = HERE / "recordings"  # gitignored
+TRANSCRIPT_TOPIC = "transcript"   # data message topic the test page listens to
+REPLY_TOPIC = "reply"             # the brain's reply (reply_meta) or {"type": "error", "stage": "brain"}
+MERGE_WAIT_S = 1.5                # a split piece's text waits for its continuation; sent alone if the VAD
+                                  # has been quiet this long without closing a continuation
+FRAME_MS = 20                     # agent audio pushed in 20 ms frames (10 ms is 220.5 samples at 22050 Hz)
+AGENT_TRACK_NAME = "cruiser-voice"
+# Until barge-in (step 7): speech that STARTS while the agent is speaking, or within SPEAK_GUARD_TAIL_S after its
+# audio has played out, is ignored (logged), so the agent can't hear itself and answer itself. 1 = on (default).
+SPEAK_GUARD = os.getenv("SPEAK_GUARD", "1") != "0"
+SPEAK_GUARD_TAIL_S = float(os.getenv("SPEAK_GUARD_TAIL_S", "0.5"))
+CONTEXT_TOPIC = "voice_context"   # page -> agent: {type: "voice_context", screen, trip_id, location, ...}
+CONTROL_TOPIC = "voice_control"   # page -> agent: confirm / cancel / draft_done; agent -> page: confirm_result,
+                                  # session_end
+MAX_DATA_BYTES = 2048             # a bigger page message is dropped
+MAX_DATA_PER_S = 10               # page messages beyond this many a second are dropped
+# Always-on mic safety: the session ends after this long with no speech (and nothing being answered or spoken),
+# and after this long in total. The page has its own, slightly longer, backup timers.
+IDLE_TIMEOUT_S = float(os.getenv("VOICE_IDLE_TIMEOUT_S", "120"))
+MAX_SESSION_S = float(os.getenv("VOICE_MAX_SESSION_S", "600"))
+END_SESSION_CODES = ("rate_limited", "demo_limit")  # brain errors after which every further sentence fails too
 # -----------------------------------------------------------------------------
 
 logger = logging.getLogger("cruiser-agent")
@@ -67,28 +104,60 @@ server.setup_fnc = prewarm
 class SessionStats:
     audio_s: float = 0.0   # all mic audio received
     speech_s: float = 0.0  # audio the VAD classified as speech (kept utterances only)
-    utterances: int = 0
+    utterances: int = 0    # kept pieces; also numbers the ids utt-001, utt-002, ...
     dropped: int = 0
+    stt_seconds: Dict[str, List[float]] = field(default_factory=dict)  # per provider, successes only
+    stt_errors: Dict[str, int] = field(default_factory=dict)
+    sent_after_s: List[float] = field(default_factory=list)  # "speech ended" -> data message sent
+    speaking: bool = False  # the VAD is inside an utterance right now (BrainTurns' merge watchdog reads it)
+    brain_s: List[float] = field(default_factory=list)        # agent-side time of each brain call
+    reply_after_s: List[float] = field(default_factory=list)  # "speech ended" -> reply sent
+    brain_errors: int = 0
+    brain_skipped: int = 0  # empty / echo transcripts, or the call already ended
+    tts_s: List[float] = field(default_factory=list)              # Sarvam TTS calls that returned audio
+    tts_errors: int = 0
+    first_audio_after_s: List[float] = field(default_factory=list)  # "speech ended" -> first agent audio frame
+    ignored: int = 0        # utterances ignored by the speak guard
 
     def summary(self) -> str:
         pct = 100 * self.speech_s / self.audio_s if self.audio_s else 0.0
         return (f"audio {self.audio_s:.2f} s, speech {self.speech_s:.2f} s ({pct:.1f}%), "
                 f"silence not sent {self.audio_s - self.speech_s:.2f} s, "
-                f"{self.utterances} utterances, {self.dropped} dropped")
+                f"{self.utterances} utterances, {self.dropped} dropped, {self.ignored} ignored (agent speaking)")
+
+    def stt_summary(self) -> str:
+        def avg(xs: List[float]) -> str:
+            return f"{sum(xs) / len(xs):.2f} s" if xs else "-"
+        parts = [f"{name} avg {avg(self.stt_seconds.get(name, []))} "
+                 f"({len(self.stt_seconds.get(name, []))} ok, {self.stt_errors.get(name, 0)} errors)"
+                 for name in sorted(set(self.stt_seconds) | set(self.stt_errors))]
+        return " | ".join(parts + [f"speech ended -> sent avg {avg(self.sent_after_s)}"])
+
+    def brain_summary(self) -> str:
+        def avg(xs: List[float]) -> str:
+            return f"{sum(xs) / len(xs):.2f} s" if xs else "-"
+        return (f"brain avg {avg(self.brain_s)} ({len(self.brain_s)} ok, {self.brain_errors} errors, "
+                f"{self.brain_skipped} skipped) | speech ended -> reply sent avg {avg(self.reply_after_s)}")
+
+    def chain_summary(self) -> str:
+        """Averages of the whole chain: STT (Sarvam), brain, TTS, and speech ended -> first audio frame."""
+        def avg(xs: List[float]) -> str:
+            return f"{sum(xs) / len(xs):.2f} s" if xs else "-"
+        return (f"stt avg {avg(self.stt_seconds.get('sarvam', []))} | brain avg {avg(self.brain_s)} | "
+                f"tts avg {avg(self.tts_s)} ({len(self.tts_s)} ok, {self.tts_errors} errors) | "
+                f"total (speech ended -> first audio) avg {avg(self.first_audio_after_s)}")
 
 
 @dataclass
 class UtteranceSaver:
-    """Writes recordings/<room>/utt-001.wav, utt-002.wav, ... when enabled."""
+    """Writes recordings/<room>/utt-001.wav (+ utt-001.txt), ... when enabled."""
     folder: Optional[Path]  # None = saving off
-    count: int = field(default=0)
 
-    def save(self, pcm: bytes, sample_rate: int) -> Optional[Path]:
+    def save(self, uid: str, pcm: bytes, sample_rate: int) -> Optional[Path]:
         if self.folder is None:
             return None
         self.folder.mkdir(parents=True, exist_ok=True)
-        self.count += 1
-        path = self.folder / f"utt-{self.count:03d}.wav"
+        path = self.folder / f"{uid}.wav"
         with wave.open(str(path), "wb") as wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)  # 16-bit
@@ -96,10 +165,27 @@ class UtteranceSaver:
             wav.writeframes(pcm)
         return path
 
+    def save_text(self, uid: str, results: Dict[str, Dict]) -> None:
+        if self.folder is None:
+            return
+        self.folder.mkdir(parents=True, exist_ok=True)
+        lines = [uid] + [f"{describe(name, r)}  [language {r['language']}]" for name, r in results.items()]
+        (self.folder / f"{uid}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# Called for each kept piece: (id, pcm, sample rate, perf_counter() at "speech ended", continues).
+# continues=True: a "(max length)" piece, the same utterance goes on in the next piece. Must not block.
+OnUtterance = Callable[[str, bytes, int, float, bool], None]
+
 
 async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
-                  stats: SessionStats, saver: UtteranceSaver) -> None:
-    """Push mic frames through one VAD stream and act on its events."""
+                  stats: SessionStats, saver: UtteranceSaver,
+                  on_utterance: Optional[OnUtterance] = None,
+                  ignore: Optional[Callable[[], bool]] = None,
+                  activity: Optional[Callable[[], None]] = None) -> None:
+    """Push mic frames through one VAD stream and act on its events.
+    ignore(): True while the agent is speaking (Speaker.guarded); speech that starts then is ignored entirely.
+    activity(): called when the user's (not ignored) speech starts and ends (the idle timer)."""
     stream = vad.stream()
 
     async def pump() -> None:
@@ -116,20 +202,41 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
     buf: list[bytes] = []
     rate = SAMPLE_RATE
     in_speech = False
+    ignoring = False  # inside an utterance that started while the agent was speaking
     offset = 0.0  # plugin speech_duration already given to earlier pieces of this utterance
 
-    async def close_piece(duration: float, t: float, why: str = "") -> None:
+    async def close_piece(duration: float, t: float, why: str = "", continues: bool = False) -> None:
+        ended = time.perf_counter()
         stats.utterances += 1
         stats.speech_s += duration
-        logger.info("t=%.2fs speech ended%s (duration %.2f s)", t, why, duration)
-        path = await asyncio.to_thread(saver.save, b"".join(buf), rate)
+        uid = f"utt-{stats.utterances:03d}"
+        pcm = b"".join(buf)
+        logger.info("t=%.2fs speech ended%s (duration %.2f s) %s", t, why, duration, uid)
+        if on_utterance:
+            on_utterance(uid, pcm, rate, ended, continues)  # starts STT in the background; returns at once
+        path = await asyncio.to_thread(saver.save, uid, pcm, rate)
         if path:
-            logger.info("  saved %s (%.2f s incl. padding)", path.name, len(b"".join(buf)) / 2 / rate)
+            logger.info("  saved %s (%.2f s incl. padding)", path.name, len(pcm) / 2 / rate)
 
     try:
         async for ev in stream:
-            if ev.type == VADEventType.START_OF_SPEECH:
+            if ev.type == VADEventType.START_OF_SPEECH and ignore is not None and ignore():
+                ignoring = True
+                logger.info("t=%.2fs speech ignored (agent speaking)", ev.timestamp)
+
+            elif ev.type == VADEventType.END_OF_SPEECH and ignoring:
+                ignoring = False
+                stats.ignored += 1
+                logger.info("t=%.2fs ignored speech ended (%.2f s, agent speaking)", ev.timestamp, ev.speech_duration)
+
+            elif ignoring:
+                pass
+
+            elif ev.type == VADEventType.START_OF_SPEECH:
                 in_speech, offset = True, 0.0
+                stats.speaking = True
+                if activity:
+                    activity()
                 rate = ev.frames[0].sample_rate
                 buf = [f.data.tobytes() for f in ev.frames]
                 logger.info("t=%.2fs speech started", ev.timestamp)
@@ -137,12 +244,14 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
             elif ev.type == VADEventType.INFERENCE_DONE and ev.speaking and in_speech:
                 buf.extend(f.data.tobytes() for f in ev.frames)
                 if ev.speech_duration - offset >= MAX_SPEECH_S:
-                    await close_piece(ev.speech_duration - offset, ev.timestamp, " (max length)")
+                    await close_piece(ev.speech_duration - offset, ev.timestamp, " (max length)", continues=True)
                     offset, buf = ev.speech_duration, []
                     logger.info("t=%.2fs speech started (continues)", ev.timestamp)
 
             elif ev.type == VADEventType.END_OF_SPEECH and in_speech:
-                in_speech = False
+                in_speech = stats.speaking = False
+                if activity:
+                    activity()
                 # Filter on the whole spoken stretch, so the tail of a split utterance is kept.
                 if ev.speech_duration < MIN_UTTERANCE_S:
                     stats.dropped += 1
@@ -155,9 +264,455 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
         if in_speech and buf:
             await close_piece(len(b"".join(buf)) / 2 / rate, stats.audio_s, " (mic closed)")
     finally:
+        stats.speaking = False
         pump_task.cancel()
         await asyncio.gather(pump_task, return_exceptions=True)
         await stream.aclose()
+
+
+Publish = Callable[[str, str], Awaitable[None]]  # (topic, JSON text)
+
+
+def _short_str(value, limit: int) -> Optional[str]:
+    return value[:limit] if isinstance(value, str) and value else None
+
+
+def _number(value) -> Optional[float]:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def parse_page_message(data: bytes) -> Optional[Dict]:
+    """A page message (voice_context / voice_control) -> a dict of known fields only, or None (dropped).
+    Only shape and size here; the backend checks the meaning (trip ownership, location, place) on every use."""
+    if len(data) > MAX_DATA_BYTES:
+        return None
+    try:
+        msg = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(msg, dict):
+        return None
+    kind = msg.get("type")
+    if kind == "voice_context":
+        loc = msg.get("location")
+        location = None
+        if isinstance(loc, dict) and all(_number(loc.get(k)) is not None for k in ("lat", "lng", "accuracy_m")):
+            location = {k: _number(loc[k]) for k in ("lat", "lng", "accuracy_m")}
+        place = msg.get("screen_place")
+        screen_place = None
+        if isinstance(place, dict) and _short_str(place.get("place_id"), 300) and _short_str(place.get("name"), 120):
+            screen_place = {"place_id": place["place_id"][:300], "name": place["name"][:120],
+                            "address": _short_str(place.get("address"), 200) or ""}
+        return {"type": kind, "screen": _short_str(msg.get("screen"), 200),
+                "trip_id": _short_str(msg.get("trip_id"), 80),       # a hint: ownership-checked by the backend
+                "location": location, "screen_place": screen_place,
+                "voice_language": _short_str(msg.get("voice_language"), 16)}
+    if kind in ("confirm", "cancel", "draft_done"):
+        return {"type": kind, "pending_id": _short_str(msg.get("pending_id"), 40),
+                "request_id": _short_str(msg.get("request_id"), 40)}
+    return None
+
+
+def accept_page_packet(packet, user_id: Optional[str], rate: "DataRate") -> Optional[Dict]:
+    """A data packet from the page -> its parsed message, or None (dropped, with a log line saying why).
+    Only the session's own user (LiveKit sets the sender from the server-signed token), only our two topics, a
+    voice_context on its topic and controls on theirs, at most MAX_DATA_PER_S a second."""
+    if packet.topic not in (CONTEXT_TOPIC, CONTROL_TOPIC):
+        return None
+    if packet.participant is None or not user_id or packet.participant.identity != user_id:
+        logger.warning("page message dropped (not the session's user)")
+        return None
+    if not rate.allow():
+        logger.warning("page message dropped (too many)")
+        return None
+    msg = parse_page_message(packet.data)
+    if msg is None or (packet.topic == CONTEXT_TOPIC) != (msg["type"] == "voice_context"):
+        logger.warning("page message dropped (bad shape)")
+        return None
+    return msg
+
+
+class PageContext:
+    """The page's latest voice_context. Before the first one: the token's (checked) trip, nothing else."""
+
+    def __init__(self, trip_id: Optional[str]):
+        self.current: Dict = {"trip_id": trip_id, "screen": None, "location": None, "screen_place": None,
+                              "voice_language": None}
+
+    def update(self, msg: Dict) -> None:
+        self.current = {k: msg.get(k) for k in ("trip_id", "screen", "location", "screen_place", "voice_language")}
+
+    def snapshot(self) -> Dict:
+        return dict(self.current)
+
+
+class DataRate:
+    """At most `limit` page messages per second; the rest are dropped."""
+
+    def __init__(self, limit: int = MAX_DATA_PER_S):
+        self.limit, self.times = limit, []
+
+    def allow(self, now: Optional[float] = None) -> bool:
+        now = time.perf_counter() if now is None else now
+        self.times = [t for t in self.times if now - t < 1.0]
+        if len(self.times) >= self.limit:
+            return False
+        self.times.append(now)
+        return True
+
+
+@dataclass
+class Carry:
+    """A "(max length)" piece's transcript, held so its continuation joins it in ONE brain turn."""
+    ready: asyncio.Future          # -> (text, ids, audio_ms) once its STT is done ("" if it failed)
+    ended: float                   # perf_counter() when that piece ended
+    taken: bool = False            # by the continuation, or by the watchdog (sent alone)
+    context: Optional[Dict] = None # the page context when that piece ended
+
+
+@dataclass
+class Slot:
+    prev: Optional[asyncio.Future]  # the previous utterance's brain stage (None: first)
+    done: asyncio.Future            # ours; the next utterance waits for it
+    inbound: Optional[Carry]        # a held split piece to put in front of our text
+    outbound: Optional[Carry]       # we are a split piece: hold our text for the continuation
+    context: Optional[Dict] = None  # the page context when speech ended (screen, trip hint, location, ...)
+
+
+class BrainTurns:
+    """The brain turns of one call: never two at once, always in the order speech ended.
+
+    reserve() runs synchronously when the VAD closes a piece, so slots are chained in speech order even
+    though STT results come back in any order. Each turn waits for the previous one (slot.prev) before
+    calling the brain, so a later utterance whose STT finished first still waits its turn.
+    A split utterance's pieces become one turn: the first piece's text is held (Carry) and joined with
+    its continuation's. Safety: if the VAD has been quiet for MERGE_WAIT_S without closing a
+    continuation, the held text is sent alone (the continuation normally always comes).
+    """
+
+    def __init__(self, call_brain: Callable[[Dict], Awaitable[Dict]], publish: Publish, stats: SessionStats,
+                 user_id: Optional[str], trip_id: Optional[str], conversation_id: str,
+                 merge_wait_s: float = MERGE_WAIT_S,
+                 speak: Optional[Callable[[str, str, Optional[str], float], None]] = None,
+                 context: Optional[Callable[[], Dict]] = None,
+                 on_error: Optional[Callable[[str], None]] = None):
+        self.call_brain, self.publish, self.stats = call_brain, publish, stats
+        self.speak = speak              # step 5: (id, reply text, Sarvam language, speech ended), after reply_meta
+        self.context = context          # the page context now (PageContext.snapshot); None: the token's trip only
+        self.on_error = on_error        # a brain error code (e.g. rate_limited: the session ends)
+        self.user_id, self.trip_id, self.conversation_id = user_id, trip_id, conversation_id
+        self.merge_wait_s = merge_wait_s
+        self.closed = False             # the call ended: queued turns are skipped, not sent to the brain
+        self.tasks: set = set()         # watchdogs and their late turns
+        self._tail: Optional[asyncio.Future] = None
+        self._carry: Optional[Carry] = None
+
+    def _next(self) -> Tuple[Optional[asyncio.Future], asyncio.Future]:
+        prev, done = self._tail, asyncio.get_running_loop().create_future()
+        self._tail = done
+        return prev, done
+
+    def busy(self) -> bool:
+        """A brain turn is queued or running (the idle timer waits for it)."""
+        return self._tail is not None and not self._tail.done()
+
+    def reserve(self, ended: float, continues: bool) -> Slot:
+        prev, done = self._next()
+        inbound, self._carry = self._carry, None
+        if inbound:
+            inbound.taken = True
+        context = self.context() if self.context else None   # what was on screen when the user stopped speaking
+        outbound = None
+        if continues:
+            outbound = Carry(ready=asyncio.get_running_loop().create_future(), ended=ended, context=context)
+            self._carry = outbound
+            self._spawn(self._watch(outbound))
+        return Slot(prev, done, inbound, outbound, context)
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def handle(self, slot: Slot, uid: str, text: str, language: Optional[str], audio_ms: int,
+                     ended: float) -> None:
+        """Called once per piece after its STT (text "" = nothing usable). Always resolves slot.done."""
+        ids = [uid]
+        try:
+            if slot.inbound:  # join the held first part(s) of this utterance
+                held_text, held_ids, held_ms = await slot.inbound.ready
+                text, ids, audio_ms = " ".join(t for t in (held_text, text) if t), held_ids + ids, held_ms + audio_ms
+            if slot.outbound:  # we are a split piece: hand our text on, no brain turn of our own
+                slot.outbound.ready.set_result((text, ids, audio_ms))
+                if slot.prev:
+                    await slot.prev
+                return
+            await self._turn(slot.prev, text, ids, language, audio_ms, ended, slot.context)
+        finally:
+            if slot.outbound and not slot.outbound.ready.done():
+                slot.outbound.ready.set_result(("", ids, audio_ms))
+            if not slot.done.done():
+                slot.done.set_result(None)
+
+    async def _watch(self, carry: Carry) -> None:
+        text, ids, audio_ms = await carry.ready
+        quiet = 0.0
+        while not carry.taken:
+            await asyncio.sleep(0.1)
+            quiet = 0.0 if self.stats.speaking else quiet + 0.1
+            if quiet >= self.merge_wait_s and not carry.taken:
+                carry.taken = True
+                if self._carry is carry:
+                    self._carry = None
+                logger.info("%s: no continuation within %.1f s, sending the held part alone", ids[-1], self.merge_wait_s)
+                prev, done = self._next()
+                try:
+                    await self._turn(prev, text, ids, None, audio_ms, carry.ended, carry.context)
+                finally:
+                    done.set_result(None)
+
+    async def _send(self, message: Dict, rid: str) -> bool:
+        try:
+            await self.publish(REPLY_TOPIC, json.dumps(message, ensure_ascii=False))
+            return True
+        except Exception as err:  # e.g. the room already closed
+            logger.warning("%s reply not sent (%s)", rid, type(err).__name__)
+            return False
+
+    async def _turn(self, prev: Optional[asyncio.Future], text: str, ids: List[str], language: Optional[str],
+                    audio_ms: int, ended: float, context: Optional[Dict] = None) -> None:
+        rid = ids[-1]  # the row of the last piece on the page
+        waited_from = time.perf_counter()
+        if prev:
+            await prev  # one brain call at a time, in speech order
+        waited = time.perf_counter() - waited_from
+        if self.closed or not text.strip() or not self.user_id:
+            self.stats.brain_skipped += 1
+            why = "call ended" if self.closed else ("no user in dispatch metadata" if text.strip() else "empty transcript")
+            logger.info("%s brain skipped (%s)", rid, why)
+            if not self.closed:
+                await self._send({"type": "turn_skipped", "id": rid}, rid)   # the page stops showing "thinking"
+            return
+        payload = {"user_id": self.user_id, "conversation_id": self.conversation_id, "utterance_id": "+".join(ids),
+                   "text": text, "language": language, "trip_id": self.trip_id, "audio_ms": audio_ms}
+        if context is not None:   # the page's hints; the backend checks each (trip ownership, location, place)
+            payload.update({"trip_id": context.get("trip_id"), "screen": context.get("screen"),
+                            "location": context.get("location"), "screen_place": context.get("screen_place"),
+                            "voice_language": context.get("voice_language")})
+        started = time.perf_counter()
+        try:
+            body = await self.call_brain(payload)
+        except Exception as err:
+            self.stats.brain_errors += 1
+            code = err.code if isinstance(err, brain_client.BrainError) else f"exception:{type(err).__name__}"
+            logger.warning("%s brain failed (%s) after %.2f s", rid, code, time.perf_counter() - started)
+            message = getattr(err, "message", None)
+            await self._send({"type": "error", "id": rid, "stage": "brain", "code": code,
+                              **({"message": message} if message else {})}, rid)
+            if self.on_error:
+                self.on_error(code)
+            return
+        brain_s = time.perf_counter() - started
+        message = {"type": "reply_meta", "id": rid, **({"ids": ids} if len(ids) > 1 else {}), **body["reply"]}
+        if await self._send(message, rid):
+            after = time.perf_counter() - ended
+            self.stats.brain_s.append(brain_s)
+            self.stats.reply_after_s.append(after)
+            logger.info("%s brain %.2f s (backend %.2f s, waited %.2f s) | speech ended -> reply sent %.2f s | %s",
+                        rid, brain_s, body.get("brain_ms", 0) / 1000, waited, after, body["reply"].get("action"))
+            reply_text = body["reply"].get("reply_text") or ""
+            if self.speak and reply_text.strip():
+                self.speak(rid, reply_text, body.get("tts_language"), ended)  # the text is already on the page
+
+
+def pcm_frames(pcm: bytes, sample_rate: int, frame_ms: int = FRAME_MS):
+    """16-bit mono PCM -> AudioFrames of frame_ms (the last one padded with silence)."""
+    n = sample_rate * frame_ms // 1000
+    step = n * 2
+    for i in range(0, len(pcm), step):
+        chunk = pcm[i:i + step]
+        if len(chunk) < step:
+            chunk += b"\0" * (step - len(chunk))
+        yield rtc.AudioFrame(chunk, sample_rate, 1, n)
+
+
+class Speaker:
+    """The agent's voice: one audio track for the whole session; replies spoken one at a time, in order.
+
+    say() starts TTS at once (it can overlap an earlier reply's playback); playback waits its turn. For each reply
+    a data message {"type": "reply_audio", "id", "tts_ms", "tts_error"} goes out on the "reply" topic just before
+    its first frame, or at once if TTS failed (the text reply was already sent; the session carries on).
+    guarded() is True while frames play and for tail_s after playout, when guard is on (SPEAK_GUARD).
+    """
+
+    def __init__(self, source, publish: Publish, stats: SessionStats,
+                 synth: Callable[[str, Optional[str]], "tts_live.Speech"] = tts_live.synthesize,
+                 guard: bool = SPEAK_GUARD, tail_s: float = SPEAK_GUARD_TAIL_S):
+        self.source, self.publish, self.stats, self.synth = source, publish, stats, synth
+        self.guard, self.tail_s = guard, tail_s
+        self.playing = False
+        self.guard_until = 0.0
+        self.closed = False
+        self.pending = 0                # replies queued and not yet spoken (or failed)
+        self._queue: asyncio.Queue = asyncio.Queue()
+        self._task = asyncio.create_task(self._run())
+
+    def guarded(self) -> bool:
+        return self.guard and (self.playing or time.perf_counter() < self.guard_until)
+
+    def busy(self) -> bool:
+        """A reply is being made or spoken (the idle timer waits for it)."""
+        return self.playing or self.pending > 0
+
+    def say(self, rid: str, text: str, language: Optional[str], ended: float) -> None:
+        if self.closed:
+            return
+        tts = asyncio.ensure_future(asyncio.to_thread(self.synth, text, language))
+        self.pending += 1
+        self._queue.put_nowait((rid, ended, tts))
+
+    async def idle(self) -> None:
+        """Waits until every queued reply has been spoken (tests, shutdown)."""
+        await self._queue.join()
+
+    async def _send(self, message: Dict, rid: str) -> None:
+        try:
+            await self.publish(REPLY_TOPIC, json.dumps(message))
+        except Exception as err:  # e.g. the room already closed
+            logger.warning("%s reply_audio not sent (%s)", rid, type(err).__name__)
+
+    async def _run(self) -> None:
+        while True:
+            rid, ended, tts = await self._queue.get()
+            try:
+                await self._speak(rid, ended, tts)
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:
+                logger.warning("%s speaking failed (%s)", rid, type(err).__name__)
+            finally:
+                self.pending -= 1
+                self._queue.task_done()
+
+    async def _speak(self, rid: str, ended: float, tts: asyncio.Future) -> None:
+        speech = await tts
+        if self.closed:
+            return
+        message = {"type": "reply_audio", "id": rid, "tts_ms": speech.tts_ms, "tts_error": speech.error}
+        if speech.error or not speech.pcm:
+            if speech.error not in ("tts_disabled", "empty_text"):
+                self.stats.tts_errors += 1
+            logger.warning("%s tts failed (%s) after %.2f s; the text reply stands", rid, speech.error,
+                           speech.tts_ms / 1000)
+            await self._send(message, rid)
+            return
+        self.stats.tts_s.append(speech.tts_ms / 1000)
+        await self._send(message, rid)
+        self.playing = True
+        try:
+            first = True
+            for frame in pcm_frames(speech.pcm, speech.sample_rate):
+                if self.closed:
+                    break
+                await self.source.capture_frame(frame)
+                if first:
+                    first = False
+                    after = time.perf_counter() - ended
+                    self.stats.first_audio_after_s.append(after)
+                    logger.info("%s tts %.2f s (%.2f s of audio) | speech ended -> first audio %.2f s", rid,
+                                speech.tts_ms / 1000, len(speech.pcm) / 2 / speech.sample_rate, after)
+            if not self.closed:
+                await self.source.wait_for_playout()
+                await self._send({"type": "reply_audio_done", "id": rid}, rid)   # the page: back to "listening"
+        finally:
+            self.playing = False
+            self.guard_until = time.perf_counter() + self.tail_s
+
+    async def close(self) -> None:
+        self.closed = True
+        self.playing = False
+        try:
+            self.source.clear_queue()
+        except Exception:
+            pass
+        self._task.cancel()
+        await asyncio.gather(self._task, return_exceptions=True)
+
+
+class SessionLimits:
+    """Always-on mic safety. check() -> "max_length" after max_s in total; "idle" after idle_s with no speech and
+    nothing being answered or spoken (busy() keeps the session alive); else None."""
+
+    def __init__(self, busy: Callable[[], bool], idle_s: float = IDLE_TIMEOUT_S, max_s: float = MAX_SESSION_S,
+                 now: Callable[[], float] = time.perf_counter):
+        self.busy, self.idle_s, self.max_s, self.now = busy, idle_s, max_s, now
+        self.started = self.last = now()
+
+    def touch(self) -> None:
+        self.last = self.now()
+
+    def check(self) -> Optional[str]:
+        t = self.now()
+        if t - self.started >= self.max_s:
+            return "max_length"
+        if self.busy():
+            self.last = t
+            return None
+        return "idle" if t - self.last >= self.idle_s else None
+
+
+async def handle_control(msg: Dict, user_id: str, conversation_id: str, context: Dict,
+                         call_control: Callable[[Dict], Awaitable[Dict]], publish: Publish) -> None:
+    """The Confirm card's confirm / cancel, or draft_done -> /internal/voice/control; the confirm_result (the same
+    shape as /ws/voice's) goes back on voice_control with the page's request_id."""
+    kind = msg["type"]
+    payload = {"user_id": user_id, "conversation_id": conversation_id, "kind": kind,
+               "pending_id": msg.get("pending_id"), "trip_id": context.get("trip_id"),
+               "voice_language": context.get("voice_language")}
+    try:
+        result = await call_control(payload)
+    except Exception as err:
+        code = err.code if isinstance(err, brain_client.BrainError) else f"exception:{type(err).__name__}"
+        logger.warning("control %s failed (%s)", kind, code)
+        result = {"type": "confirm_result", "pending_id": msg.get("pending_id"), "ok": False,
+                  "reply_text": "Couldn't do that right now. Please try again.", "ui_actions": []}
+    if kind == "draft_done":
+        logger.info("control draft_done")
+        return
+    logger.info("control %s ok=%s", kind, result.get("ok"))
+    try:
+        await publish(CONTROL_TOPIC, json.dumps({**result, "request_id": msg.get("request_id")}, ensure_ascii=False))
+    except Exception as err:  # e.g. the room already closed
+        logger.warning("control %s result not sent (%s)", kind, type(err).__name__)
+
+
+async def transcribe_and_send(uid: str, pcm: bytes, ended: float, stats: SessionStats,
+                              saver: UtteranceSaver, publish: Publish,
+                              slot: Optional[Slot] = None, turns: Optional[BrainTurns] = None) -> None:
+    """STT (both providers with STT_COMPARE=1) -> one log line, one transcript message, the .txt when
+    saving; then the Sarvam text goes to the brain in order (turns)."""
+    text, language = "", None
+    try:
+        results = await transcribe_both(pcm)
+        logger.info("%s %s", uid, " | ".join(describe(name, r) for name, r in results.items()))
+        for name, r in results.items():
+            if r["error"]:
+                stats.stt_errors[name] = stats.stt_errors.get(name, 0) + 1
+            else:
+                stats.stt_seconds.setdefault(name, []).append(r["seconds"])
+        sarvam = results.get("sarvam") or {}
+        if not sarvam.get("error") and not sarvam.get("echo"):
+            text, language = sarvam.get("text") or "", sarvam.get("language")
+        message = json.dumps({"type": "transcript", "id": uid, "results": results}, ensure_ascii=False)
+        try:
+            await publish(TRANSCRIPT_TOPIC, message)
+            stats.sent_after_s.append(time.perf_counter() - ended)
+        except Exception as err:  # e.g. the room already closed
+            logger.warning("%s transcript not sent (%s)", uid, type(err).__name__)
+        await asyncio.to_thread(saver.save_text, uid, results)
+    finally:  # the brain stage always runs, so the chain of turns never stalls
+        if turns and slot:
+            await turns.handle(slot, uid, text, language, len(pcm) * 1000 // (2 * SAMPLE_RATE), ended)
 
 
 async def mic_frames(track: rtc.Track) -> AsyncIterator[rtc.AudioFrame]:
@@ -177,29 +732,143 @@ async def entrypoint(ctx: JobContext):
     saver = UtteranceSaver(RECORDINGS / room_name if DEBUG_WAV else None)
     started: set[str] = set()  # track sids already being processed
     tasks: set[asyncio.Task] = set()
+    stt_tasks: set[asyncio.Task] = set()
+
+    # Who and which trip: from the dispatch metadata our token route signed (user and ownership already
+    # checked there, and checked again by the backend on every turn). Never from the browser.
+    try:
+        meta = json.loads(ctx.job.metadata or "{}")
+    except ValueError:
+        meta = {}
+    user_id, trip_id = meta.get("user_id"), meta.get("trip_id")
+    logger.info("session %s: user %s, trip %s", room_name, "set" if user_id else "MISSING", "set" if trip_id else "none")
+
+    async def publish(topic: str, message: str) -> None:
+        await ctx.room.local_participant.publish_data(message, reliable=True, topic=topic)
+
+    async def call_brain(payload: Dict) -> Dict:
+        return await asyncio.to_thread(brain_client.call_turn, payload)
+
+    # Step 5: the agent's voice. The source and track are made once per session (published after connect).
+    source = rtc.AudioSource(tts_live.sample_rate(), 1)
+    speaker = Speaker(source, publish, stats)
+    page = PageContext(trip_id)   # the page's voice_context (hints); until the first one, the token's trip
+    ending: Dict[str, Optional[str]] = {"reason": None}
+
+    def on_brain_error(code: str) -> None:
+        if code in END_SESSION_CODES:   # every further sentence would fail too (and still cost STT)
+            spawn(end_session(code))
+
+    turns = BrainTurns(call_brain, publish, stats, user_id, trip_id, conversation_id=room_name, speak=speaker.say,
+                       context=page.snapshot, on_error=on_brain_error)
+    controls: set[asyncio.Task] = set()
+    limits = SessionLimits(busy=lambda: stats.speaking or turns.busy() or speaker.busy() or bool(controls))
+    data_rate = DataRate()
+
+    def spawn(coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        return task
+
+    async def end_session(reason: str) -> None:
+        """Tell the page why (it shows it), then close the room for everyone (the mic stops) and finish."""
+        if ending["reason"]:
+            return
+        ending["reason"] = reason
+        logger.info("session %s: ending (%s)", room_name, reason)
+        try:
+            await ctx.room.local_participant.publish_data(json.dumps({"type": "session_end", "reason": reason}),
+                                                          reliable=True, topic=CONTROL_TOPIC)
+            await asyncio.sleep(0.5)   # let it arrive before the room goes
+        except Exception:
+            pass
+        try:
+            await ctx.delete_room()
+        except Exception as err:
+            logger.warning("session %s: room not deleted (%s)", room_name, type(err).__name__)
+        ctx.shutdown(reason=reason)
+
+    async def watch_limits() -> None:
+        while not ending["reason"]:
+            await asyncio.sleep(1.0)
+            reason = limits.check()
+            if reason:
+                await end_session(reason)
+
+    def on_data(packet: rtc.DataPacket) -> None:
+        msg = accept_page_packet(packet, user_id, data_rate)
+        if msg is None:
+            return
+        if msg["type"] == "voice_context":
+            page.update(msg)   # never logged: it can hold the location
+            return
+        limits.touch()
+        task = spawn(handle_control(msg, user_id, room_name, page.snapshot(), call_control, publish))
+        controls.add(task)
+        task.add_done_callback(controls.discard)
+
+    async def call_control(payload: Dict) -> Dict:
+        return await asyncio.to_thread(brain_client.call_control, payload)
+
+    def on_utterance(uid: str, pcm: bytes, _rate: int, ended: float, continues: bool) -> None:
+        # Its own task per utterance: STT overlaps freely and the VAD loop never waits. The slot is
+        # reserved now, in speech order, so brain turns run in that order whatever STT does.
+        slot = turns.reserve(ended, continues)
+        task = asyncio.create_task(transcribe_and_send(uid, pcm, ended, stats, saver, publish, slot, turns))
+        stt_tasks.add(task)
+        task.add_done_callback(stt_tasks.discard)
 
     def start_track(track: rtc.Track) -> None:
         if track.kind != rtc.TrackKind.KIND_AUDIO or track.sid in started:
             return
         started.add(track.sid)
         logger.info("listening to a mic track (debug wav %s)", "on" if DEBUG_WAV else "off")
-        task = asyncio.create_task(run_vad(mic_frames(track), vad, stats, saver))
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
+        spawn(run_vad(mic_frames(track), vad, stats, saver, on_utterance, ignore=speaker.guarded,
+                      activity=limits.touch))
 
     def on_participant_left(_p: rtc.RemoteParticipant) -> None:
         if not ctx.room.remote_participants:
             ctx.shutdown(reason="user left")
 
     async def log_summary() -> None:
+        # The user left: queued brain turns are skipped (nothing acts for a user who is gone); a turn
+        # already at the brain finishes. Then the call's memory and pending items are cleared, as /ws/voice
+        # does when its socket closes. LiveKit allows ~10 s for all of this.
+        turns.closed = True
+        ending["reason"] = ending["reason"] or "user left"   # stops watch_limits
+        pending = set(stt_tasks) | set(turns.tasks) | set(controls)
+        if pending:  # transcriptions still in flight finish, so they count (and their .txt is saved)
+            await asyncio.wait(pending, timeout=7)
+        await speaker.close()  # nobody is listening any more
+        await source.aclose()
+        if user_id:
+            try:
+                await asyncio.to_thread(brain_client.end_session, user_id, room_name)
+            except Exception as err:
+                logger.warning("session %s: memory not cleared (%s); it expires in 30 min", room_name,
+                               getattr(err, "code", type(err).__name__))
         logger.info("session %s: %s", room_name, stats.summary())
+        logger.info("session %s stt: %s", room_name, stats.stt_summary())
+        logger.info("session %s brain: %s", room_name, stats.brain_summary())
+        logger.info("session %s chain: %s", room_name, stats.chain_summary())
 
     ctx.add_shutdown_callback(log_summary)
     # Register before connecting so a track that arrives during connect isn't missed.
     ctx.room.on("track_subscribed", lambda track, _pub, _p: start_track(track))
     ctx.room.on("participant_disconnected", on_participant_left)
+    ctx.room.on("data_received", on_data)
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     logger.info("joined room %s", room_name)
+    options = rtc.TrackPublishOptions()
+    options.source = rtc.TrackSource.SOURCE_MICROPHONE
+    await ctx.room.local_participant.publish_track(rtc.LocalAudioTrack.create_audio_track(AGENT_TRACK_NAME, source),
+                                                   options)
+    logger.info("agent audio track published (%d Hz, speak guard %s, tail %.1f s)", source.sample_rate,
+                "on" if SPEAK_GUARD else "off", SPEAK_GUARD_TAIL_S)
+    limits.touch()   # the idle clock starts once the agent is ready
+    spawn(watch_limits())
+    logger.info("session limits: idle %.0f s, max %.0f s", IDLE_TIMEOUT_S, MAX_SESSION_S)
 
     # Tracks that were already subscribed before the handler could see them.
     for participant in ctx.room.remote_participants.values():

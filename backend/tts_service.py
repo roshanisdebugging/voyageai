@@ -141,6 +141,7 @@ def synthesize_speech_sarvam(
     use_cache: bool = True,
     raise_errors: bool = False,
     max_chars: int = VOICE_REPLY_MAX_CHARS,
+    session: Optional[requests.Session] = None,
 ) -> Optional[str]:
     """
     Speech via Sarvam (SARVAM_TTS_MODEL, default bulbul:v3) as Base64-encoded WAV
@@ -151,6 +152,7 @@ def synthesize_speech_sarvam(
     they can contain the user's own words, which must never be stored.
     raise_errors=True raises SarvamTTSError(reason) instead of returning None (voice uses it to
     report why: no_api_key, http_429 <code>, no_audio_in_response, request_failed <Exc>).
+    session: a caller's keep-alive HTTP session (the LiveKit agent); None = a new connection per call, as before.
     """
     if not text or not text.strip():
         return None
@@ -206,13 +208,14 @@ def synthesize_speech_sarvam(
     # 3. Call Sarvam TTS Endpoint
     reason = ""
     language = target_language_code
+    post = (session or requests).post
     try:
-        response = requests.post(SARVAM_TTS_URL, json=body(language), headers=headers, timeout=6.0)
+        response = post(SARVAM_TTS_URL, json=body(language), headers=headers, timeout=6.0)
         fallback = _retry_language(model, resolved_spk, language) if response.status_code == 400 else None
         if fallback:
             print(f"[SARVAM TTS] {resolved_spk} refused {language}; retrying with {fallback}", flush=True)
             language = fallback
-            response = requests.post(SARVAM_TTS_URL, json=body(language), headers=headers, timeout=6.0)
+            response = post(SARVAM_TTS_URL, json=body(language), headers=headers, timeout=6.0)
         if response.status_code == 200:
             data = response.json()
             audios = data.get("audios", [])

@@ -2,6 +2,11 @@
 
 - Step 1: prove the audio path (token route, /dev/livekit-test, agent joins the room).
 - Step 2: the agent detects speech with the Silero VAD plugin (see "Step 2" below).
+- Step 3: each utterance is transcribed by Sarvam and OpenAI in parallel, shown side by side
+  on the test page (see "Step 3" below).
+- Step 4: the Sarvam transcript goes to the voice brain (`backend/voice/agent.py`, through the
+  backend), and the reply is shown on the test page as text (see "Step 4" below).
+- Step 5: the reply is spoken with Sarvam TTS on the agent's own audio track (see "Step 5" below).
 
 Separate from the push-to-talk voice (`/ws/voice`, `backend/voice/`, `MicButton`), which is unchanged.
 
@@ -10,9 +15,21 @@ Separate from the push-to-talk voice (`/ws/voice`, `backend/voice/`, `MicButton`
       │ join room, publish mic                        new room per call, identity = user id,
       ▼                                               token dispatches "cruiser-agent"
  LiveKit server ──job──▶ livekit_voice/agent.py ──▶ Silero VAD ──▶ log (+ recordings/<room>/utt-NNN.wav)
+                                                        │ each utterance
+                                                        ▼
+                                  Sarvam STT ‖ OpenAI STT ──▶ data message "transcript" ──▶ test page
+                                                        │ Sarvam text, one turn at a time
+                                                        ▼
+               backend POST /internal/voice/turn (127.0.0.1:8000) ──▶ voice brain ──▶ data message "reply"
+                                                        │ reply_text
+                                                        ▼
+                              Sarvam TTS (tts_live.py) ──▶ agent audio track "cruiser-voice" ──▶ test page <audio>
 ```
 
 Keys: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` in `backend/.env` (both the app and the agent read it).
+Step 3 also uses `SARVAM_API_KEY` and `OPENAI_API_KEY` from the same file.
+Step 4 uses `AGENT_INTERNAL_SECRET` (both read it; never share or commit it) and, in the agent,
+`BACKEND_INTERNAL_URL` (default `http://127.0.0.1:8000`: uvicorn directly, not nginx).
 
 ## Setup (once)
 
@@ -51,24 +68,151 @@ Log in to the app, then open http://localhost:5173/dev/livekit-test and tap **St
 
 The Silero model loads once per worker process (prewarm). Each mic track goes through the
 plugin's VAD stream. Settings are in one block at the top of `agent.py`: activation threshold 0.6,
-0.8 s silence ends a turn, 0.5 s prefix padding, 30 s max (longer speech is split into
-contiguous pieces), and under 0.5 s of speech is dropped.
+1.1 s silence ends a turn, 0.5 s prefix padding, 29 s max (longer speech is split into
+contiguous pieces; 29 s + padding stays under Sarvam's 30 s limit), and under 0.5 s of speech
+is dropped.
 
 Log while you talk (`t=` is seconds of audio since the mic track started):
 ```
 t=5.09s speech started
-t=8.32s speech ended (duration 2.50 s)
+t=8.62s speech ended (duration 2.50 s) utt-001
 t=13.50s speech started
-t=14.53s dropped (too short, 0.29 s)
+t=14.83s dropped (too short, 0.29 s)
 session voice-xxxx: audio 51.11 s, speech 38.46 s (75.3%), silence not sent 12.64 s, 4 utterances, 1 dropped
 ```
-The session line prints when you leave the page.
+The session lines print when you leave the page.
 
 `VOICE_DEBUG_WAV=1` (default off) saves each kept utterance to
 `recordings/<room>/utt-001.wav`, `utt-002.wav`, ... (16 kHz, 16-bit mono). Each file holds about
-0.5 s before the speech, the speech, and the ~0.8 s of silence the VAD waited before ending it.
-Recordings are gitignored; delete them when done. No audio is sent anywhere yet.
+0.5 s before the speech, the speech, and the ~1.1 s of silence the VAD waited before ending it.
+Recordings are gitignored; delete them when done.
+
+## Step 3: speech-to-text, two providers side by side
+
+Each kept utterance (including both halves of a split) goes, with its padding, to Sarvam
+(`stt_compare.py`), in a background task so the VAD never waits:
+- **Sarvam** `saaras:v4`, REST `POST https://api.sarvam.ai/speech-to-text`, mode `translit`
+  (Roman script), language `unknown` (auto-detect). Change `SARVAM_MODE` to `codemix` to get
+  Hindi in Devanagari and English in Latin script. One keep-alive HTTP session per worker
+  process, so only the first call of a session pays the TCP + TLS handshake.
+- **OpenAI**, only with `STT_COMPARE=1` (in `backend/.env` or the shell): called in parallel, for
+  side-by-side comparison. The same code as the push-to-talk voice (`backend/voice/stt.py`,
+  model `VOICE_STT_MODEL`, Hinglish hint). A result that is just the hint is marked `(echo)`.
+
+`seconds` is the wall time of the HTTP call: connection (if new), upload, provider processing,
+download. On a slow uplink the upload matters: a 16 kHz WAV is ~32 KB per second of audio.
+
+A failure in one provider doesn't stop the other. Log per utterance (with `STT_COMPARE=1`):
+```
+utt-001 sarvam -> 'mujhe jaipur jaana hai' (0.61 s) | openai -> 'Mujhe Jaipur jaana hai.' (0.84 s)
+session voice-xxxx stt: openai avg 0.84 s (2 ok, 0 errors) | sarvam avg 0.61 s (2 ok, 0 errors) | speech ended -> sent avg 0.90 s
+```
+The agent sends one reliable data message per utterance on the topic `transcript`:
+`{"type": "transcript", "id": "utt-001", "results": {"sarvam": {"text", "language", "seconds", "error", "echo"}, "openai": {...}}}`.
+`error` is a short code (e.g. `http_403:invalid_api_key_error`), never a key or a response body.
+The test page lists them under the level meter. With `VOICE_DEBUG_WAV=1`, `utt-001.txt` next to
+the WAV holds both results.
+
+With `STT_COMPARE=1` every utterance is billed by both providers: stop the agent when you're done testing.
+
+## Step 4: the voice brain
+
+Pick a trip on the test page (optional). The token route checks the user owns it
+(`ownership.find_owned_trip`, 404 otherwise) and puts the user and trip ids in the agent's dispatch
+metadata, which only the server can set. The agent never takes a trip id from the browser.
+
+After each transcript, the agent sends the Sarvam text to `POST /internal/voice/turn`
+(`brain_route.py`). That runs the same brain turn as `/ws/voice` (`voice.pipeline.decide_reply`:
+tools, Redis memory and pending items keyed by user + room), without TTS. It also checks trip ownership
+again and applies the same per-user rate limits (shared with the mic button: 15 a minute, 100 a day).
+The reply goes to the page on the topic `reply`:
+`{"type": "reply_meta", "id": "utt-003", "reply_text", "ui_actions", "action", "note", "pending_confirmation", "llm_ms", "tool_ms", ...}`
+(`/ws/voice`'s reply field names, without audio), or `{"type": "error", "id", "stage": "brain", "code"}`.
+
+- **Order:** one brain call at a time per call, in the order speech ended (`BrainTurns` in `agent.py`).
+  STT still runs in parallel; a later utterance whose STT finishes first waits its turn.
+- **Split utterances** (29 s max) are one brain turn: the first part's text is held and joined with
+  the continuation's. If the VAD is quiet for 1.5 s without a continuation, the held part goes alone.
+- **Empty / echo transcripts** skip the brain: no reply, a log line only.
+- **Leaving the page:** queued turns are skipped, then `/internal/voice/end` clears the call's memory.
+
+Log per turn, and per session:
+```
+utt-001 brain 1.84 s (backend 1.80 s, waited 0.00 s) | speech ended -> reply sent 3.10 s | navigate:itinerary
+session voice-xxxx brain: brain avg 1.84 s (2 ok, 0 errors, 0 skipped) | speech ended -> reply sent avg 3.10 s
+```
+
+**`/internal/` is never public.** The agent calls uvicorn directly on 127.0.0.1. The proxies return 404
+for `/internal/` (`deploy/nginx/proxy.conf` for Docker; add the same line to the local nginx in front
+of :8000/:8001, which is outside this repo). The route also refuses any request carrying proxy headers
+(`X-Forwarded-For`, `X-Real-IP`, `Forwarded`), and needs the `X-Agent-Secret` header.
+
+## Step 5: the agent speaks
+
+After the reply text is sent (`reply_meta`, so the text and ui_actions show at once), the agent turns
+`reply_text` into speech with `tts_live.py`, which reuses `backend/tts_service.py` exactly as the mic button
+does: the same `SARVAM_TTS_MODEL`, `VOICE_TTS_SPEAKER`, `SARVAM_TTS_PACE`, `SARVAM_TTS_SAMPLE_RATE`, the
+480-character cut, never cached (`use_cache=False`), off with `VOICE_TTS_ENABLED=false`. One keep-alive HTTP
+session per worker process. The voice language follows the reply's words, as in `/ws/voice` (the backend sends
+it as `tts_language`).
+
+The audio goes out on the agent's own track (`rtc.AudioSource` at `SARVAM_TTS_SAMPLE_RATE`, created once per
+session), in 20 ms frames at real-time pace. Replies are spoken one at a time, in order; TTS for the next reply
+starts while the previous one plays. The page plays the track through an `<audio>` element and shows
+"Cruiser is speaking" (LiveKit's active-speaker event). For each reply the agent also sends
+`{"type": "reply_audio", "id", "tts_ms", "tts_error"}` on `reply` when the audio starts, or at once if TTS
+failed (the text reply stands, the session carries on).
+
+**Speak guard (until barge-in, step 7).** The mic stays on. Speech that *starts* while the agent's audio is
+playing, or within `SPEAK_GUARD_TAIL_S` (0.5 s) after it played out, is ignored and logged
+(`speech ignored (agent speaking)`), so the agent can't answer its own voice. `SPEAK_GUARD=0` turns it off.
+The browser's echo cancellation (on by default in livekit-client, with noise suppression, auto gain and voice
+isolation) removes most of the agent's voice from the mic, since Chrome uses the tab's WebRTC playback as its
+reference; the guard covers what leaks through on a loud speaker. The cost: you can't interrupt Cruiser yet,
+and a reply started within 0.5 s of it finishing is ignored. If it still answers itself on loud speakers,
+raise `SPEAK_GUARD_TAIL_S`.
+
+Log per turn, and at the end of the session the whole chain:
+```
+utt-001 tts 0.62 s (1.45 s of audio) | speech ended -> first audio 3.10 s
+session voice-xxxx chain: stt avg 0.61 s | brain avg 1.90 s | tts avg 0.62 s (2 ok, 0 errors) | total (speech ended -> first audio) avg 3.20 s
+```
+
+## The real mic button (feature flag)
+
+`VITE_VOICE_ENGINE=livekit` (frontend/.env), or per browser `localStorage.setItem('cruiser_voice_engine', 'livekit')`
+and reload, makes the app's own mic button use LiveKit. Default `websocket`: push-to-talk over `/ws/voice`, unchanged.
+One tap starts a session and the mic stays on; the next tap ends it. The pill says "Mic on · Listening / Thinking /
+Speaking" for the whole session, the button has a red dot, and "Heard: <words>" shows for about 3 s after each sentence.
+Frontend: `src/voice/voiceEngine.ts`, `src/voice/livekit/liveKitVoice.ts` (session), `useLiveKitVoice.ts` (hook),
+`liveKitMessages.ts` (agent messages -> `/ws/voice`'s, so MicButton's own handler runs ui_actions, the note, the
+Confirm card and errors). `livekit-client` is its own chunk, downloaded only in livekit mode.
+
+**Who:** the token route serves only the user ids in `LIVEKIT_VOICE_ALLOWED_USERS` (backend/.env, comma-separated).
+Unset or empty = nobody (403), so the dev test page needs it too. Then 10 tokens a minute per user (Redis down -> 503).
+
+**Context (`voice_context`, page -> agent):** screen, open trip, location (only if the browser has granted it), the
+place page on screen, the voice language; sent after joining and whenever one changes. The agent keeps the latest and
+attaches the one current when each sentence *ended* to its brain turn. All hints: the backend checks them as
+`/ws/voice`'s `start` does (`_parse_location`, `_screen_place`, `normalize_choice`), and the trip is ownership-checked
+against the signed user on every turn and every confirm. The user and the conversation (the room) never come from
+the page; the agent drops page messages from anyone but the session's user, over 2 KB, or over 10 a second.
+
+**Confirm card (`voice_control`):** `{type: "confirm" | "cancel" | "draft_done", pending_id, request_id}` -> the agent
+-> `POST /internal/voice/control` (same calls as `/ws/voice`) -> `confirm_result` back on `voice_control`. Saying
+"haan" works through the normal brain turn.
+
+**New agent messages:** `reply_audio_done` (played out: the page goes back to listening), `turn_skipped` (nothing usable
+heard), `session_end` (`idle` | `max_length` | `rate_limited` | `demo_limit`); brain errors carry the backend's `message`.
+
+**Always-on mic safety:** the agent ends the session after `VOICE_IDLE_TIMEOUT_S` (120) without speech and nothing being
+answered or spoken, after `VOICE_MAX_SESSION_S` (600) in total, or on `rate_limited` / `demo_limit` (each further
+sentence would still cost STT): it says why on `voice_control`, then deletes the room. The page has backup timers
+(150 s / 630 s), gives up if no agent joins within 10 s, asks for the mic before the token (a denial costs no session),
+and shows "Reconnecting..." while LiveKit restores a dropped connection. A closed tab leaves the room (livekit-client on
+pagehide; otherwise LiveKit times the participant out) and the agent clears the call's memory.
 
 ## Not done yet
 
-Rate limit on the token route (TODO in `token_route.py`), STT, agent logic, TTS.
+Rate limit on STT (only the session limits bound it); a relevance gate for the always-on mic (anything said nearby
+becomes a turn; big actions still need a Confirm); barge-in (step 7: a tap ends the session, it doesn't interrupt).

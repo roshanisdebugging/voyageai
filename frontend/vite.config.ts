@@ -31,6 +31,9 @@ export default defineConfig({
             if (/@googlemaps|supercluster|kdbush|fast-equals/.test(id)) {
               return 'vendor-maps'; // only the map page loads it
             }
+            if (/livekit|@bufbuild|sdp-transform|webrtc-adapter|[\/]sdp[\/]|[\/]jose[\/]|machina|loglevel|typed-emitter/.test(id)) {
+              return 'vendor-livekit'; // only the LiveKit voice engine loads it (dynamic import, VITE_VOICE_ENGINE=livekit)
+            }
             if (id.includes('lucide-react')) {
               return 'vendor-icons';
             }

@@ -1,0 +1,126 @@
+// LiveKit voice engine (src/voice/livekit/liveKitMessages.ts, voiceEngine.ts, micStatus.ts liveStatusFor):
+// the flag, the agent's messages -> /ws/voice's message types, the listening / thinking / speaking tracker.
+// Run from frontend/: npm test
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadTs } from './tsload.mjs';
+
+const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+let failed = 0, total = 0;
+const check = (name, ok, detail = '') => { total++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail !== '' && !ok ? `  [${detail}]` : ''}`); };
+const J = (v) => JSON.stringify(v);
+
+const E = await loadTs(join(src, 'voice', 'voiceEngine.ts'));
+const M = await loadTs(join(src, 'voice', 'livekit', 'liveKitMessages.ts'));
+const S = await loadTs(join(src, 'voice', 'micStatus.ts'));
+const { resolveVoiceEngine, VOICE_ENGINE, VOICE_ENGINE_KEY } = E;
+const { mapAgentMessage, PhaseTracker, roundLocation, contextMessage, sessionEndText, STUCK_MS } = M;
+
+// 1. The flag
+check('default is websocket', resolveVoiceEngine(undefined, null) === 'websocket');
+check('VITE_VOICE_ENGINE=livekit turns it on', resolveVoiceEngine('livekit', null) === 'livekit');
+check('the browser override wins (livekit over env websocket)', resolveVoiceEngine('websocket', 'livekit') === 'livekit');
+check('the browser override wins (websocket over env livekit)', resolveVoiceEngine('livekit', 'websocket') === 'websocket');
+check('unknown values mean websocket', resolveVoiceEngine('LiveKit', 'yes') === 'websocket' && resolveVoiceEngine(1, {}) === 'websocket');
+check('no window / env in node: websocket', VOICE_ENGINE === 'websocket');
+check('override key name', VOICE_ENGINE_KEY === 'cruiser_voice_engine');
+
+// 2. transcript -> transcript (+ heard)
+const tr = (sarvam) => mapAgentMessage('transcript', { type: 'transcript', id: 'utt-001', results: { sarvam } });
+let ev = tr({ text: ' Jaipur ka plan dikhao ', language: 'hi-IN', error: null });
+check('transcript -> server transcript', ev[0].kind === 'server' && ev[0].msg.type === 'transcript' && ev[0].msg.turn_id === 'utt-001'
+  && ev[0].msg.text === 'Jaipur ka plan dikhao' && ev[0].msg.language === 'hi-IN', J(ev));
+check('transcript -> heard (the "Heard:" line, thinking)', ev[1]?.kind === 'heard' && ev[1].text === 'Jaipur ka plan dikhao', J(ev));
+check('STT error: no heard', tr({ text: 'x', error: 'http_500' }).every((e) => e.kind !== 'heard'));
+check('echo of the hint: no heard', tr({ text: 'x', echo: true }).every((e) => e.kind !== 'heard'));
+check('empty text: no heard', tr({ text: '  ' }).every((e) => e.kind !== 'heard'));
+check('transcript on the wrong topic is ignored', mapAgentMessage('reply', { type: 'transcript', id: 'u', results: {} }).length === 0);
+
+// 3. reply_meta -> the same "reply" as /ws/voice (audio on the track)
+const meta = { type: 'reply_meta', id: 'utt-002', reply_text: 'Jaipur ka plan khol diya.', action: 'open_trip',
+  ui_actions: [{ type: 'open_trip', trip_id: 't1' }, { type: 'navigate', to: '/trip' }], note: 'Details badal sakti hain.',
+  note_attribution: 'Google Maps', pending_confirmation: { id: 'p1', summary: 'Add ₹500 expense?', title: 'Add this expense?' },
+  llm_ms: 900, tool_ms: 10, error_code: undefined };
+ev = mapAgentMessage('reply', meta);
+const r = ev[0].msg;
+check('reply_meta -> server reply', ev[0].kind === 'server' && r.type === 'reply' && r.turn_id === 'utt-002');
+check('reply keeps ui_actions / note / attribution / pending_confirmation / action',
+  J(r.ui_actions) === J(meta.ui_actions) && r.note === meta.note && r.note_attribution === 'Google Maps'
+  && J(r.pending_confirmation) === J(meta.pending_confirmation) && r.action === 'open_trip', J(r));
+check('reply has no base64 audio (it plays from the LiveKit track)', r.reply_audio_base64 === null);
+check('reply -> replied (speaks)', ev[1].kind === 'replied' && J(ev[1].ids) === '["utt-002"]' && ev[1].speaks === true, J(ev[1]));
+ev = mapAgentMessage('reply', { type: 'reply_meta', id: 'utt-004', ids: ['utt-003', 'utt-004'], reply_text: '' });
+check('split utterance: replied for every piece; empty reply does not speak', J(ev[1].ids) === '["utt-003","utt-004"]' && ev[1].speaks === false);
+
+// 4. audio / skipped / errors
+check('reply_audio ok -> audio_start', J(mapAgentMessage('reply', { type: 'reply_audio', id: 'u1', tts_ms: 600, tts_error: null })) === J([{ kind: 'audio_start', id: 'u1' }]));
+ev = mapAgentMessage('reply', { type: 'reply_audio', id: 'u1', tts_ms: 0, tts_error: 'sarvam: http_429 x' });
+check('TTS failure -> tts_failed error (toast) + audio_end', ev[0].msg?.type === 'error' && ev[0].msg.code === 'tts_failed' && ev[1].kind === 'audio_end', J(ev));
+check('TTS disabled is not a failure', J(mapAgentMessage('reply', { type: 'reply_audio', id: 'u1', tts_error: 'tts_disabled' })) === J([{ kind: 'audio_end', id: 'u1' }]));
+check('reply_audio_done -> audio_end', J(mapAgentMessage('reply', { type: 'reply_audio_done', id: 'u1' })) === J([{ kind: 'audio_end', id: 'u1' }]));
+check('turn_skipped -> turn_end', J(mapAgentMessage('reply', { type: 'turn_skipped', id: 'u9' })) === J([{ kind: 'turn_end', id: 'u9' }]));
+ev = mapAgentMessage('reply', { type: 'error', id: 'u5', stage: 'brain', code: 'rate_limited', message: 'Too many voice requests. Try again in a minute.' });
+check('brain error -> error with the backend message + turn_end', ev[0].msg.type === 'error' && ev[0].msg.code === 'rate_limited'
+  && ev[0].msg.message.startsWith('Too many') && ev[1].kind === 'turn_end', J(ev));
+ev = mapAgentMessage('reply', { type: 'error', id: 'u6', stage: 'brain', code: 'timeout' });
+check('brain error without a message gets a plain one', ev[0].msg.message === 'Something went wrong. Please try again.');
+
+// 5. voice_control
+ev = mapAgentMessage('voice_control', { type: 'confirm_result', pending_id: 'p1', ok: true, reply_text: 'Expense add ho gaya.', ui_actions: [{ type: 'refresh', what: 'expenses' }], request_id: 'r1' });
+check('confirm_result -> the same shape as /ws/voice', J(ev[0].msg) === J({ type: 'confirm_result', pending_id: 'p1', ok: true, reply_text: 'Expense add ho gaya.', ui_actions: [{ type: 'refresh', what: 'expenses' }] }), J(ev));
+check('confirm_result: ok only when exactly true', mapAgentMessage('voice_control', { type: 'confirm_result', ok: 'yes' })[0].msg.ok === false);
+check('session_end -> session_end', J(mapAgentMessage('voice_control', { type: 'session_end', reason: 'idle' })) === J([{ kind: 'session_end', reason: 'idle' }]));
+check('session_end texts', sessionEndText('idle').includes('2 minutes') && sessionEndText('max_length').includes('10-minute') && sessionEndText('x') === 'The voice session ended.');
+check('confirm_result on the reply topic is ignored', mapAgentMessage('reply', { type: 'confirm_result', ok: true }).length === 0);
+check('unknown topic / type / junk ignored', mapAgentMessage('other', { type: 'reply_meta', id: 'x' }).length === 0
+  && mapAgentMessage('reply', { type: 'whatever', id: 'x' }).length === 0 && mapAgentMessage('reply', null).length === 0
+  && mapAgentMessage(undefined, {}).length === 0);
+
+// 6. listening / thinking / speaking
+const t = new PhaseTracker();
+const apply = (topic, msg, now) => mapAgentMessage(topic, msg).forEach((e) => t.apply(e, now));
+check('starts listening', t.phase() === 'listening' && !t.busy());
+apply('transcript', { type: 'transcript', id: 'utt-001', results: { sarvam: { text: 'hospital batao' } } }, 0);
+check('heard -> thinking', t.phase() === 'thinking');
+apply('reply', { type: 'reply_meta', id: 'utt-001', reply_text: 'Paas mein do hospital hain.' }, 100);
+check('reply came, audio not yet -> still thinking', t.phase() === 'thinking');
+apply('reply', { type: 'reply_audio', id: 'utt-001', tts_error: null }, 200);
+check('audio started -> speaking', t.phase() === 'speaking');
+apply('reply', { type: 'reply_audio_done', id: 'utt-001' }, 300);
+check('played out -> listening', t.phase() === 'listening' && !t.busy());
+apply('transcript', { type: 'transcript', id: 'utt-002', results: { sarvam: { text: 'umm' } } }, 400);
+apply('reply', { type: 'turn_skipped', id: 'utt-002' }, 500);
+check('skipped turn -> listening', t.phase() === 'listening');
+apply('transcript', { type: 'transcript', id: 'utt-003', results: { sarvam: { text: 'part one' } } }, 600);
+apply('transcript', { type: 'transcript', id: 'utt-004', results: { sarvam: { text: 'part two' } } }, 700);
+apply('reply', { type: 'reply_meta', id: 'utt-004', ids: ['utt-003', 'utt-004'], reply_text: '' }, 800);
+check('split utterance answered once (empty reply, nothing to speak) -> listening', t.phase() === 'listening', t.phase());
+apply('transcript', { type: 'transcript', id: 'utt-005', results: { sarvam: { text: 'x' } } }, 1000);
+apply('reply', { type: 'error', id: 'utt-005', stage: 'brain', code: 'timeout' }, 1100);
+check('brain error -> listening', t.phase() === 'listening');
+apply('transcript', { type: 'transcript', id: 'utt-006', results: { sarvam: { text: 'x' } } }, 2000);
+apply('reply', { type: 'reply_meta', id: 'utt-006', reply_text: 'Theek hai.' }, 2100);
+apply('reply', { type: 'reply_audio', id: 'utt-006', tts_error: 'sarvam: http_500' }, 2200);
+check('TTS failed -> listening (no stuck "speaking")', t.phase() === 'listening');
+apply('transcript', { type: 'transcript', id: 'utt-007', results: { sarvam: { text: 'x' } } }, 3000);
+t.sweep(3000 + STUCK_MS - 1);
+check('a lost reply still shows thinking before the limit', t.phase() === 'thinking');
+t.sweep(3000 + STUCK_MS + 1);
+check('a lost reply stops counting after STUCK_MS', t.phase() === 'listening');
+
+// 7. context
+check('roundLocation as /ws/voice start', J(roundLocation({ lat: 26.9239451, lng: 75.8267237, accuracy_m: 18.6 })) === J({ lat: 26.92395, lng: 75.82672, accuracy_m: 19 }));
+check('roundLocation: missing / NaN -> null', roundLocation(null) === null && roundLocation({ lat: NaN, lng: 1, accuracy_m: 5 }) === null);
+const cm = JSON.parse(contextMessage({ screen: '/trip', trip_id: 't1', location: null, screen_place: null, voice_language: 'auto' }));
+check('voice_context message', cm.type === 'voice_context' && cm.trip_id === 't1' && cm.screen === '/trip' && cm.location === null);
+check('voice_context is well under the agent\'s 2 KB cap', contextMessage({ screen: '/details/' + 'a'.repeat(190), trip_id: 't'.repeat(80),
+  location: { lat: 1, lng: 2, accuracy_m: 3 }, screen_place: { place_id: 'p'.repeat(300), name: 'n'.repeat(120), address: 'a'.repeat(200) }, voice_language: 'auto' }).length < 2048);
+
+// 8. the pill
+check('live pill: connecting', S.liveStatusFor('connecting')?.text === 'Connecting...');
+check('live pill says the mic is on in every session state', ['listening', 'thinking', 'speaking', 'reconnecting'].every((p) => S.liveStatusFor(p)?.text.startsWith('Mic on')));
+check('live pill: idle shows nothing', S.liveStatusFor('idle') === null);
+check('push-to-talk pill unchanged', S.micStatusFor('recording', 24)?.text === 'Listening... 24s' && S.micStatusFor('waiting', 0)?.text === 'Thinking...');
+
+console.log(`\n${total - failed}/${total} passed`);
+process.exit(failed ? 1 : 0);

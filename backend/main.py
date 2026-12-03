@@ -518,6 +518,9 @@ def verify_trip_ownership(trip_id: str, user_id: str, db: Session) -> TripModel:
 # LiveKit voice prototype (step 1): POST /api/voice/token. Separate from /ws/voice.
 from livekit_voice.token_route import build_token_router  # noqa: E402
 app.include_router(build_token_router(get_current_user))
+# LiveKit step 4: /internal/voice/* for the agent worker only (secret header; blocked at the proxies).
+from livekit_voice.brain_route import router as livekit_brain_router  # noqa: E402
+app.include_router(livekit_brain_router)
 
 
 
