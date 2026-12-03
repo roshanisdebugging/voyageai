@@ -55,6 +55,8 @@ AGENTS.override.md
 test_audio_folder/
 backend/logs/
 backend/livekit_voice/recordings/
+# LiveKit agent: cached acknowledgement audio (make_acks.py), made per voice
+backend/livekit_voice/ack_cache/
 
 # Redis persistence snapshots (runtime artifact)
 dump.rdb

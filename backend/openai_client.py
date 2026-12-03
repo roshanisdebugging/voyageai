@@ -153,6 +153,23 @@ def _session() -> requests.Session:
         return _session_obj
 
 
+OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
+
+
+def warm(timeout: float = 5.0) -> Optional[int]:
+    """Opens this process's keep-alive connection to OpenAI before a voice session's first turn: GET /v1/models,
+    which lists models and bills nothing (no tokens). Returns the HTTP status, or None (no key / failed). Never raises."""
+    api_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    try:
+        res = _session().get(OPENAI_MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout=timeout)
+        res.close()
+        return res.status_code
+    except requests.RequestException:
+        return None
+
+
 def _dropped_idle_connection(exc: requests.RequestException) -> bool:
     """The server closed a pooled keep-alive connection ("Connection aborted": RemoteDisconnected / reset).
     Not a timeout, DNS failure or refused connection (those are not retried)."""

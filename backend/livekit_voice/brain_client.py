@@ -14,6 +14,7 @@ import requests
 TURN_TIMEOUT_S = 40   # a brain turn can be an LLM call plus a tool (Gemini answer, Google look-up)
 CONTROL_TIMEOUT_S = 40  # a confirm can create a trip or queue a rebuild
 END_TIMEOUT_S = 5
+WARM_TIMEOUT_S = 15  # session start: opens the backend's OpenAI / DB / Redis connections (nothing billed)
 
 _session: Optional[requests.Session] = None
 _lock = threading.Lock()
@@ -73,3 +74,9 @@ def call_control(payload: Dict) -> Dict:
 
 def end_session(user_id: str, conversation_id: str) -> None:
     _post("/internal/voice/end", {"user_id": user_id, "conversation_id": conversation_id}, END_TIMEOUT_S)
+
+
+def warm() -> Dict:
+    """Session start: the backend opens its OpenAI, DB and Redis connections before the first turn (and this
+    process's keep-alive connection to the backend). Nothing is billed. Raises BrainError like the others."""
+    return _post("/internal/voice/warm", {}, WARM_TIMEOUT_S)

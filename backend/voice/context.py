@@ -11,9 +11,11 @@ trip's own activities (match_activity). An ID from the model is never used as is
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from types import SimpleNamespace
 from typing import List, Optional, Tuple
 
 MAX_ACTIVITIES_IN_PROMPT = 80
@@ -44,8 +46,11 @@ class TripContext:
     itinerary_status: Optional[str] = None
 
 
-def load(user_id: str, trip_id: Optional[str], today: Optional[date] = None, db=None) -> Optional[TripContext]:
-    """The open trip's context, only if it is the user's own. None otherwise (or on any error)."""
+def load(user_id: str, trip_id: Optional[str], today: Optional[date] = None, db=None,
+         owned=None) -> Optional[TripContext]:
+    """The open trip's context, only if it is the user's own. None otherwise (or on any error).
+    owned: the trip row find_owned_trip(db, trip_id, user_id) already returned in this same session (the LiveKit
+    route's single ownership check); then it is not queried again. Default: checked here, as before."""
     if not user_id or not trip_id:
         return None
     if db is None:
@@ -58,9 +63,24 @@ def load(user_id: str, trip_id: Optional[str], today: Optional[date] = None, db=
     from models_itinerary import ItineraryDayModel, ItineraryModel
     from models_package import TripExpenseModel
     from ownership import find_owned_trip
-    trip = find_owned_trip(db, str(trip_id)[:80], user_id)
+    trip = owned if owned is not None else find_owned_trip(db, str(trip_id)[:80], user_id)
     if not trip:
         return None
+    # Days: the itinerary .first() picked (same LIMIT 1, no ORDER BY), as a subquery of the days query.
+    itin_id = db.query(ItineraryModel.id).filter(ItineraryModel.trip_id == trip.id).limit(1).scalar_subquery()
+    days = (db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itin_id)
+            .order_by(ItineraryDayModel.day_number).all())
+    by_day = _activities_by_day(db, [d.id for d in days])
+    # Amounts only (not whole rows); summed in Python in row order, as before.
+    amounts = [amount for (amount,) in
+               db.query(TripExpenseModel.amount).filter(TripExpenseModel.trip_id == trip.id).all()]
+    return _build(trip, days, by_day, amounts, today)
+
+
+def _build(trip, days, by_day: dict, amounts, today: Optional[date]) -> TripContext:
+    """The context from the rows read (shared by load() and load_owned_one_statement(), so both build it the same
+    way). trip: .id .title .destination .budget .itinerary_status; days: .id .day_number .date in order;
+    by_day: day id -> activities (.id .title .is_done .location_name) in order; amounts: expense amounts in order."""
     if today is None:
         from trip_lifecycle import today_ist
         today = today_ist()
@@ -71,11 +91,6 @@ def load(user_id: str, trip_id: Optional[str], today: Optional[date] = None, db=
         dest = ""
     ctx = TripContext(trip_id=trip.id, title=(trip.title or "")[:80], destination=str(dest)[:80],
                       itinerary_status=getattr(trip, "itinerary_status", None))
-    # Days: the itinerary .first() picked (same LIMIT 1, no ORDER BY), as a subquery of the days query.
-    itin_id = db.query(ItineraryModel.id).filter(ItineraryModel.trip_id == trip.id).limit(1).scalar_subquery()
-    days = (db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itin_id)
-            .order_by(ItineraryDayModel.day_number).all())
-    by_day = _activities_by_day(db, [d.id for d in days])
     n = 0
     for d in days:
         ctx.days.append((d.day_number, d.date or ""))
@@ -86,15 +101,107 @@ def load(user_id: str, trip_id: Optional[str], today: Optional[date] = None, db=
             ctx.activities.append(Act(short=f"a{n}", id=a.id, title=(a.title or "")[:MAX_TITLE],
                                       day_number=d.day_number, date=(d.date or "")[:10], done=bool(a.is_done),
                                       location=(a.location_name or "")[:60]))
-    # Amounts only (not whole rows); summed in Python in row order, as before.
-    ctx.spent = float(sum((amount or 0) for (amount,) in
-                          db.query(TripExpenseModel.amount).filter(TripExpenseModel.trip_id == trip.id).all()))
+    ctx.spent = float(sum((amount or 0) for amount in amounts))
     try:
         target = (trip.budget or {}).get("targetAmount")
         ctx.budget = float(target) if target else None
     except Exception:
         ctx.budget = None
     return ctx
+
+
+class _TripRow:
+    """The trips columns the one-statement read returns, with TripModel's JSON parsing (same errors)."""
+
+    def __init__(self, m):
+        self.id, self.title, self.start_date, self.end_date = m["id"], m["title"], m["start_date"], m["end_date"]
+        self.itinerary_status = m["itinerary_status"]
+        self.destination_json, self.budget_json = m["destination_json"], m["budget_json"]
+
+    @property
+    def destination(self):
+        return json.loads(self.destination_json or "{}")
+
+    @property
+    def budget(self):
+        return json.loads(self.budget_json or "{}")
+
+
+# Ownership + the whole context in ONE statement (LiveKit fast path). Every row comes from the trip CTE "t", whose
+# WHERE is the ownership check (id among the candidates AND user_id): a trip that is not the user's (or is gone)
+# returns no row at all, never partial data. Same reads as load(): the itinerary picked with LIMIT 1 (no ORDER BY),
+# days by day_number, each day's activities in the order "WHERE day_id = <day>" returns them (the same LATERAL
+# OFFSET 0 per day; row_number() OVER () records that order so the final ORDER BY keeps it), the expense amounts
+# in row order (array_agg, summed in Python as before).
+ONE_STATEMENT_SQL = """
+WITH t AS (SELECT id, title, start_date, end_date, itinerary_status, destination_json, budget_json
+           FROM trips WHERE id = ANY(:candidates) AND user_id = :user_id LIMIT 1),
+d AS (SELECT dd.id, dd.day_number, dd.date, row_number() OVER (ORDER BY dd.day_number) AS dn
+      FROM itinerary_days dd
+      WHERE dd.itinerary_id = (SELECT i.id FROM itineraries i WHERE i.trip_id = (SELECT id FROM t) LIMIT 1))
+SELECT t.id, t.title, t.start_date, t.end_date, t.itinerary_status, t.destination_json, t.budget_json,
+       (SELECT array_agg(e.amount) FROM trip_expenses e WHERE e.trip_id = t.id) AS amounts,
+       d.id AS day_id, d.day_number, d.date AS day_date, d.dn,
+       a.id AS act_id, a.title AS act_title, a.is_done, a.location_name, a.an
+FROM t
+LEFT JOIN d ON true
+LEFT JOIN LATERAL (SELECT s.id, s.title, s.is_done, s.location_name, row_number() OVER () AS an
+                   FROM (SELECT id, title, is_done, location_name FROM itinerary_activities
+                         WHERE day_id = d.id OFFSET 0) s) a ON true
+ORDER BY d.dn NULLS LAST, a.an NULLS LAST
+"""
+
+
+def one_statement_supported() -> bool:
+    import database
+    return database.engine.dialect.name == "postgresql"
+
+
+def load_owned_one_statement(user_id: str, trip_id: Optional[str],
+                             today: Optional[date] = None) -> Tuple[Optional["_TripRow"], Optional[TripContext]]:
+    """(trip, context) for the user's own trip, or (None, None): not the user's, deleted, bad id, no trip.
+    One statement on one pooled connection, read in autocommit (no BEGIN round trip). Only that connection's
+    psycopg2 autocommit flag is switched on, and off again before the connection returns to the pool (a local
+    flag, no round trip; the isolation level is never touched, and SQLAlchemy's own psycopg2 pre-ping switches the
+    same flag the same way). If switching it off fails, the connection is invalidated (closed, never reused), so no
+    other code ever gets an autocommit connection. Raises on DB errors (the caller handles them)."""
+    from ownership import trip_id_candidates
+    candidates = trip_id_candidates(str(trip_id or "")[:80])
+    if not candidates or not user_id:
+        return None, None
+    import database
+    from sqlalchemy import text
+    conn = database.engine.connect()   # the pool as configured (pre-ping unchanged)
+    dbapi = None
+    try:
+        dbapi = conn.connection.dbapi_connection
+        dbapi.autocommit = True
+        rows = conn.execute(text(ONE_STATEMENT_SQL), {"candidates": candidates, "user_id": user_id}).mappings().all()
+    finally:
+        try:
+            conn.rollback()   # ends SQLAlchemy's autobegun block (nothing is sent in autocommit)
+            if dbapi is not None:
+                dbapi.autocommit = False
+            reset = dbapi is not None and dbapi.autocommit is False
+        except Exception:
+            reset = False
+        if not reset:
+            conn.invalidate()
+        conn.close()
+    if not rows:
+        return None, None
+    trip = _TripRow(rows[0])
+    days, by_day = [], {}
+    for r in rows:
+        if r["day_id"] is None:
+            continue
+        if r["day_id"] not in by_day:
+            by_day[r["day_id"]] = []
+            days.append(SimpleNamespace(id=r["day_id"], day_number=r["day_number"], date=r["day_date"]))
+        if r["act_id"] is not None:
+            by_day[r["day_id"]].append(SimpleNamespace(id=r["act_id"], title=r["act_title"], is_done=r["is_done"],
+                                                       location_name=r["location_name"]))
+    return trip, _build(trip, days, by_day, list(rows[0]["amounts"] or []), today)
 
 
 def _activities_by_day(db, day_ids: List[str]) -> dict:

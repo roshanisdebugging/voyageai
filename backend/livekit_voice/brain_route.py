@@ -21,11 +21,13 @@ else that started in the browser (trip_id, screen, location, screen_place, voice
 the trip is ownership-checked against user_id on every turn and every confirm (not the user's -> no trip).
 """
 
+import asyncio
 import hmac
 import logging
 import os
 import time
-from typing import Optional
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Optional, Tuple
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -40,6 +42,64 @@ logger = logging.getLogger("voice")  # has a handler (mount_voice); app loggers'
 router = APIRouter(include_in_schema=False)
 
 PROXY_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded")
+
+# The LiveKit fast path (cuts 1-5). LIVEKIT_FAST=0 restores the previous LiveKit brain path exactly. /ws/voice never
+# goes through this module, so it is unchanged either way.
+#   - the trip's ownership check and its context load start at once, in one DB session, while the rate limits are
+#     checked (the result is thrown away if the turn is refused); the trip is ownership-checked once, not twice;
+#   - the context keeps loading while the agent reads its Redis state; the agent waits for it only when it needs it;
+#   - answer_question: the shared Gemini skip, OpenAI straight away while it is on, the Guide history saved in the
+#     background (tour_guide_service._voice_answer_fast).
+_prefetch_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lk-prefetch")
+
+
+def fast_enabled() -> bool:
+    return os.getenv("LIVEKIT_FAST", "1").strip() != "0"
+
+
+def _prefetch(trip_id: Optional[str], user_id: str, trip_out: Future, ctx_out: Future) -> None:
+    """Postgres: one statement (voice.context.load_owned_one_statement) -> trip_out (TripInfo or None: not the
+    user's / deleted / bad id / no trip / error) and ctx_out (TripContext or None). Other databases (tests): one DB
+    session, find_owned_trip once, then load(owned=row), as before. Never raises; both futures always end."""
+    try:
+        if not trip_id:
+            trip_out.set_result(None)
+            ctx_out.set_result(None)
+            return
+        import database
+        from ownership import find_owned_trip
+        from voice import context as trip_context
+        if trip_context.one_statement_supported():
+            # Postgres: ownership + context in one statement (ownership in its WHERE; not the user's -> no rows).
+            # A DB error here goes to the except below: no trip, and the agent loads the context itself.
+            row, ctx = trip_context.load_owned_one_statement(user_id, trip_id)
+            trip_out.set_result(None if row is None else pipeline.TripInfo(
+                title=(row.title or "")[:120], start_date=row.start_date, end_date=row.end_date, id=row.id))
+            ctx_out.set_result(ctx)
+            return
+        with database.SessionLocal() as db:
+            row = find_owned_trip(db, str(trip_id)[:80], user_id)
+            if not row:
+                trip_out.set_result(None)
+                ctx_out.set_result(None)
+                return
+            trip_out.set_result(pipeline.TripInfo(title=(row.title or "")[:120], start_date=row.start_date,
+                                                  end_date=row.end_date, id=row.id))
+            try:
+                ctx_out.set_result(trip_context.load(user_id, row.id, db=db, owned=row))
+            except Exception as err:
+                ctx_out.set_exception(err)   # the agent then loads it itself, as before
+    except Exception as err:
+        if not trip_out.done():
+            trip_out.set_result(None)        # as _resolve_trip: any error -> no trip
+        if not ctx_out.done():
+            ctx_out.set_exception(err)
+
+
+def _start_prefetch(trip_id: Optional[str], user_id: str) -> Tuple[Future, Future]:
+    trip_out, ctx_out = Future(), Future()
+    _prefetch_pool.submit(_prefetch, trip_id, user_id, trip_out, ctx_out)
+    return trip_out, ctx_out
 
 
 class TurnIn(BaseModel):
@@ -90,16 +150,26 @@ def _brain_language(code: Optional[str]) -> Optional[str]:
 @router.post("/internal/voice/turn")
 async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[str] = Header(default=None)) -> dict:
     _require_agent(request, x_agent_secret)
+    entered = time.perf_counter()
+    fast = fast_enabled()
+    # Fast: the trip check + its context start now, alongside the checks below (read-only; unused if refused).
+    prefetch = _start_prefetch(body.trip_id, body.user_id) if fast else None
     # The same per-user limits as a /ws/voice "start" (shared buckets: 15 a minute, 100 a day, fail closed).
     limited = await _check_rate_limits(body.user_id)
+    limits_done = time.perf_counter()
     if limited:
         return {"ok": False, "error": limited, "message": m.ERROR_MESSAGES.get(limited, "Voice error.")}
     demo_msg = await run_in_threadpool(_demo_voice_message, body.user_id)
     if demo_msg:
         return {"ok": False, "error": m.ErrorCode.DEMO_LIMIT, "message": demo_msg}
     await run_in_threadpool(_demo_voice_message, body.user_id, max(1, body.audio_ms // 1000))  # count the seconds
+    demo_done = time.perf_counter()
 
-    trip = await run_in_threadpool(_resolve_trip, body.trip_id, body.user_id)  # not the user's -> no trip
+    if prefetch is not None:
+        trip = await asyncio.wrap_future(prefetch[0])               # not the user's -> no trip
+    else:
+        trip = await run_in_threadpool(_resolve_trip, body.trip_id, body.user_id)  # not the user's -> no trip
+    trip_done = time.perf_counter()
     screen = (body.screen or "")[:200] or None
     ctx = pipeline.TurnContext(
         turn_id=pipeline.new_turn_id(), user_id=body.user_id, session_id=body.conversation_id,
@@ -107,6 +177,7 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
         location=_parse_location(body.location),                  # India only, accuracy <= 1 km, else None
         screen_place=_screen_place(body.screen_place, screen),     # only on /details/<that place_id>
         language=voice_languages.normalize_choice(body.voice_language),
+        fast=fast, trip_ctx_future=prefetch[1] if prefetch is not None else None,
     )
     result = pipeline.TurnResult(turn_id=ctx.turn_id, ok=True, text=body.text,
                                  language=_brain_language(body.language), duration_ms=body.audio_ms)
@@ -122,10 +193,17 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
     if result.action == "error" or result.agent_error_code:
         logger.warning("[VOICE] livekit turn=%s utt=%s agent_error=%s action=%s", ctx.turn_id,
                        body.utterance_id, result.agent_error_code or "-", result.action)
+    # Cut 0 (timings, logs only): pre_ms = before brain_ms (rate limits, demo minutes, trip ownership check).
+    ms = lambda a, b: int((b - a) * 1000)
+    pre_ms = ms(entered, started)
     logger.info("[VOICE] livekit turn=%s utt=%s trip=%s loc=%s screen_place=%s lang=%s brain_ms=%s llm_ms=%s "
-                "prep_ms=%s tool_ms=%s action=%s", ctx.turn_id, body.utterance_id, "yes" if trip else "no",
-                "yes" if ctx.location else "no", "yes" if ctx.screen_place else "no", ctx.language, brain_ms,
-                result.llm_ms, result.prep_ms, result.tool_ms, result.action)
+                "prep_ms=%s tool_ms=%s action=%s pre_ms=%s fast=%s", ctx.turn_id, body.utterance_id,
+                "yes" if trip else "no", "yes" if ctx.location else "no", "yes" if ctx.screen_place else "no",
+                ctx.language, brain_ms, result.llm_ms, result.prep_ms, result.tool_ms, result.action, pre_ms,
+                "on" if fast else "off")
+    steps = {"limits": ms(entered, limits_done), "demo": ms(limits_done, demo_done), "trip": ms(demo_done, trip_done),
+             **result.steps}
+    logger.info("[VOICE] livekit turn=%s steps %s", ctx.turn_id, " ".join(f"{k}={v}" for k, v in steps.items()))
 
     # /ws/voice's "reply" message without the audio fields (no TTS here); same field names.
     reply = m.reply(ctx.turn_id, result.reply_text or "", None, result.reply_mime, 0, result.ui_actions,
@@ -140,7 +218,7 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
     from voice.tts import sarvam_language
     chosen = voice_languages.chosen(ctx.language)
     tts_language = sarvam_language(chosen.code if chosen is not None else detect_lang(result.reply_text, result.language))
-    return {"ok": True, "brain_ms": brain_ms, "reply": reply, "tts_language": tts_language}
+    return {"ok": True, "brain_ms": brain_ms, "pre_ms": pre_ms, "reply": reply, "tts_language": tts_language}
 
 
 @router.post("/internal/voice/control")
@@ -165,6 +243,46 @@ async def voice_control(body: ControlIn, request: Request, x_agent_secret: Optio
         ok = True
     logger.info("[VOICE] livekit %s ok=%s action=%s", body.kind, ok, res.action)
     return {"ok": True, "result": m.confirm_result(body.pending_id, ok, res.reply_text, res.ui_actions)}
+
+
+def _warm_db() -> Optional[int]:
+    import database
+    from sqlalchemy import text
+    started = time.perf_counter()
+    try:
+        with database.SessionLocal() as db:
+            db.execute(text("SELECT 1")).scalar()
+        return int((time.perf_counter() - started) * 1000)
+    except Exception:
+        return None
+
+
+def _warm_redis() -> Optional[float]:
+    started = time.perf_counter()
+    try:
+        from redis_client import redis_conn
+        redis_conn.ping()
+        return round((time.perf_counter() - started) * 1000, 1)
+    except Exception:
+        return None
+
+
+@router.post("/internal/voice/warm")
+async def voice_warm(request: Request, x_agent_secret: Optional[str] = Header(default=None)) -> dict:
+    """Cut 5: the agent calls this once when a session starts, so the first turn doesn't pay for opening
+    connections. Nothing is billed: OpenAI GET /v1/models (no tokens), DB SELECT 1 x2 (two pooled connections:
+    the turn's and the background history write's; also wakes a suspended Neon), Redis PING. No Gemini, no TTS."""
+    _require_agent(request, x_agent_secret)
+    if not fast_enabled():
+        return {"ok": True, "skipped": "LIVEKIT_FAST=0"}
+    import openai_client
+    started = time.perf_counter()
+    openai_status, db1, db2, redis_ms = await asyncio.gather(
+        run_in_threadpool(openai_client.warm), run_in_threadpool(_warm_db), run_in_threadpool(_warm_db),
+        run_in_threadpool(_warm_redis))
+    took = int((time.perf_counter() - started) * 1000)
+    logger.info("[VOICE] livekit warm %s ms: openai=%s db=%s/%s ms redis=%s ms", took, openai_status, db1, db2, redis_ms)
+    return {"ok": True, "ms": took, "openai": openai_status, "db_ms": [db1, db2], "redis_ms": redis_ms}
 
 
 @router.post("/internal/voice/end")

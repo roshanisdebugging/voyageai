@@ -8,6 +8,7 @@
   backend), and the reply is shown on the test page as text (see "Step 4" below).
 - Step 5: the reply is spoken with Sarvam TTS on the agent's own audio track (see "Step 5" below).
 - Step 6: the reply plays from Sarvam's streaming TTS as it arrives (`TTS_STREAM`, see "Step 6" below).
+- Speed: a faster LiveKit brain path, a cached "Ek second." on slow turns, a shorter end-of-speech silence (see "Speed").
 
 Separate from the push-to-talk voice (`/ws/voice`, `backend/voice/`, `MicButton`), which is unchanged.
 
@@ -204,6 +205,40 @@ chunk; an odd byte at a chunk's end is carried into the next one. aiohttp, one H
 utt-001 tts first chunk 0.45 s, done 1.20 s (5.10 s of audio), 0 gaps | speech ended -> first audio 3.70 s
 session voice-xxxx chain: stt avg 0.39 s | brain avg 2.81 s | tts first chunk avg 0.45 s (3 ok, 0 errors), done avg 1.30 s, 0 gaps, 0 rest fallbacks | total (speech ended -> first audio) avg 3.70 s
 ```
+
+## Speed: fast brain path, cached acknowledgement, end-of-speech silence
+
+Settings (backend/.env; the agent reads its own at start, the backend at reload):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `LIVEKIT_FAST` | `1` | The LiveKit brain's fast path (below). `0` = the previous LiveKit path exactly. `/ws/voice` never uses it. |
+| `VAD_MIN_SILENCE_S` | `0.8` | Silence that ends a turn (was 1.1). A pause this long inside a sentence splits it; `0.9` or `1.1` to try. |
+| `ACK_AFTER_S` | `1.5` | Play the cached ack if the brain hasn't answered this long after the end of speech (STT time included; never sooner than 0.5 s after the brain call starts). `0` = off. |
+| `ACK_TEXT_HI` / `_EN` / `_BN` | `Ek second.` / `One moment.` / `এক সেকেন্ড।` | The ack's words (then run `make_acks.py` again). |
+
+Fast path (`brain_route.py`, `voice_answer(fast=True)`):
+- The trip's ownership check and its context load start at once, in one DB session (ownership checked once, not
+  twice), while the rate limits are checked; the context keeps loading while the brain reads its Redis state.
+- answer_question: while Gemini is known to be unavailable (grounded 429 / 400 / 403 / timeout, plain 429 /
+  timeout), no Gemini request is made on the turn: OpenAI answers (with the "Details may vary" note) and timings /
+  prices get "no facts", as before. The state is the Redis key `voice:gemini:skip`, shared by both uvicorn
+  processes. A background probe (lock key `voice:gemini:probe`, at most one per 10 minutes across processes)
+  re-tests grounded Gemini; only a success clears the skip. To force a re-test: delete both keys.
+- The Guide history of an answer is saved in a background thread.
+- `POST /internal/voice/warm` (called by the agent when a session starts): OpenAI `GET /v1/models` (no tokens),
+  two DB `SELECT 1`, Redis `PING`. Nothing billed.
+- The backend logs a `[VOICE] livekit turn=... steps limits= demo= trip= state= route= trip_ctx= memory= model=
+  save= [guard= grounded= plain= openai= history=]` line per turn (ms); the agent logs `brain X s (backend Y s +
+  checks Z s, hop W s, ...)`.
+
+Cached acknowledgement (`acks.py`): run once, from this folder: `.venv\Scripts\python make_acks.py` (one short
+Sarvam call per language; files in `ack_cache/`, gitignored; a voice change makes them not match, and the agent
+logs `no ack for <lang>`). No TTS call during a session. Played only when: the brain hasn't answered after
+`ACK_AFTER_S`, nothing is playing or queued, the user isn't speaking and no other utterance is waiting. The real
+reply is queued after it (never mixed); if the reply's first audio is ready while more than 0.15 s of ack is left,
+the ack fades out (40 ms) and stops. Each ack logs `ack_delay_ms` (how long the ready reply waited for it). The
+speak guard and the idle timer treat it as agent speech.
 
 ## The real mic button (feature flag)
 

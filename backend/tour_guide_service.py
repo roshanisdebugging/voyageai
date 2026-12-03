@@ -1425,8 +1425,87 @@ def _voice_llm(question: str, system_prompt: str) -> Optional[str]:
         return None
 
 
+# ---- LiveKit fast path (voice_answer(fast=True) only; /ws/voice never reads or writes any of this) ----
+# While Gemini is known to be unavailable (grounded: 429 / 400 / 403 / timeout, e.g. no quota or a plan without
+# Search grounding; plain: 429 / timeout), the fast path never calls Gemini on the user's turn: it answers with OpenAI
+# (with the "Details may vary" note) or, for timings / prices, says "no facts". The state is one Redis key, shared by
+# every uvicorn process. One background probe (a lock key, so at most one in GEMINI_PROBE_EVERY_S across processes)
+# re-tests grounded Gemini; only a 200 clears the skip. Redis down: an in-process skip of the same length.
+GEMINI_SKIP_KEY = "voice:gemini:skip"
+GEMINI_PROBE_KEY = "voice:gemini:probe"
+GEMINI_SKIP_TTL_S = 24 * 3600        # safety expiry only; the probe clears it as soon as Gemini answers again
+GEMINI_PROBE_EVERY_S = 600
+# grounding_cooldown: this process saw a 429 in the last 10 min (the /ws/voice path's own per-process cooldown)
+GROUNDED_SKIP_CODES = ("http_429", "http_400", "http_403", "timeout", "grounding_cooldown")
+PLAIN_SKIP_CODES = ("http_429", "timeout")
+_PROBE_QUESTION = "Which state is Jaipur in? One word."
+_skip_local = {"until": 0.0, "reason": None, "probe_at": 0.0}
+
+
+def _gemini_skip_reason() -> Optional[str]:
+    try:
+        from redis_client import redis_conn
+        value = redis_conn.get(GEMINI_SKIP_KEY)
+        return (value.decode() if isinstance(value, bytes) else str(value)) if value else None
+    except Exception:
+        return _skip_local["reason"] if time.time() < _skip_local["until"] else None
+
+
+def _set_gemini_skip(reason: str) -> None:
+    log.warning("[voice answer] gemini skip ON (%s): answers go to OpenAI until a probe succeeds", reason)
+    _skip_local.update(until=time.time() + GEMINI_PROBE_EVERY_S, reason=reason, probe_at=time.time())
+    try:
+        from redis_client import redis_conn
+        redis_conn.set(GEMINI_SKIP_KEY, reason, ex=GEMINI_SKIP_TTL_S)
+        redis_conn.set(GEMINI_PROBE_KEY, "1", ex=GEMINI_PROBE_EVERY_S)   # the first probe waits a full interval
+    except Exception as e:
+        log.warning("[voice answer] gemini skip kept in this process only (redis: %s)", type(e).__name__)
+
+
+def _probe_gemini() -> None:
+    """Background thread: one grounded call. 200 -> skip cleared; anything else (429, timeout, ...) -> skip kept."""
+    text, code = _gemini_rest(_PROBE_QUESTION, "Answer in one word.", grounded=True)
+    if code in (None, "not_grounded") and text:
+        log.info("[voice answer] gemini probe ok: skip OFF")
+        _skip_local.update(until=0.0, reason=None)
+        try:
+            from redis_client import redis_conn
+            redis_conn.delete(GEMINI_SKIP_KEY)
+        except Exception:
+            pass
+    else:
+        log.info("[voice answer] gemini probe failed (%s): skip stays", code)
+        try:
+            from redis_client import redis_conn
+            redis_conn.expire(GEMINI_SKIP_KEY, GEMINI_SKIP_TTL_S)
+        except Exception:
+            _skip_local["until"] = time.time() + GEMINI_PROBE_EVERY_S
+
+
+def _maybe_probe_gemini() -> None:
+    """Starts the background probe if no process has probed in the last GEMINI_PROBE_EVERY_S. Never waits."""
+    try:
+        from redis_client import redis_conn
+        if not redis_conn.set(GEMINI_PROBE_KEY, "1", nx=True, ex=GEMINI_PROBE_EVERY_S):
+            return
+    except Exception:
+        if time.time() - _skip_local["probe_at"] < GEMINI_PROBE_EVERY_S:
+            return
+    _skip_local["probe_at"] = time.time()
+    threading.Thread(target=_probe_gemini, name="gemini-probe", daemon=True).start()
+
+
+def _save_voice_history(user_id: str, q: str, full: str, trip_id: Optional[str], source: str) -> None:
+    try:
+        persist_message(user_id, "user", q, "voice", trip_id, {"via": "voice"})
+        persist_message(user_id, "assistant", full, "voice", trip_id, {"via": "voice", "source": source})
+    except Exception as e:
+        log.warning("[voice answer] history save failed: %s", type(e).__name__)
+
+
 def voice_answer(question: str, lang: str = "hi", user_id: Optional[str] = None,
-                 trip_id: Optional[str] = None, place: Optional[str] = None, facts: Optional[bool] = None) -> Dict[str, Any]:
+                 trip_id: Optional[str] = None, place: Optional[str] = None, facts: Optional[bool] = None,
+                 fast: bool = False) -> Dict[str, Any]:
     """
     Short spoken answer to a travel question (at most 2 sentences).
       1. Cost guard (fails closed, as for every paid answer).
@@ -1438,22 +1517,34 @@ def voice_answer(question: str, lang: str = "hi", user_id: Optional[str] = None,
     Returns {status: ok|declined|no_facts|failed, spoken, full, note, source: gemini_grounded|gemini|openai|None,
              fallback_code}. Never raises. Logs carry outcomes and error codes, never the question or the answer.
     """
+    import time as _time
+    timings: Dict[str, int] = {}   # ms per step (logs only): guard, grounded, plain, openai, history
+
+    def timed(step: str, fn, *args, **kwargs):
+        t0 = _time.perf_counter()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            timings[step] = int((_time.perf_counter() - t0) * 1000)
+
     lang = lang if lang in VOICE_LANG_RULE else "hi"
     q = (question or "").strip()[:500]
     if place and place.strip() and place.strip().lower() not in q.lower():
         q = f"{q} ({place.strip()[:120]})"
-    empty = {"spoken": None, "full": None, "note": None, "source": None, "fallback_code": None}
+    empty = {"spoken": None, "full": None, "note": None, "source": None, "fallback_code": None, "timings": timings}
     if not q:
         return {**empty, "status": "failed"}
     facts = is_fact_question(q) if facts is None else (facts or is_fact_question(q))
 
-    allowed, gate, _reply = evaluate_cost_guards(q)
+    allowed, gate, _reply = timed("guard", evaluate_cost_guards, q)
     if not allowed:
         log.info("[voice answer] cost guard refused (%s)", gate)
         return {**empty, "status": "declined", "spoken": VOICE_DECLINE[lang]}
 
     system_prompt = VOICE_ANSWER_PROMPT.format(lang_rule=VOICE_LANG_RULE[lang], decline=VOICE_DECLINE[lang])
-    raw, code = _gemini_rest(q, system_prompt, grounded=True)
+    if fast:
+        return _voice_answer_fast(q, lang, user_id, trip_id, facts, system_prompt, timed, timings, empty)
+    raw, code = timed("grounded", _gemini_rest, q, system_prompt, grounded=True)
     source, note, fallback_code = "gemini_grounded", None, None
     if code is not None:
         fallback_code = code
@@ -1461,19 +1552,67 @@ def voice_answer(question: str, lang: str = "hi", user_id: Optional[str] = None,
         if facts:
             # Never guess timings or prices: an ungrounded answer to a fact question is not used.
             return {**empty, "status": "no_facts", "spoken": VOICE_NO_FACTS[lang], "fallback_code": code}
-        raw, code2 = (raw, None) if code == "not_grounded" else _gemini_rest(q, system_prompt, grounded=False)
+        raw, code2 = (raw, None) if code == "not_grounded" else timed("plain", _gemini_rest, q, system_prompt,
+                                                                      grounded=False)
         source, note = "gemini", VOICE_NOTE[lang]
         if not raw:
             log.warning("[voice answer] plain gemini failed: %s", code2)
-            raw, source = _voice_llm(q, system_prompt), "openai"
+            raw, source = timed("openai", _voice_llm, q, system_prompt), "openai"
     full = _first_sentences(_clean_spoken(raw or ""), 2)
     if not full:
         return {**empty, "status": "failed", "fallback_code": fallback_code}
 
     if user_id and not _is_guest(user_id):
+        t0 = _time.perf_counter()
         try:
             persist_message(user_id, "user", q, "voice", trip_id, {"via": "voice"})
             persist_message(user_id, "assistant", full, "voice", trip_id, {"via": "voice", "source": source})
         except Exception as e:
             log.warning("[voice answer] history save failed: %s", type(e).__name__)
-    return {"status": "ok", "spoken": full, "full": full, "note": note, "source": source, "fallback_code": fallback_code}
+        timings["history"] = int((_time.perf_counter() - t0) * 1000)
+    return {"status": "ok", "spoken": full, "full": full, "note": note, "source": source, "fallback_code": fallback_code,
+            "timings": timings}
+
+
+def _voice_answer_fast(q: str, lang: str, user_id: Optional[str], trip_id: Optional[str], facts: bool,
+                       system_prompt: str, timed, timings: Dict[str, int], empty: Dict[str, Any]) -> Dict[str, Any]:
+    """voice_answer for the LiveKit path (fast=True), after the cost guard allowed it. Same replies and statuses as
+    the /ws/voice path, but: (cut 1) no Gemini call on the turn while the shared skip is on, and a failure that sets
+    it skips plain Gemini too; (cut 2) the Guide history is saved in a background thread."""
+    source, note, fallback_code, raw = "gemini_grounded", None, None, None
+    skip = _gemini_skip_reason()
+    if skip:
+        _maybe_probe_gemini()           # background, at most one per GEMINI_PROBE_EVERY_S across processes
+        fallback_code = "gemini_skip"
+        if facts:   # never guess timings or prices: as when grounding fails
+            return {**empty, "status": "no_facts", "spoken": VOICE_NO_FACTS[lang], "fallback_code": fallback_code}
+        raw, source, note = timed("openai", _voice_llm, q, system_prompt), "openai", VOICE_NOTE[lang]
+    else:
+        raw, code = timed("grounded", _gemini_rest, q, system_prompt, grounded=True)
+        if code is not None:
+            fallback_code = code
+            log.warning("[voice answer] grounded gemini not used: %s (facts=%s)", code, facts)
+            if code in GROUNDED_SKIP_CODES:
+                _set_gemini_skip(f"grounded:{code}")
+            if facts:
+                return {**empty, "status": "no_facts", "spoken": VOICE_NO_FACTS[lang], "fallback_code": code}
+            source, note = "gemini", VOICE_NOTE[lang]
+            if code != "not_grounded":
+                raw = None
+                if code not in GROUNDED_SKIP_CODES:   # Gemini itself is up (e.g. an empty answer): plain, once
+                    raw, code2 = timed("plain", _gemini_rest, q, system_prompt, grounded=False)
+                    if code2 in PLAIN_SKIP_CODES:
+                        _set_gemini_skip(f"plain:{code2}")
+                    if not raw:
+                        log.warning("[voice answer] plain gemini failed: %s", code2)
+                if not raw:
+                    raw, source = timed("openai", _voice_llm, q, system_prompt), "openai"
+    full = _first_sentences(_clean_spoken(raw or ""), 2)
+    if not full:
+        return {**empty, "status": "failed", "fallback_code": fallback_code}
+    if user_id and not _is_guest(user_id):
+        threading.Thread(target=_save_voice_history, args=(user_id, q, full, trip_id, source),
+                         name="voice-history", daemon=True).start()
+        timings["history"] = 0   # in the background (cut 2)
+    return {"status": "ok", "spoken": full, "full": full, "note": note, "source": source, "fallback_code": fallback_code,
+            "timings": timings}

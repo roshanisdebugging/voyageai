@@ -62,6 +62,21 @@ def _session() -> requests.Session:
         return _sarvam_session
 
 
+SARVAM_WARM_URL = "https://api.sarvam.ai/"   # not an API endpoint: 404, nothing billed
+WARM_TIMEOUT_S = 5
+
+
+def warm_sarvam() -> Dict:
+    """Opens the keep-alive connection sarvam_stt uses (DNS + TCP + TLS), so the first utterance skips it.
+    A GET with NO key header to a non-API URL: never billed. Never raises. -> {"ms", "status"} or {"ms", "error"}."""
+    started = time.perf_counter()
+    try:
+        res = _session().get(SARVAM_WARM_URL, timeout=WARM_TIMEOUT_S)
+        return {"ms": int((time.perf_counter() - started) * 1000), "status": res.status_code}
+    except Exception as err:
+        return {"ms": int((time.perf_counter() - started) * 1000), "error": type(err).__name__}
+
+
 def sarvam_stt(pcm: bytes) -> Dict:
     key = (os.getenv("SARVAM_API_KEY") or "").strip()
     if not key:

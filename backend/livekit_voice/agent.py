@@ -35,8 +35,10 @@ from livekit.agents import AgentServer, AutoSubscribe, JobContext, JobProcess, c
 from livekit.agents.vad import VADEventType
 from livekit.plugins import silero
 
+import acks
 import brain_client
 import tts_live
+import stt_compare
 from stt_compare import describe, transcribe_both
 
 HERE = Path(__file__).parent
@@ -46,7 +48,9 @@ load_dotenv(HERE.parent / ".env")
 
 # ---- Tunable settings -------------------------------------------------------
 ACTIVATION_THRESHOLD = 0.6  # silero activation_threshold (deactivation = plugin default, 0.6 - 0.15)
-MIN_SILENCE_S = 1.1         # silero min_silence_duration: silence that ends a turn
+# silero min_silence_duration: silence that ends a turn. A pause this long inside a sentence splits it (measured:
+# a gap equal to the setting stays one piece, 0.1 s more splits). VAD_MIN_SILENCE_S=0.9 / 1.1 in backend/.env.
+MIN_SILENCE_S = float(os.getenv("VAD_MIN_SILENCE_S", "0.8"))
 PREFIX_PADDING_S = 0.5      # silero prefix_padding_duration: audio kept from before speech starts
 MAX_SPEECH_S = 29.0         # ours: a longer utterance is closed and a new one starts
                             # (29 + 0.5 s padding stays under Sarvam's 30 s REST limit)
@@ -77,6 +81,18 @@ MAX_DATA_PER_S = 10               # page messages beyond this many a second are 
 IDLE_TIMEOUT_S = float(os.getenv("VOICE_IDLE_TIMEOUT_S", "120"))
 MAX_SESSION_S = float(os.getenv("VOICE_MAX_SESSION_S", "600"))
 END_SESSION_CODES = ("rate_limited", "demo_limit")  # brain errors after which every further sentence fails too
+# Cached acknowledgement (acks.py): if the brain hasn't answered ACK_AFTER_S after the END OF SPEECH (STT time
+# included), a short pre-made "Ek second." plays (only when nothing else is playing or waiting). 0 = off. Never
+# sooner than ACK_MIN_AFTER_BRAIN_S after the brain call starts (an utterance whose STT was slow, or that waited
+# behind an earlier turn). The real reply never waits more than ACK_MAX_DELAY_S for it: when the reply's first
+# audio is ready and more ack than that is left, the ack fades out (ACK_FADE_FRAMES x 20 ms) and stops.
+# ACK_LEAD_S: ack audio queued ahead of playout (so it can stop).
+ACK_AFTER_DEFAULT_S = 1.5
+ACK_AFTER_S = float(os.getenv("ACK_AFTER_S", str(ACK_AFTER_DEFAULT_S)))
+ACK_MIN_AFTER_BRAIN_S = 0.5
+ACK_MAX_DELAY_S = 0.15
+ACK_LEAD_S = 0.06
+ACK_FADE_FRAMES = 2
 # -----------------------------------------------------------------------------
 
 logger = logging.getLogger("cruiser-agent")
@@ -123,6 +139,9 @@ class SessionStats:
     tts_fallbacks: int = 0        # streaming failed before audio; the REST call spoke instead
     first_audio_after_s: List[float] = field(default_factory=list)  # "speech ended" -> first agent audio frame
     ignored: int = 0        # utterances ignored by the speak guard
+    ack_after_s: List[float] = field(default_factory=list)  # "speech ended" -> ack's first frame (slow turns only)
+    ack_delay_ms: List[int] = field(default_factory=list)   # how long each real reply waited for an ack to end
+    acks_cut: int = 0       # acks faded out early because the reply was ready
 
     def summary(self) -> str:
         pct = 100 * self.speech_s / self.audio_s if self.audio_s else 0.0
@@ -151,7 +170,9 @@ class SessionStats:
         return (f"stt avg {avg(self.stt_seconds.get('sarvam', []))} | brain avg {avg(self.brain_s)} | "
                 f"tts first chunk avg {avg(self.tts_s)} ({len(self.tts_s)} ok, {self.tts_errors} errors), "
                 f"done avg {avg(self.tts_total_s)}, {self.tts_gaps} gaps, {self.tts_fallbacks} rest fallbacks | "
-                f"total (speech ended -> first audio) avg {avg(self.first_audio_after_s)}")
+                f"total (speech ended -> first audio) avg {avg(self.first_audio_after_s)} | "
+                f"acks {len(self.ack_after_s)} (after avg {avg(self.ack_after_s)}, reply delay max "
+                f"{max(self.ack_delay_ms) if self.ack_delay_ms else 0} ms, {self.acks_cut} cut)")
 
 
 @dataclass
@@ -401,11 +422,14 @@ class BrainTurns:
                  merge_wait_s: float = MERGE_WAIT_S,
                  speak: Optional[Callable[[str, str, Optional[str], float], None]] = None,
                  context: Optional[Callable[[], Dict]] = None,
-                 on_error: Optional[Callable[[str], None]] = None):
+                 on_error: Optional[Callable[[str], None]] = None,
+                 ack: Optional[Callable[[str, str, float], bool]] = None, ack_after_s: float = ACK_AFTER_S):
         self.call_brain, self.publish, self.stats = call_brain, publish, stats
         self.speak = speak              # step 5: (id, reply text, Sarvam language, speech ended), after reply_meta
         self.context = context          # the page context now (PageContext.snapshot); None: the token's trip only
         self.on_error = on_error        # a brain error code (e.g. rate_limited: the session ends)
+        self.ack = ack                  # (id, "hi" / "en" / "bn", speech ended) -> True if an ack was queued
+        self.ack_after_s = ack_after_s
         self.user_id, self.trip_id, self.conversation_id = user_id, trip_id, conversation_id
         self.merge_wait_s = merge_wait_s
         self.closed = False             # the call ended: queued turns are skipped, not sent to the brain
@@ -453,7 +477,7 @@ class BrainTurns:
                 if slot.prev:
                     await slot.prev
                 return
-            await self._turn(slot.prev, text, ids, language, audio_ms, ended, slot.context)
+            await self._turn(slot.prev, text, ids, language, audio_ms, ended, slot.context, own=slot.done)
         finally:
             if slot.outbound and not slot.outbound.ready.done():
                 slot.outbound.ready.set_result(("", ids, audio_ms))
@@ -473,7 +497,7 @@ class BrainTurns:
                 logger.info("%s: no continuation within %.1f s, sending the held part alone", ids[-1], self.merge_wait_s)
                 prev, done = self._next()
                 try:
-                    await self._turn(prev, text, ids, None, audio_ms, carry.ended, carry.context)
+                    await self._turn(prev, text, ids, None, audio_ms, carry.ended, carry.context, own=done)
                 finally:
                     done.set_result(None)
 
@@ -485,8 +509,28 @@ class BrainTurns:
             logger.warning("%s reply not sent (%s)", rid, type(err).__name__)
             return False
 
+    def _ack_language(self, language: Optional[str], context: Optional[Dict]) -> str:
+        """The ack's language: the voice language chosen on the page, else this utterance's STT language."""
+        chosen = str((context or {}).get("voice_language") or "").lower()
+        if chosen in ("hi", "en", "bn"):
+            return chosen
+        code = (language or "").lower()
+        return "en" if code.startswith("en") else "bn" if code.startswith("bn") else "hi"
+
+    async def _ack_later(self, rid: str, lang: str, ended: float, own: Optional[asyncio.Future]) -> None:
+        """ack_after_s after the end of speech with no brain answer: queue the cached ack, only if the user isn't
+        speaking, no later utterance is waiting (this turn is the last one reserved) and the call is on. The Speaker
+        adds: nothing playing or queued."""
+        # From the end of speech (not the brain call); never sooner than ACK_MIN_AFTER_BRAIN_S after the brain
+        # call starts (an utterance that waited behind an earlier turn).
+        await asyncio.sleep(max(ACK_MIN_AFTER_BRAIN_S, ended + self.ack_after_s - time.perf_counter()))
+        if self.closed or self.stats.speaking or own is None or self._tail is not own or self._carry is not None:
+            return
+        self.ack(rid, lang, ended)
+
     async def _turn(self, prev: Optional[asyncio.Future], text: str, ids: List[str], language: Optional[str],
-                    audio_ms: int, ended: float, context: Optional[Dict] = None) -> None:
+                    audio_ms: int, ended: float, context: Optional[Dict] = None,
+                    own: Optional[asyncio.Future] = None) -> None:
         rid = ids[-1]  # the row of the last piece on the page
         waited_from = time.perf_counter()
         if prev:
@@ -506,9 +550,13 @@ class BrainTurns:
                             "location": context.get("location"), "screen_place": context.get("screen_place"),
                             "voice_language": context.get("voice_language")})
         started = time.perf_counter()
+        ack_timer = (asyncio.create_task(self._ack_later(rid, self._ack_language(language, context), ended, own))
+                     if self.ack and self.ack_after_s > 0 else None)
         try:
             body = await self.call_brain(payload)
         except Exception as err:
+            if ack_timer:
+                ack_timer.cancel()
             self.stats.brain_errors += 1
             code = err.code if isinstance(err, brain_client.BrainError) else f"exception:{type(err).__name__}"
             logger.warning("%s brain failed (%s) after %.2f s", rid, code, time.perf_counter() - started)
@@ -519,16 +567,39 @@ class BrainTurns:
                 self.on_error(code)
             return
         brain_s = time.perf_counter() - started
+        if ack_timer:
+            ack_timer.cancel()   # answered in time: no ack (an ack already queued plays; the reply follows it)
         message = {"type": "reply_meta", "id": rid, **({"ids": ids} if len(ids) > 1 else {}), **body["reply"]}
         if await self._send(message, rid):
             after = time.perf_counter() - ended
             self.stats.brain_s.append(brain_s)
             self.stats.reply_after_s.append(after)
-            logger.info("%s brain %.2f s (backend %.2f s, waited %.2f s) | speech ended -> reply sent %.2f s | %s",
-                        rid, brain_s, body.get("brain_ms", 0) / 1000, waited, after, body["reply"].get("action"))
+            backend_s, pre_s = body.get("brain_ms", 0) / 1000, body.get("pre_ms", 0) / 1000
+            logger.info("%s brain %.2f s (backend %.2f s + checks %.2f s, hop %.2f s, waited %.2f s) | "
+                        "speech ended -> reply sent %.2f s | %s", rid, brain_s, backend_s, pre_s,
+                        max(0.0, brain_s - backend_s - pre_s), waited, after, body["reply"].get("action"))
             reply_text = body["reply"].get("reply_text") or ""
             if self.speak and reply_text.strip():
                 self.speak(rid, reply_text, body.get("tts_language"), ended)  # the text is already on the page
+
+
+@dataclass
+class _Ack:
+    """A cached acknowledgement in the Speaker's queue: ready PCM, no TTS call."""
+    pcm: bytes
+    rate: int
+
+
+def _faded(frame: rtc.AudioFrame, index: int, count: int) -> rtc.AudioFrame:
+    """Frame `index` of a `count`-frame linear fade-out (no click when an ack stops early)."""
+    import array
+    samples = array.array("h")
+    samples.frombytes(bytes(frame.data))   # memoryview of int16 -> its raw bytes
+    n = len(samples)
+    for k in range(n):
+        gain = 1.0 - (index * n + k + 1) / (count * n)
+        samples[k] = int(samples[k] * max(0.0, gain))
+    return rtc.AudioFrame(samples.tobytes(), frame.sample_rate, 1, frame.samples_per_channel)
 
 
 def pcm_frames(pcm: bytes, sample_rate: int, frame_ms: int = FRAME_MS):
@@ -623,6 +694,16 @@ class Speaker:
         self._reply_ready = tts.done
         self._queue.put_nowait((rid, ended, tts))
 
+    def ack(self, rid: str, pcm: bytes, rate: int, ended: float) -> bool:
+        """Queues a cached acknowledgement (bytes, no TTS) if nothing is playing or queued. The reply queued after it
+        plays only once it ends (never mixed); see _play_ack for how short that wait is kept."""
+        if self.closed or not pcm or self.busy():
+            return False
+        self._reply_ready = None
+        self.pending += 1
+        self._queue.put_nowait((rid, ended, _Ack(pcm, rate)))
+        return True
+
     async def idle(self) -> None:
         """Waits until every queued reply has been spoken (tests, shutdown)."""
         await self._queue.join()
@@ -637,7 +718,9 @@ class Speaker:
         while True:
             rid, ended, tts = await self._queue.get()
             try:
-                if self.streaming:
+                if isinstance(tts, _Ack):
+                    await self._play_ack(rid, ended, tts)
+                elif self.streaming:
                     await self._speak_stream(rid, ended, tts)
                 else:
                     await self._speak(rid, ended, tts)
@@ -648,6 +731,59 @@ class Speaker:
             finally:
                 self.pending -= 1
                 self._queue.task_done()
+
+    async def _play_ack(self, rid: str, ended: float, ack: "_Ack") -> None:
+        """Plays the ack with at most ACK_LEAD_S queued ahead, checking every 10 ms whether the reply's first audio
+        is ready. Ready with more than ACK_MAX_DELAY_S of ack left: fade out over ACK_FADE_FRAMES frames and stop.
+        ack_delay_ms = how long the ready reply waited for the ack to end (0 if it wasn't ready by then)."""
+        frames = list(pcm_frames(ack.pcm, ack.rate))
+        frame_s = FRAME_MS / 1000
+        ready_at: Optional[float] = None
+        cut = False
+
+        def check_ready() -> None:
+            nonlocal ready_at
+            if ready_at is None and self._reply_ready is not None and self._reply_ready():
+                ready_at = time.perf_counter()
+
+        self.playing = True
+        try:
+            for i, frame in enumerate(frames):
+                if self.closed:
+                    return
+                check_ready()
+                if ready_at is not None:
+                    left = (len(frames) - i) * frame_s + getattr(self.source, "queued_duration", 0.0)
+                    if left > ACK_MAX_DELAY_S:
+                        for j, tail in enumerate(frames[i:i + ACK_FADE_FRAMES]):
+                            await self.source.capture_frame(_faded(tail, j, ACK_FADE_FRAMES))
+                        if i == 0:
+                            self.stats.ack_after_s.append(time.perf_counter() - ended)
+                        cut = True
+                        break
+                await self.source.capture_frame(frame)
+                if i == 0:
+                    self.stats.ack_after_s.append(time.perf_counter() - ended)
+                while getattr(self.source, "queued_duration", 0.0) > ACK_LEAD_S and not self.closed:
+                    await asyncio.sleep(0.01)
+                    check_ready()
+            while getattr(self.source, "queued_duration", 0.0) > 0 and not self.closed:   # the ack's last frames
+                await asyncio.sleep(0.01)
+                check_ready()
+            if self.closed:
+                return
+            await self.source.wait_for_playout()
+            done = time.perf_counter()
+            check_ready()
+            delay_ms = int(max(0.0, done - ready_at) * 1000) if ready_at is not None else 0
+            self.stats.ack_delay_ms.append(delay_ms)
+            self.stats.acks_cut += int(cut)
+            logger.info("%s ack played (%.2f s of audio%s) | speech ended -> ack %.2f s | ack_delay_ms=%d", rid,
+                        len(ack.pcm) / 2 / ack.rate, ", faded out: reply ready" if cut else "",
+                        self.stats.ack_after_s[-1] if self.stats.ack_after_s else 0.0, delay_ms)
+        finally:
+            self.playing = False
+            self.guard_until = time.perf_counter() + self.tail_s
 
     async def _speak(self, rid: str, ended: float, tts: asyncio.Future) -> None:
         speech = await tts
@@ -885,6 +1021,23 @@ async def entrypoint(ctx: JobContext):
     async def call_brain(payload: Dict) -> Dict:
         return await asyncio.to_thread(brain_client.call_turn, payload)
 
+    async def warm_sarvam() -> None:
+        try:   # keyless GET on the STT keep-alive session (nothing billed); warm_sarvam itself never raises
+            res = await asyncio.to_thread(stt_compare.warm_sarvam)
+            logger.info("sarvam warm-up: %s ms (%s)", res.get("ms"), res.get("status") or res.get("error"))
+        except Exception as err:   # never stops the session
+            logger.info("sarvam warm-up failed (%s; ignored)", type(err).__name__)
+
+    async def warm_backend() -> None:
+        sarvam = asyncio.create_task(warm_sarvam())   # alongside the backend warm-up, not after it
+        try:
+            body = await asyncio.to_thread(brain_client.warm)
+            logger.info("backend warm-up: %s ms (openai %s, db %s ms, redis %s ms)", body.get("ms"), body.get("openai"),
+                        body.get("db_ms"), body.get("redis_ms"))
+        except Exception as err:   # never stops the session
+            logger.info("backend warm-up failed (%s; ignored)", getattr(err, "code", type(err).__name__))
+        await sarvam
+
     # Step 5: the agent's voice. The source and track are made once per session (published after connect).
     source = rtc.AudioSource(tts_live.sample_rate(), 1)
     speaker = Speaker(source, publish, stats)
@@ -896,8 +1049,18 @@ async def entrypoint(ctx: JobContext):
         if code in END_SESSION_CODES:   # every further sentence would fail too (and still cost STT)
             spawn(end_session(code))
 
+    # Cached acknowledgements (acks.py): files only, read once per session; a missing one = no ack in that language.
+    ack_audio = acks.load(source.sample_rate) if ACK_AFTER_S > 0 else {}
+
+    def play_ack(rid: str, lang: str, ended: float) -> bool:
+        pcm = ack_audio.get(lang) or ack_audio.get("hi")
+        return bool(pcm) and speaker.ack(rid, pcm, source.sample_rate, ended)
+
     turns = BrainTurns(call_brain, publish, stats, user_id, trip_id, conversation_id=room_name, speak=speaker.say,
-                       context=page.snapshot, on_error=on_brain_error)
+                       context=page.snapshot, on_error=on_brain_error, ack=play_ack if ack_audio else None)
+    logger.info("ack after %.1f s from end of speech (default %.1f; min %.1f s after the brain call starts): %s | "
+                "VAD min silence %.2f s", ACK_AFTER_S, ACK_AFTER_DEFAULT_S, ACK_MIN_AFTER_BRAIN_S,
+                ", ".join(sorted(ack_audio)) or "off", MIN_SILENCE_S)
     controls: set[asyncio.Task] = set()
     limits = SessionLimits(busy=lambda: stats.speaking or turns.busy() or speaker.busy() or bool(controls))
     data_rate = DataRate()
@@ -993,6 +1156,7 @@ async def entrypoint(ctx: JobContext):
 
     ctx.add_shutdown_callback(log_summary)
     spawn(speaker.warm())   # streaming: the Sarvam connection opens while the room connects (nothing billed)
+    spawn(warm_backend())   # the backend opens its OpenAI / DB / Redis connections (nothing billed)
     # Register before connecting so a track that arrives during connect isn't missed.
     ctx.room.on("track_subscribed", lambda track, _pub, _p: start_track(track))
     ctx.room.on("participant_disconnected", on_participant_left)

@@ -51,6 +51,10 @@ class TurnContext:
     turn_number: int = 0             # n-th recording on this connection (error log)
     language: str = L.AUTO           # the user's voice language: "auto" (as before) or a code (voice/languages.py)
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    # LiveKit route only (/ws/voice never sets them): the fast path, and the open trip's context being loaded
+    # (a concurrent.futures.Future, started with the trip's ownership check).
+    fast: bool = False
+    trip_ctx_future: Any = None
 
 
 @dataclass
@@ -75,6 +79,7 @@ class TurnResult:
     action: str = "reply"                # "navigate:<page>" | "reply" | "error"
     llm_ms: int = 0
     prep_ms: int = 0                     # of llm_ms: Redis + DB reads before the first LLM request (logs only)
+    steps: Dict[str, int] = field(default_factory=dict)   # per-step ms (AgentResult.steps; LiveKit logs only)
     # Why the agent failed / fell back. One mechanism: sent to the app as the reply's error_code / error_detail,
     # saved in the debug store's agent_error_code / agent_error_detail and written to logs/voice_errors.md.
     agent_error_code: Optional[str] = None
@@ -137,6 +142,8 @@ def decide_reply(ctx: TurnContext, result: TurnResult) -> None:
         return
     try:
         extra = {"language": choice} if forced else {}     # auto: run_agent is called exactly as before
+        if getattr(ctx, "fast", False):                    # LiveKit only; /ws/voice: no new arguments
+            extra.update(fast=True, trip_ctx_future=getattr(ctx, "trip_ctx_future", None))
         agent = run_agent(text, result.language, user_id=ctx.user_id,
                           conversation_id=ctx.conversation_id or ctx.session_id,
                           screen=ctx.screen, trip=ctx.trip, location=ctx.location, screen_place=ctx.screen_place,
@@ -152,6 +159,7 @@ def decide_reply(ctx: TurnContext, result: TurnResult) -> None:
     result.reply_text, result.ui_actions, result.action, result.llm_ms, result.tool_ms, result.note = (
         agent.reply_text, agent.ui_actions, agent.action, agent.llm_ms, agent.tool_ms, agent.note)
     result.prep_ms = getattr(agent, "prep_ms", 0)
+    result.steps = dict(getattr(agent, "steps", None) or {})
     result.note_attribution = getattr(agent, "note_attribution", None)
     result.pending_confirmation = agent.pending_confirmation
     result.agent_error_code, result.agent_error_detail = agent.error_code, agent.error_detail

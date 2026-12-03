@@ -476,6 +476,9 @@ class AgentResult:
     missing_count: Optional[int] = None                     # trip draft: missing fields (logs)
     google_calls: Optional[int] = None                      # Google requests made by a look-up tool (logs)
     note_attribution: Optional[str] = None                  # "Google Maps" when the note is Google Maps content
+    # Per-step times in ms (logs only; the LiveKit route logs them): state, route, trip_ctx, memory, model, save, and
+    # for answer_question guard, grounded, plain, openai, history. Not sent to the app, not in the [VOICE AGENT] line.
+    steps: Dict[str, int] = field(default_factory=dict)
 
 
 def template_language(stt_language: Optional[str], text: Optional[str] = None) -> str:
@@ -1209,9 +1212,10 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
             user_id: Optional[str] = None, trip: Optional[TripInfo] = None,
             conversation_id: Optional[str] = None, redis_conn=None, trip_ctx=None,
             screen_place: Optional[Dict[str, Any]] = None,
-            location: Optional[Tuple[float, float]] = None) -> AgentResult:
+            location: Optional[Tuple[float, float]] = None, fast: bool = False) -> AgentResult:
     """Check the model's choice and run the tool. user_id comes from the session, never from the model;
-    location from the app (the user's own position, this turn only), never from the model."""
+    location from the app (the user's own position, this turn only), never from the model.
+    fast: the LiveKit path only (answer_question's fast path); False = exactly as before."""
     call = next((c for c in tool_calls if c.get("name") in TOOL_NAMES), None)
     if call is None:
         if tool_calls:  # a tool we don't offer
@@ -1308,16 +1312,19 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
     from tour_guide_service import voice_answer
     ans = voice_answer(str(args.get("question") or "")[:500], lang, user_id=user_id,
                        trip_id=trip.id if trip else None, place=args.get("place"),
-                       facts=args.get("facts") if isinstance(args.get("facts"), bool) else None)
+                       facts=args.get("facts") if isinstance(args.get("facts"), bool) else None,
+                       **({"fast": True} if fast else {}))   # /ws/voice: the call exactly as before
+    steps = dict(ans.get("timings") or {})   # logs only
     if ans["status"] == "ok":
         code = None if ans["source"] == "gemini_grounded" else f"answered_by_{ans['source']}:{ans.get('fallback_code')}"
-        return AgentResult(ans["spoken"], action="answer", error_code=code, note=ans.get("note"))
+        return AgentResult(ans["spoken"], action="answer", error_code=code, note=ans.get("note"), steps=steps)
     if ans["status"] == "declined":
-        return AgentResult(ans["spoken"], action="decline", error_code="cost_guard")
+        return AgentResult(ans["spoken"], action="decline", error_code="cost_guard", steps=steps)
     if ans["status"] == "no_facts":
-        return AgentResult(ans["spoken"], action="answer", error_code=f"no_facts:{ans.get('fallback_code')}")
+        return AgentResult(ans["spoken"], action="answer", error_code=f"no_facts:{ans.get('fallback_code')}", steps=steps)
     return AgentResult(ANSWER_FAILED[lang], action="answer", error_code=f"answer_failed:{ans.get('fallback_code')}",
-                       error_detail=f"answer tool failed: status={ans.get('status')} code={ans.get('fallback_code')}")
+                       error_detail=f"answer tool failed: status={ans.get('status')} code={ans.get('fallback_code')}",
+                       steps=steps)
 
 
 # ---------------- a bare acknowledgement with nothing open (BR-1006)
@@ -1452,13 +1459,55 @@ def _booking_turn(transcript: str, lang: str, user_id: str, conversation_id: str
                                      redis_conn=redis_conn)
 
 
+PREFETCH_WAIT_S = 10.0
+
+
+def _prefetched_context(future, user_id: str, trip: Optional[TripInfo]):
+    """The LiveKit route's prefetched context of the open trip (loaded for this user after its ownership check).
+    Used only if it is for this same trip; if it failed or timed out: loaded here as before (never another trip)."""
+    from voice import context as trip_context
+    if trip is None or not trip.id:
+        return None
+    try:
+        ctx = future.result(timeout=PREFETCH_WAIT_S)
+        if ctx is not None and ctx.trip_id == trip.id:
+            return ctx
+    except Exception as err:
+        logger.info("[VOICE AGENT] prefetched trip context not used (%s); loading it now", type(err).__name__)
+    return trip_context.load(user_id, trip.id)
+
+
+def _record_steps(result: AgentResult, started: float, marks: Dict[str, float], prep_done: Optional[float],
+                  llm_done: Optional[float], ended: float, saved: float) -> None:
+    """Logs only: the turn's step times in ms into result.steps (the tool's own steps, e.g. answer_question's, kept).
+    state = pending / draft / map-action reads (Redis); route = the fixed-reply checks before the model (booking
+    included); trip_ctx = the open trip's context (DB); memory = prompt + memory read (Redis); model = the deciding
+    LLM call; save = pending actions + memory save (Redis), after the tool."""
+    ms = lambda a, b: int((b - a) * 1000)
+    steps = {"state": ms(started, marks["state"])}
+    if "route" in marks:
+        steps["route"] = ms(marks["state"], marks["route"])
+    if "trip_ctx" in marks:
+        steps["trip_ctx"] = ms(marks["route"], marks["trip_ctx"])
+    if "memory" in marks:
+        steps["memory"] = ms(marks["trip_ctx"], marks["memory"])
+    if prep_done and llm_done:
+        steps["model"] = ms(prep_done, llm_done)
+    steps["save"] = ms(ended, saved)
+    result.steps = {**steps, **(result.steps or {})}
+
+
 def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, conversation_id: str,
               screen: Optional[str], trip: Optional[TripInfo], redis_conn=None,
               screen_place: Optional[Dict[str, Any]] = None,
-              location: Optional[Tuple[float, float]] = None, language: Optional[str] = None) -> AgentResult:
+              location: Optional[Tuple[float, float]] = None, language: Optional[str] = None,
+              fast: bool = False, trip_ctx_future=None) -> AgentResult:
     """Blocking (HTTP): call from a threadpool. Never raises.
     language: the user's voice language (voice/languages.py). None / "auto" = as before (templates from the user's
-    words, the model replies in the language spoken); a code = that language's templates and reply rule."""
+    words, the model replies in the language spoken); a code = that language's templates and reply rule.
+    fast (the LiveKit path only; /ws/voice never sets it): answer_question takes its fast path, and the open trip's
+    context comes from trip_ctx_future (a concurrent.futures.Future the route started with the ownership check, so
+    the DB work overlaps this function's Redis reads and the trip is not ownership-checked twice)."""
     from openai_client import LLMError, LLMRateLimited, LLMTransient, chat_tools
     from voice import languages as L
 
@@ -1478,6 +1527,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
     skip_kind: Optional[str] = None
     said = yes_or_no(transcript)
     pending = pop_pending(redis_conn, user_id, conversation_id)
+    marks: Dict[str, float] = {"state": time.perf_counter()}   # step times for the logs only
     answer_to_pending = said if pending else None
     result: Optional[AgentResult] = None
     trip_confirm_step = ((pending_conf is not None and pending_conf.get("tool") == "create_trip")
@@ -1550,17 +1600,23 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
         # no draft, no navigation (a new trip request is not this branch).
         result = AgentResult(EDIT_UNSUPPORTED_REPLY[lang], action="edit_unsupported")
     else:
+        marks["route"] = time.perf_counter()
         from voice import context as trip_context
         if draft_state is not None and skip_kind is None:
             skip_kind = origin_skip_kind(transcript, draft_state.origin_pending or draft_state.awaiting == "origin_check")
         if draft_state is not None and skip_kind == "long":
             draft_state.skip_hint = True           # "pata nahi, Delhi se": a city the model extracts wins
             D.save(redis_conn, user_id, conversation_id, draft_state)
-        trip_ctx = trip_context.load(user_id, trip.id) if trip is not None and trip.id else None
+        if fast and trip_ctx_future is not None:
+            trip_ctx = _prefetched_context(trip_ctx_future, user_id, trip)
+        else:
+            trip_ctx = trip_context.load(user_id, trip.id) if trip is not None and trip.id else None
+        marks["trip_ctx"] = time.perf_counter()
         messages: List[Dict[str, Any]] = [{"role": "system", "content": build_system_prompt(
             screen, trip, draft_line=_draft_line(draft_state), trip_context=trip_context.prompt_text(trip_ctx),
             reply_rule=L.reply_rule(language))}]
         messages += load_memory(redis_conn, user_id, conversation_id)
+        marks["memory"] = time.perf_counter()
         messages.append({"role": "user", "content": transcript})
         used_llm = True
         prep_done = time.perf_counter()
@@ -1579,7 +1635,8 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
             tool_name = next((c.get("name") for c in answer["tool_calls"] if c.get("name") in TOOL_NAMES), None)
             result = _decide(answer["tool_calls"], answer["content"], lang, has_trip=trip is not None,
                              user_id=user_id, trip=trip, conversation_id=conversation_id, redis_conn=redis_conn,
-                             trip_ctx=trip_ctx, screen_place=screen_place, location=location)
+                             trip_ctx=trip_ctx, screen_place=screen_place, location=location,
+                             **({"fast": True} if fast else {}))
             if pending_conf and result.pending_confirmation is None and not result.action.startswith("trip_"):
                 P.clear(redis_conn, user_id, conversation_id)   # a new topic cancels the pending confirmation
             if skip_kind == "long":
@@ -1612,6 +1669,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
     # booking answers (names, phone) stay out of the memory; so do acks and the trip confirm (memory just cleared)
     if result.action not in ("error", "booking", "ack", "trip_confirm", "edit_unsupported"):
         save_turn(redis_conn, user_id, conversation_id, transcript, result.reply_text)
+    _record_steps(result, started, marks, prep_done, llm_done, ended, time.perf_counter())
     logger.info("[VOICE AGENT] action=%s%s%s llm_ms=%s prep_ms=%s tool_ms=%s%s%s%s", result.action,
                 f" step={result.step}" if result.step else "",
                 f" missing={result.missing_count}" if result.missing_count is not None else "",
