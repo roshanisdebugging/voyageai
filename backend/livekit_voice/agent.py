@@ -24,6 +24,7 @@ import logging
 import os
 import time
 import wave
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
@@ -114,8 +115,12 @@ class SessionStats:
     reply_after_s: List[float] = field(default_factory=list)  # "speech ended" -> reply sent
     brain_errors: int = 0
     brain_skipped: int = 0  # empty / echo transcripts, or the call already ended
-    tts_s: List[float] = field(default_factory=list)              # Sarvam TTS calls that returned audio
+    tts_s: List[float] = field(default_factory=list)              # Sarvam TTS calls that returned audio: time to
+                                                                  # the first chunk (REST: the whole call)
+    tts_total_s: List[float] = field(default_factory=list)        # ... and to the last chunk
     tts_errors: int = 0
+    tts_gaps: int = 0             # streaming: playback ran dry waiting for the next chunk
+    tts_fallbacks: int = 0        # streaming failed before audio; the REST call spoke instead
     first_audio_after_s: List[float] = field(default_factory=list)  # "speech ended" -> first agent audio frame
     ignored: int = 0        # utterances ignored by the speak guard
 
@@ -144,7 +149,8 @@ class SessionStats:
         def avg(xs: List[float]) -> str:
             return f"{sum(xs) / len(xs):.2f} s" if xs else "-"
         return (f"stt avg {avg(self.stt_seconds.get('sarvam', []))} | brain avg {avg(self.brain_s)} | "
-                f"tts avg {avg(self.tts_s)} ({len(self.tts_s)} ok, {self.tts_errors} errors) | "
+                f"tts first chunk avg {avg(self.tts_s)} ({len(self.tts_s)} ok, {self.tts_errors} errors), "
+                f"done avg {avg(self.tts_total_s)}, {self.tts_gaps} gaps, {self.tts_fallbacks} rest fallbacks | "
                 f"total (speech ended -> first audio) avg {avg(self.first_audio_after_s)}")
 
 
@@ -543,19 +549,55 @@ class Speaker:
     a data message {"type": "reply_audio", "id", "tts_ms", "tts_error"} goes out on the "reply" topic just before
     its first frame, or at once if TTS failed (the text reply was already sent; the session carries on).
     guarded() is True while frames play and for tail_s after playout, when guard is on (SPEAK_GUARD).
+
+    Step 6, streaming (TTS_STREAM, default on): each reply is a tts_live.SpeechStream and plays from its first
+    chunk; tts_ms = time to the first chunk, and reply_audio_done carries tts_total_ms. At most MAX_STREAMS
+    streams are open at once (the one playing + the next one buffering); later replies start theirs in turn.
+    close() cancels every open stream and never starts a queued one. Streaming off: exactly the step 5 path.
     """
+
+    MAX_STREAMS = 2
+    GAP_SLACK_S = 0.02   # a wait for the next chunk longer than the audio still queued (+ this) is a gap
 
     def __init__(self, source, publish: Publish, stats: SessionStats,
                  synth: Callable[[str, Optional[str]], "tts_live.Speech"] = tts_live.synthesize,
-                 guard: bool = SPEAK_GUARD, tail_s: float = SPEAK_GUARD_TAIL_S):
+                 guard: bool = SPEAK_GUARD, tail_s: float = SPEAK_GUARD_TAIL_S,
+                 streaming: Optional[bool] = None, open_stream: Optional[Callable] = None):
         self.source, self.publish, self.stats, self.synth = source, publish, stats, synth
         self.guard, self.tail_s = guard, tail_s
+        self.streaming = tts_live.stream_enabled() if streaming is None else streaming
+        self.open_stream = open_stream or tts_live.SpeechStream   # (text, language, http session) -> stream
         self.playing = False
         self.guard_until = 0.0
         self.closed = False
         self.pending = 0                # replies queued and not yet spoken (or failed)
         self._queue: asyncio.Queue = asyncio.Queue()
+        self._http = None               # one aiohttp session per agent session (streaming), made on first use
+        self._waiting: deque = deque()  # streams made but not started (over MAX_STREAMS)
+        self._open = 0                  # streams started and not yet finished playing
+        self._stream_tasks: set = set()
+        self._reply_ready: Optional[Callable[[], bool]] = None   # the newest reply: is its first audio ready?
         self._task = asyncio.create_task(self._run())
+
+    def _http_session(self):
+        if self._http is None:
+            self._http = tts_live.new_http_session()
+        return self._http
+
+    async def warm(self) -> None:
+        """Streaming: open the connection to Sarvam before the first reply (nothing synthesized or billed)."""
+        if not self.streaming or self.closed:
+            return
+        took = await tts_live.warm_up(self._http_session())
+        logger.info("tts warm-up: %s", f"connection open in {took:.2f} s" if took is not None else "failed (ignored)")
+
+    def _start_streams(self) -> None:
+        while self._waiting and self._open < self.MAX_STREAMS and not self.closed:
+            stream = self._waiting.popleft()
+            self._open += 1
+            task = asyncio.create_task(stream.run())
+            self._stream_tasks.add(task)
+            task.add_done_callback(self._stream_tasks.discard)
 
     def guarded(self) -> bool:
         return self.guard and (self.playing or time.perf_counter() < self.guard_until)
@@ -567,8 +609,18 @@ class Speaker:
     def say(self, rid: str, text: str, language: Optional[str], ended: float) -> None:
         if self.closed:
             return
+        if self.streaming:
+            stream = self.open_stream(text, language, self._http_session())
+            self.pending += 1
+            self._waiting.append(stream)
+            self._reply_ready = lambda: (getattr(stream, "first_ms", None) is not None
+                                         or getattr(stream, "total_ms", None) is not None)
+            self._queue.put_nowait((rid, ended, stream))
+            self._start_streams()
+            return
         tts = asyncio.ensure_future(asyncio.to_thread(self.synth, text, language))
         self.pending += 1
+        self._reply_ready = tts.done
         self._queue.put_nowait((rid, ended, tts))
 
     async def idle(self) -> None:
@@ -585,7 +637,10 @@ class Speaker:
         while True:
             rid, ended, tts = await self._queue.get()
             try:
-                await self._speak(rid, ended, tts)
+                if self.streaming:
+                    await self._speak_stream(rid, ended, tts)
+                else:
+                    await self._speak(rid, ended, tts)
             except asyncio.CancelledError:
                 raise
             except Exception as err:
@@ -607,6 +662,7 @@ class Speaker:
             await self._send(message, rid)
             return
         self.stats.tts_s.append(speech.tts_ms / 1000)
+        self.stats.tts_total_s.append(speech.tts_ms / 1000)   # REST: first audio = the whole call
         await self._send(message, rid)
         self.playing = True
         try:
@@ -628,15 +684,95 @@ class Speaker:
             self.playing = False
             self.guard_until = time.perf_counter() + self.tail_s
 
+    async def _speak_stream(self, rid: str, ended: float, stream) -> None:
+        try:
+            has_audio = await stream.first_audio()
+            if self.closed:
+                return
+            if not has_audio:
+                error = stream.error or "no_audio"
+                if error not in ("tts_disabled", "empty_text"):
+                    self.stats.tts_errors += 1
+                logger.warning("%s tts failed (%s) after %.2f s%s; the text reply stands", rid, error,
+                               (stream.total_ms or 0) / 1000,
+                               f" (stream: {stream.stream_error})" if stream.stream_error else "")
+                await self._send({"type": "reply_audio", "id": rid, "tts_ms": stream.total_ms or 0,
+                                  "tts_error": error}, rid)
+                return
+            self.stats.tts_s.append(stream.first_ms / 1000)
+            if stream.fallback:
+                self.stats.tts_fallbacks += 1
+                logger.warning("%s tts stream failed (%s); spoken from the REST call", rid, stream.stream_error)
+            await self._send({"type": "reply_audio", "id": rid, "tts_ms": stream.first_ms, "tts_error": None}, rid)
+            await self._play_stream(rid, ended, stream)
+        finally:
+            self._open -= 1
+            self._start_streams()
+
+    async def _play_stream(self, rid: str, ended: float, stream) -> None:
+        rate = stream.sample_rate
+        step = rate * FRAME_MS // 1000 * 2
+        rest, gaps, after = b"", 0, None
+        self.playing = True
+        try:
+            chunks = stream.chunks().__aiter__()
+            while not self.closed:
+                queued, waited_from = getattr(self.source, "queued_duration", 0.0), time.perf_counter()
+                try:
+                    chunk = await chunks.__anext__()
+                except StopAsyncIteration:
+                    break
+                if after is not None and time.perf_counter() - waited_from > queued + self.GAP_SLACK_S:
+                    gaps += 1   # the track ran dry before this chunk came
+                data = rest + chunk
+                full = len(data) - len(data) % step
+                rest = data[full:]
+                for frame in pcm_frames(data[:full], rate):
+                    if self.closed:
+                        break
+                    await self.source.capture_frame(frame)
+                    if after is None:
+                        after = time.perf_counter() - ended
+                        self.stats.first_audio_after_s.append(after)
+            if rest and not self.closed:
+                for frame in pcm_frames(rest, rate):   # the last frame, padded with silence
+                    await self.source.capture_frame(frame)
+            if self.closed:
+                return
+            await self.source.wait_for_playout()
+            self.stats.tts_total_s.append((stream.total_ms or 0) / 1000)
+            self.stats.tts_gaps += gaps
+            if stream.broken:   # played what arrived; never replayed
+                self.stats.tts_errors += 1
+            logger.info("%s tts first chunk %.2f s, done %.2f s (%.2f s of audio), %d gaps%s%s | "
+                        "speech ended -> first audio %.2f s", rid, stream.first_ms / 1000,
+                        (stream.total_ms or 0) / 1000, stream.audio_bytes / 2 / rate, gaps,
+                        " (REST fallback)" if stream.fallback else "",
+                        f", broken: {stream.error}" if stream.broken else "", after or 0.0)
+            await self._send({"type": "reply_audio_done", "id": rid, "tts_total_ms": stream.total_ms,
+                              **({"tts_error": stream.error} if stream.broken else {})}, rid)
+        finally:
+            self.playing = False
+            self.guard_until = time.perf_counter() + self.tail_s
+
     async def close(self) -> None:
+        """The session is over: stop playback, cancel every open stream (nothing more is fetched or billed), never
+        start a queued one, close the HTTP session. Safe to call twice."""
         self.closed = True
         self.playing = False
         try:
             self.source.clear_queue()
         except Exception:
             pass
+        self._waiting.clear()
+        streams = list(self._stream_tasks)
+        for task in streams:
+            task.cancel()
         self._task.cancel()
-        await asyncio.gather(self._task, return_exceptions=True)
+        await asyncio.gather(self._task, *streams, return_exceptions=True)
+        if self._http is not None:
+            http, self._http = self._http, None
+            await http.close()
 
 
 class SessionLimits:
@@ -752,6 +888,7 @@ async def entrypoint(ctx: JobContext):
     # Step 5: the agent's voice. The source and track are made once per session (published after connect).
     source = rtc.AudioSource(tts_live.sample_rate(), 1)
     speaker = Speaker(source, publish, stats)
+    logger.info("tts: %s", "HTTP stream (24000 Hz)" if speaker.streaming else "REST")
     page = PageContext(trip_id)   # the page's voice_context (hints); until the first one, the token's trip
     ending: Dict[str, Optional[str]] = {"reason": None}
 
@@ -780,9 +917,10 @@ async def entrypoint(ctx: JobContext):
         try:
             await ctx.room.local_participant.publish_data(json.dumps({"type": "session_end", "reason": reason}),
                                                           reliable=True, topic=CONTROL_TOPIC)
-            await asyncio.sleep(0.5)   # let it arrive before the room goes
         except Exception:
             pass
+        await speaker.close()   # stop speaking and cancel any open TTS stream now (nothing billed after this)
+        await asyncio.sleep(0.5)   # let session_end arrive before the room goes
         try:
             await ctx.delete_room()
         except Exception as err:
@@ -837,10 +975,10 @@ async def entrypoint(ctx: JobContext):
         # does when its socket closes. LiveKit allows ~10 s for all of this.
         turns.closed = True
         ending["reason"] = ending["reason"] or "user left"   # stops watch_limits
+        await speaker.close()  # nobody is listening any more: stop now, before waiting (open TTS streams cancelled)
         pending = set(stt_tasks) | set(turns.tasks) | set(controls)
         if pending:  # transcriptions still in flight finish, so they count (and their .txt is saved)
             await asyncio.wait(pending, timeout=7)
-        await speaker.close()  # nobody is listening any more
         await source.aclose()
         if user_id:
             try:
@@ -854,6 +992,7 @@ async def entrypoint(ctx: JobContext):
         logger.info("session %s chain: %s", room_name, stats.chain_summary())
 
     ctx.add_shutdown_callback(log_summary)
+    spawn(speaker.warm())   # streaming: the Sarvam connection opens while the room connects (nothing billed)
     # Register before connecting so a track that arrives during connect isn't missed.
     ctx.room.on("track_subscribed", lambda track, _pub, _p: start_track(track))
     ctx.room.on("participant_disconnected", on_participant_left)

@@ -7,6 +7,7 @@
 - Step 4: the Sarvam transcript goes to the voice brain (`backend/voice/agent.py`, through the
   backend), and the reply is shown on the test page as text (see "Step 4" below).
 - Step 5: the reply is spoken with Sarvam TTS on the agent's own audio track (see "Step 5" below).
+- Step 6: the reply plays from Sarvam's streaming TTS as it arrives (`TTS_STREAM`, see "Step 6" below).
 
 Separate from the push-to-talk voice (`/ws/voice`, `backend/voice/`, `MicButton`), which is unchanged.
 
@@ -176,6 +177,32 @@ Log per turn, and at the end of the session the whole chain:
 ```
 utt-001 tts 0.62 s (1.45 s of audio) | speech ended -> first audio 3.10 s
 session voice-xxxx chain: stt avg 0.61 s | brain avg 1.90 s | tts avg 0.62 s (2 ok, 0 errors) | total (speech ended -> first audio) avg 3.20 s
+```
+(Step 6 changed both lines; see below.)
+
+## Step 6: streaming TTS
+
+`TTS_STREAM` (default `1`) speaks each reply from Sarvam's HTTP stream (`POST /text-to-speech/stream`) instead of
+waiting for the whole WAV: `output_audio_codec=linear16` (raw 16-bit PCM, no header), `speech_sample_rate=24000`
+(the agent's track is created at 24000 Hz), the speaker always sent, the same model, pace, 480-character cut and
+language rule (with the same one-time hi-IN retry for a Hindi voice that refuses en-IN). Playback starts at the first
+chunk; an odd byte at a chunk's end is carried into the next one. aiohttp, one HTTP session per agent session.
+
+- The HTTP status is checked before anything is read as audio (errors come as JSON; only their code is kept).
+- Fails **before** any audio with 401/402/403/429: no fallback, `tts_error` `sarvam: http_429 <code>` etc.
+  Any other failure before audio (another status, a timeout, no audio): the step 5 REST call, once.
+  If the server had closed an idle kept-alive connection before answering, the stream is re-sent once first.
+- Breaks **after** audio started: what arrived is played, then it stops; counted as a TTS error; never replayed.
+- At most two streams open per session: the one playing and the next one buffering. When the session ends (user
+  left, idle/max timer, rate limit) every open stream is cancelled and queued ones never start.
+- Warm-up at session start: one GET on `https://api.sarvam.ai/` without the key or any text (nothing can be
+  synthesized or billed), so the first reply doesn't pay the TLS handshake.
+- `reply_audio.tts_ms` = time to the first chunk; `reply_audio_done` adds `tts_total_ms` (and `tts_error` if the
+  stream broke). `TTS_STREAM=0` = exactly the step 5 REST path (and the track at `SARVAM_TTS_SAMPLE_RATE`).
+
+```
+utt-001 tts first chunk 0.45 s, done 1.20 s (5.10 s of audio), 0 gaps | speech ended -> first audio 3.70 s
+session voice-xxxx chain: stt avg 0.39 s | brain avg 2.81 s | tts first chunk avg 0.45 s (3 ok, 0 errors), done avg 1.30 s, 0 gaps, 0 rest fallbacks | total (speech ended -> first audio) avg 3.70 s
 ```
 
 ## The real mic button (feature flag)

@@ -5,3 +5,4 @@ livekit-agents~=1.9
 livekit-plugins-silero~=1.9   # VAD (step 2); the model is bundled, no download
 python-dotenv>=1.0.0
 redis>=5.0.0                 # step 5: tts_service.py imports redis_client (voice never reads or writes Redis)
+aiohttp>=3.9                 # step 6: Sarvam streaming TTS (already installed with livekit-agents)
