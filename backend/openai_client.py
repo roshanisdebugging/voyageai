@@ -15,14 +15,23 @@ OPENAI_REASONING_EFFORT changes the value, never which models get it. Safety net
 
 The same code also talks to Groq's OpenAI-compatible endpoint (itinerary fallback only): pass url=GROQ_CHAT_URL,
 api_key=groq_api_key(), model=groq_model().
+
+Keep-alive: non-streamed calls (chat, chat_tools; so the voice brain and the cost guard) share one HTTP session per
+process, so only the first call pays the TCP + TLS handshake (~0.35 s from India). If the server closed an idle
+pooled connection, the call is retried once on a new connection; never after a timeout. Streamed calls
+(chat_stream) still open their own connection.
 """
+import http.cookiejar
 import json as _json
 import logging
 import os
+import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional, Set
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.exceptions import ProtocolError
 
 logger = logging.getLogger("voyageai.openai")
 
@@ -127,6 +136,45 @@ def _error_fields(res) -> Dict[str, str]:
     return {"code": "", "param": "", "effort": False}
 
 
+_session_lock = threading.Lock()
+_session_obj: Optional[requests.Session] = None
+
+
+def _session() -> requests.Session:
+    """The process-wide keep-alive session (created on first use). Cookies are refused, so no state is kept
+    between calls: the same requests as before, only the connection is reused."""
+    global _session_obj
+    with _session_lock:
+        if _session_obj is None:
+            s = requests.Session()
+            s.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+            s.mount("https://", HTTPAdapter(pool_connections=4, pool_maxsize=10))
+            _session_obj = s
+        return _session_obj
+
+
+def _dropped_idle_connection(exc: requests.RequestException) -> bool:
+    """The server closed a pooled keep-alive connection ("Connection aborted": RemoteDisconnected / reset).
+    Not a timeout, DNS failure or refused connection (those are not retried)."""
+    return (isinstance(exc, requests.ConnectionError) and not isinstance(exc, requests.Timeout)
+            and bool(exc.args) and isinstance(exc.args[0], ProtocolError))
+
+
+def _send(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: Any, stream: bool):
+    if stream:
+        return requests.post(url, headers=headers, json=payload, timeout=timeout, stream=True)
+    if requests.post is not requests.api.post:
+        # A test replaced requests.post: call it, as before the keep-alive session existed.
+        return requests.post(url, headers=headers, json=payload, timeout=timeout)
+    try:
+        return _session().post(url, headers=headers, json=payload, timeout=timeout)
+    except requests.RequestException as exc:
+        if not _dropped_idle_connection(exc):
+            raise
+        logger.info("[OPENAI] keep-alive connection was closed by the server; retrying once on a new connection")
+        return requests.post(url, headers=headers, json=payload, timeout=timeout)
+
+
 def _post(body: Dict[str, Any], timeout: Any, effort: Optional[str], *, request_error=LLMError, stream: bool = False,
           url: str = OPENAI_CHAT_URL, api_key: Optional[str] = None):
     """POST one chat request. Adds reasoning_effort only for models that take it (and retries once without it if
@@ -142,10 +190,7 @@ def _post(body: Dict[str, Any], timeout: Any, effort: Optional[str], *, request_
         if send_effort:
             payload["reasoning_effort"] = send_effort
         try:
-            if stream:
-                res = requests.post(url, headers=headers, json=payload, timeout=timeout, stream=True)
-            else:
-                res = requests.post(url, headers=headers, json=payload, timeout=timeout)
+            res = _send(url, headers, payload, timeout, stream)
         except requests.RequestException as exc:
             raise request_error(f"OpenAI request failed: {type(exc).__name__}", code=type(exc).__name__,
                                 model=model) from exc

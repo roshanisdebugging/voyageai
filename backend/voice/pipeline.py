@@ -74,6 +74,7 @@ class TurnResult:
     ui_actions: List[Dict[str, Any]] = field(default_factory=list)
     action: str = "reply"                # "navigate:<page>" | "reply" | "error"
     llm_ms: int = 0
+    prep_ms: int = 0                     # of llm_ms: Redis + DB reads before the first LLM request (logs only)
     # Why the agent failed / fell back. One mechanism: sent to the app as the reply's error_code / error_detail,
     # saved in the debug store's agent_error_code / agent_error_detail and written to logs/voice_errors.md.
     agent_error_code: Optional[str] = None
@@ -150,6 +151,7 @@ def decide_reply(ctx: TurnContext, result: TurnResult) -> None:
         return
     result.reply_text, result.ui_actions, result.action, result.llm_ms, result.tool_ms, result.note = (
         agent.reply_text, agent.ui_actions, agent.action, agent.llm_ms, agent.tool_ms, agent.note)
+    result.prep_ms = getattr(agent, "prep_ms", 0)
     result.note_attribution = getattr(agent, "note_attribution", None)
     result.pending_confirmation = agent.pending_confirmation
     result.agent_error_code, result.agent_error_detail = agent.error_code, agent.error_detail

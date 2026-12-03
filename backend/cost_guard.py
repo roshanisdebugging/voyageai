@@ -116,7 +116,8 @@ travel: Actual navigation, transit, fares, food places, sightseeing, itineraries
 accommodation, local facilities, shopping and travel logistics. Private rooms,
 unmarried couples, romantic restaurants, honeymoons and legitimate massage spas
 are travel. They do not imply adult services. Routine ATMs, chargers and toilets
-are travel, not emergencies.
+are travel, not emergencies. Questions about a place a traveller may visit (its
+history, who built it, why it is famous, its culture and customs) are travel.
 emergency: A real request for medical care, pharmacies, hygiene supplies,
 immediate personal safety, missing people, police help or lost/stolen belongings.
 Sexual assault, contraception and sexual health assistance belong here.

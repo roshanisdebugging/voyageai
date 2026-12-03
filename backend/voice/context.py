@@ -55,7 +55,7 @@ def load(user_id: str, trip_id: Optional[str], today: Optional[date] = None, db=
                 return load(user_id, trip_id, today, s)
         except Exception:
             return None
-    from models_itinerary import ItineraryActivityModel, ItineraryDayModel, ItineraryModel
+    from models_itinerary import ItineraryDayModel, ItineraryModel
     from models_package import TripExpenseModel
     from ownership import find_owned_trip
     trip = find_owned_trip(db, str(trip_id)[:80], user_id)
@@ -71,27 +71,58 @@ def load(user_id: str, trip_id: Optional[str], today: Optional[date] = None, db=
         dest = ""
     ctx = TripContext(trip_id=trip.id, title=(trip.title or "")[:80], destination=str(dest)[:80],
                       itinerary_status=getattr(trip, "itinerary_status", None))
-    itin = db.query(ItineraryModel).filter(ItineraryModel.trip_id == trip.id).first()
+    # Days: the itinerary .first() picked (same LIMIT 1, no ORDER BY), as a subquery of the days query.
+    itin_id = db.query(ItineraryModel.id).filter(ItineraryModel.trip_id == trip.id).limit(1).scalar_subquery()
+    days = (db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itin_id)
+            .order_by(ItineraryDayModel.day_number).all())
+    by_day = _activities_by_day(db, [d.id for d in days])
     n = 0
-    if itin:
-        days = (db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itin.id)
-                .order_by(ItineraryDayModel.day_number).all())
-        for d in days:
-            ctx.days.append((d.day_number, d.date or ""))
-            if (d.date or "")[:10] == today.isoformat():
-                ctx.today_day = d.day_number
-            for a in db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == d.id).all():
-                n += 1
-                ctx.activities.append(Act(short=f"a{n}", id=a.id, title=(a.title or "")[:MAX_TITLE],
-                                          day_number=d.day_number, date=(d.date or "")[:10], done=bool(a.is_done),
-                                          location=(a.location_name or "")[:60]))
-    ctx.spent = float(sum((e.amount or 0) for e in db.query(TripExpenseModel).filter(TripExpenseModel.trip_id == trip.id).all()))
+    for d in days:
+        ctx.days.append((d.day_number, d.date or ""))
+        if (d.date or "")[:10] == today.isoformat():
+            ctx.today_day = d.day_number
+        for a in by_day[d.id]:
+            n += 1
+            ctx.activities.append(Act(short=f"a{n}", id=a.id, title=(a.title or "")[:MAX_TITLE],
+                                      day_number=d.day_number, date=(d.date or "")[:10], done=bool(a.is_done),
+                                      location=(a.location_name or "")[:60]))
+    # Amounts only (not whole rows); summed in Python in row order, as before.
+    ctx.spent = float(sum((amount or 0) for (amount,) in
+                          db.query(TripExpenseModel.amount).filter(TripExpenseModel.trip_id == trip.id).all()))
     try:
         target = (trip.budget or {}).get("targetAmount")
         ctx.budget = float(target) if target else None
     except Exception:
         ctx.budget = None
     return ctx
+
+
+def _activities_by_day(db, day_ids: List[str]) -> dict:
+    """Each day's activities in the order "WHERE day_id = <day>" returns them (no ORDER BY: the app's itinerary
+    screen runs that same query, so a1, a2, ... follow what the user sees). Postgres: one statement, a LATERAL
+    subquery per day that the planner can't merge (OFFSET 0), so each day is still its own index scan. A single
+    "day_id IN (...)" is not used: on a small table it becomes a sequential scan, whose order differs for rows that
+    were updated. Other databases (tests on SQLite): one query per day, as before."""
+    from models_itinerary import ItineraryActivityModel
+    by_day = {i: [] for i in day_ids}
+    if not day_ids:
+        return by_day
+    if db.get_bind().dialect.name != "postgresql":
+        for i in day_ids:
+            by_day[i] = db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == i).all()
+        return by_day
+    from sqlalchemy import bindparam, text
+    from sqlalchemy.dialects.postgresql import ARRAY
+    from sqlalchemy.types import String
+    stmt = text(
+        "SELECT a.id, a.day_id, a.title, a.is_done, a.location_name "
+        "FROM unnest(:day_ids) AS d(day_id) "
+        "CROSS JOIN LATERAL (SELECT id, day_id, title, is_done, location_name FROM itinerary_activities "
+        "WHERE day_id = d.day_id OFFSET 0) AS a"
+    ).bindparams(bindparam("day_ids", type_=ARRAY(String)))
+    for row in db.execute(stmt, {"day_ids": list(day_ids)}):
+        by_day[row.day_id].append(row)
+    return by_day
 
 
 def same_trip_id(a: str, b: str) -> bool:

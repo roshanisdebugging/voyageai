@@ -191,11 +191,15 @@ def _pin_category(gtype: Optional[str], types: Any) -> str:
 
 
 def _spoken_near(near: str, results: List[Dict[str, Any]]) -> str:
-    """'Hawa Mahal Jaipur' -> 'Hawa Mahal' when the results are in Jaipur (the city is said by the places anyway)."""
+    """'Hawa Mahal Jaipur' -> 'Hawa Mahal' when the results are in Jaipur (the city is said by the places anyway).
+    Only a trailing word (or two, "New Delhi") that is a whole part of a result's address, and only once: a word
+    that merely occurs in an address ("Mahal" in "Hawa Mahal Rd") stays."""
     words = near.split(",")[0].split()
-    address = " ".join(str(r.get("city") or r.get("displayName") or "") for r in results[:3]).lower()
-    while len(words) > 1 and words[-1].lower() in address:
-        words.pop()
+    parts = {p.strip().lower() for r in results[:3]
+             for p in str(r.get("city") or r.get("displayName") or "").split(",")}
+    for n in (2, 1):
+        if len(words) > n and " ".join(words[-n:]).lower() in parts:
+            return " ".join(words[:-n])
     return " ".join(words)
 
 

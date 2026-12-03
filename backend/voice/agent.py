@@ -88,7 +88,8 @@ Call exactly one tool when it fits:
 - get_travel_time: how far / how long to a NAMED place ("Hawa Mahal kitni door hai", "airport kitni der
   lagegi bike se", "how far is India Gate"). mode: drive (default, car/cab), two_wheeler (bike/scooty), walk (paidal).
 - answer_question: other travel questions (timings, tickets, prices, food, culture, transport, tips).
-  Do NOT answer these from memory. Set facts=true for timings, opening hours, prices, entry fees.
+  Do NOT answer these from memory. Set facts=true ONLY for timings, opening hours, prices, entry fees, ticket
+  costs; facts=false for history, who built it, culture, why it is famous and other background.
   ("Where can I eat" / "khana kahan milega" -> search_nearby, not answer_question.)
 - list_my_trips: which trips the user has ("meri trips kaun si hain"); past trips only for purani / past.
 - open_trip: open a specific trip by name, destination, month, or next/current/last ("Goa wali trip kholo",
@@ -198,7 +199,9 @@ ANSWER_TOOL: Dict[str, Any] = {
                 "question": {"type": "string", "description": "The user's question, cleaned up, in their language."},
                 "place": {"type": _nullable("string"), "description": "The place it is about, if any."},
                 "facts": {"type": _nullable("boolean"),
-                          "description": "true if it asks for timings, opening hours, prices, entry fees or ticket costs."},
+                          "description": "true ONLY if it asks for timings, opening hours, prices, entry fees or "
+                                         "ticket costs. false for history, who built it, culture, why it is famous "
+                                         "or other background."},
             },
             "required": ["question"],
         },
@@ -457,7 +460,8 @@ class AgentResult:
     ui_actions: List[Dict[str, Any]] = field(default_factory=list)
     # navigate:<page> | map_focus | where | answer | weather | decline | unclear | list_trips | open_trip | reply | error
     action: str = "reply"
-    llm_ms: int = 0                   # the deciding LLM call(s)
+    llm_ms: int = 0                   # the deciding LLM call(s); counted from the turn's start, so prep_ms is inside it
+    prep_ms: int = 0                  # of llm_ms: Redis + DB reads and the prompt, before the first LLM request
     tool_ms: int = 0                  # the tool (answer: cost guard + Gemini/OpenAI; look-ups: Google/DB/Open-Meteo)
     error_code: Optional[str] = None  # logs, the reply's error_code (app console / test panel), the debug store
     # Why it failed: sent as the reply's error_detail, saved in the debug store and logs/voice_errors.md.
@@ -1466,6 +1470,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
 
     started = time.perf_counter()
     llm_done: Optional[float] = None
+    prep_done: Optional[float] = None
     used_llm = False
     from voice import draft as D, pending as P
     pending_conf = P.get(redis_conn, user_id, conversation_id)
@@ -1558,6 +1563,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
         messages += load_memory(redis_conn, user_id, conversation_id)
         messages.append({"role": "user", "content": transcript})
         used_llm = True
+        prep_done = time.perf_counter()
         attempt = 1
         tool_name: Optional[str] = None
         try:
@@ -1598,6 +1604,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
         result.reply_text = FALLBACK_REPLY_BN
     ended = time.perf_counter()
     result.llm_ms = int(((llm_done or ended) - started) * 1000) if used_llm else 0
+    result.prep_ms = int((prep_done - started) * 1000) if prep_done else 0
     result.tool_ms = int((ended - llm_done) * 1000) if llm_done else (0 if used_llm else int((ended - started) * 1000))
 
     if result.pending_actions:
@@ -1605,10 +1612,10 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
     # booking answers (names, phone) stay out of the memory; so do acks and the trip confirm (memory just cleared)
     if result.action not in ("error", "booking", "ack", "trip_confirm", "edit_unsupported"):
         save_turn(redis_conn, user_id, conversation_id, transcript, result.reply_text)
-    logger.info("[VOICE AGENT] action=%s%s%s llm_ms=%s tool_ms=%s%s%s%s", result.action,
+    logger.info("[VOICE AGENT] action=%s%s%s llm_ms=%s prep_ms=%s tool_ms=%s%s%s%s", result.action,
                 f" step={result.step}" if result.step else "",
                 f" missing={result.missing_count}" if result.missing_count is not None else "",
-                result.llm_ms, result.tool_ms, f" code={result.error_code}" if result.error_code else "",
+                result.llm_ms, result.prep_ms, result.tool_ms, f" code={result.error_code}" if result.error_code else "",
                 f" detail={result.error_detail}" if result.error_detail else "",
                 f" google_calls={result.google_calls}" if result.google_calls is not None else "")
     return result
