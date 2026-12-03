@@ -467,6 +467,44 @@ DAY_WORDS = {"today": 0, "aaj": 0, "tomorrow": 1, "kal": 1, "day_after_tomorrow"
 RAIN_CHANCE = {"hi": "baarish ka {p}% chance hai", "en": "{p}% chance of rain", "bn": "বৃষ্টির সম্ভাবনা {p}%"}
 TEMP_HIGH = {"hi": "high {t}°C", "en": "high {t}°C", "bn": "সর্বোচ্চ তাপমাত্রা {t}°C"}
 WEATHER_REPLY = {"hi": "{when} {name} mein {parts}.", "en": "{when} in {name}: {parts}.", "bn": "{when} {name}-এ {parts}।"}
+# Item 4: a short judgement before the data, ONLY from the forecast numbers (get_weather ask=rain_yes_no / go_ok).
+# ask=plain (the default) adds nothing: the reply stays exactly as before.
+WEATHER_ASKS = ("plain", "rain_yes_no", "go_ok")
+RAIN_YES_MIN, RAIN_MAYBE_MIN = 50, 30          # rain_yes_no: >= 50% yes, 30-49% maybe, < 30% no
+GO_RAIN_MAX_OK, GO_RAIN_HIGH = 30, 60          # go_ok: < 30% (and 10-38 °C) fine; >= 60% rain likely
+GO_HOT_ABOVE_C, GO_COLD_BELOW_C = 38, 10
+WEATHER_JUDGEMENT = {
+    "rain_yes": {"hi": "Haan, baarish ho sakti hai.", "en": "Yes, rain is likely.", "bn": "হ্যাঁ, বৃষ্টি হতে পারে।"},
+    "rain_maybe": {"hi": "Shayad, baarish ho sakti hai.", "en": "Maybe, it could rain.", "bn": "হয়তো, বৃষ্টি হতে পারে।"},
+    "rain_no": {"hi": "Nahi, baarish ki ummeed kam hai.", "en": "No, rain is unlikely.", "bn": "না, বৃষ্টির সম্ভাবনা কম।"},
+    "go_fine": {"hi": "Haan, mausam theek hai.", "en": "Yes, the weather looks fine.", "bn": "হ্যাঁ, আবহাওয়া ঠিক আছে।"},
+    "go_rain": {"hi": "Baarish ka chance zyada hai.", "en": "There's a high chance of rain.", "bn": "বৃষ্টির সম্ভাবনা বেশি।"},
+    "go_hot": {"hi": "Bahut garmi hogi.", "en": "It will be very hot.", "bn": "খুব গরম হবে।"},
+    "go_cold": {"hi": "Kaafi thand hogi.", "en": "It will be quite cold.", "bn": "বেশ ঠান্ডা হবে।"},
+    "go_okay": {"hi": "Mausam theek-thaak hai.", "en": "The weather is okay.", "bn": "আবহাওয়া মোটামুটি ঠিক আছে।"},
+}
+
+
+def weather_judgement(ask: Optional[str], rain: Optional[float], high: Optional[float]) -> Optional[str]:
+    """The judgement key for the asked question, from the numbers only; None = say nothing extra (plain, or the
+    number the question needs is missing: never guess)."""
+    if ask == "rain_yes_no":
+        if rain is None:
+            return None
+        r = round(rain)
+        return "rain_yes" if r >= RAIN_YES_MIN else "rain_maybe" if r >= RAIN_MAYBE_MIN else "rain_no"
+    if ask == "go_ok":
+        if rain is None or high is None:
+            return None
+        r, t = round(rain), round(high)
+        if r >= GO_RAIN_HIGH:
+            return "go_rain"
+        if t > GO_HOT_ABOVE_C:
+            return "go_hot"
+        if t < GO_COLD_BELOW_C:
+            return "go_cold"
+        return "go_fine" if r < GO_RAIN_MAX_OK else "go_okay"
+    return None
 
 
 def resolve_day(day: Any, today: date) -> Optional[date]:
@@ -517,8 +555,9 @@ def _trip_destination(user_id: Optional[str], trip_id: Optional[str]) -> Optiona
 
 
 def get_weather(place: Optional[str], day: Any, lang: str, user_id: Optional[str] = None, trip_id: Optional[str] = None,
-                search_fn=None, forecast_fn=None) -> ToolResult:
-    """Real forecast (Open-Meteo, up to 16 days) for a named place, or the open trip's destination."""
+                search_fn=None, forecast_fn=None, ask: Optional[str] = None) -> ToolResult:
+    """Real forecast (Open-Meteo, up to 16 days) for a named place, or the open trip's destination.
+    ask: plain (default; the reply exactly as before) | rain_yes_no | go_ok (a judgement first, from the data only)."""
     from trip_lifecycle import today_ist
     today = today_ist()
     the_day = resolve_day(day, today)
@@ -568,6 +607,9 @@ def get_weather(place: Optional[str], day: Any, lang: str, user_id: Optional[str
         return ToolResult({"hi": "Abhi mausam ki jaankari nahi mil rahi.", "en": "I couldn't get the weather right now.", "bn": "এখন আবহাওয়ার খবর পাওয়া যাচ্ছে না।"}[lang],
                           action="weather", error_code="unavailable", google_calls=calls)
     reply = WEATHER_REPLY[k].format(when=when, name=name, parts=", ".join(parts))
+    judged = weather_judgement(ask, rain, hi_t)
+    if judged:
+        reply = f"{WEATHER_JUDGEMENT[judged][k]} {reply}"
     return ToolResult(reply, action="weather", google_calls=calls)
 
 
@@ -635,6 +677,23 @@ def _when(t: TripRow, lang: str) -> str:
     return {"hi": f"{day} se", "en": f"from {day}", "bn": f"{day} থেকে"}[lang]
 
 
+def _days(t: TripRow, lang: str) -> str:
+    """Item 2: the trip's length, start and end day both counted (10-14 Dec = 5 din). Empty if a date is missing."""
+    if not t.start or not t.end or t.end < t.start:
+        return ""
+    n = (t.end - t.start).days + 1
+    if n == 1 and tkey(lang) == "en":
+        return "1 day"
+    return {"hi": f"{n} din", "en": f"{n} days", "bn": f"{n} দিন"}[tkey(lang)]
+
+
+def _spoken_trip(t: TripRow, lang: str) -> str:
+    """'Kerala 10 Dec se, 5 din': the list's words for one trip (the reply and the memory both keep it)."""
+    head = f"{_short_name(t)} {_when(t, lang)}".strip()
+    days = _days(t, lang)
+    return f"{head}, {days}" if days else head
+
+
 def _short_name(t: TripRow) -> str:
     return (t.destination or t.title or "Trip").split(",")[0].strip()
 
@@ -652,7 +711,7 @@ def list_my_trips(user_id: str, lang: str, include_past: bool = False, db=None) 
         reply = ({"hi": "Aapki koi purani trip nahi hai.", "en": "You have no past trips.", "bn": "আপনার কোনো পুরোনো ট্রিপ নেই।"} if include_past else
                  {"hi": "Abhi aapki koi trip nahi hai. Nayi trip banani hai?", "en": "You don't have any trips yet. Want to plan one?", "bn": "আপনার এখনো কোনো ট্রিপ নেই। নতুন ট্রিপ বানাবেন?"})[lang]
         return ToolResult(reply, ui_actions=nav, action="list_trips", error_code="no_trips")
-    spoken = [f"{_short_name(t)} {_when(t, lang)}".strip() for t in pool[:MAX_SPOKEN_TRIPS]]
+    spoken = [_spoken_trip(t, lang) for t in pool[:MAX_SPOKEN_TRIPS]]
     joined = (", ".join(spoken[:-1]) + AND_WORD[tkey(lang)] + spoken[-1]) if len(spoken) > 1 else spoken[0]
     n = len(pool)
     if lang == "hi":

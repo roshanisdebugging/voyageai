@@ -66,6 +66,9 @@ Call exactly one tool when it fits:
   do not ask for details. "Itinerary kholo" without a day -> navigate to itinerary, do not ask which day.
 - get_weather: ANY weather question (baarish, rain, mausam, temperature, garmi, thand, kal ka mausam).
   Never use answer_question for weather.
+  ask="rain_yes_no" for a yes/no rain question ("kal Goa mein baarish hogi?"); ask="go_ok" for "is it a good time to
+  go" ("abhi Jaipur jaana sahi rahega?"); else ask="plain". Our code adds the yes/no from the forecast: never add
+  your own judgement, and never say the place is one of the user's trips unless it is the open trip.
 - search_nearby: a KIND of place (restaurant, cafe, chai, street food, hotel, ATM, petrol pump, hospital, pharmacy,
   toilet, or anything else as said): "Hawa Mahal ke paas cafe", "Howrah ke paas achha restaurant", "mere aaspas
   khane ki achhi jagah", "near me ATM", "achha restaurant dikhao", "khana kahan milega", "where can I eat".
@@ -84,20 +87,37 @@ Call exactly one tool when it fits:
   * "X dikhao" / "show me X" / "X map pe dikhao" -> show=true (open the map).
   * query = the place's usual written name, fixing speech-to-text spelling: "4 minar" -> "Charminar",
     "taaj mahal" -> "Taj Mahal". If the last reply offered a choice ("A ya B?"), the answer is the place.
-  General "ghoomne ki jagah dikhao" / things to do -> navigate to explore instead.
+  "Ghoomne ki jagah dikhao" (show me the Explore page) -> navigate to explore. A QUESTION about what to see or do
+  ("kya dekhna chahiye", "wahan kya kar sakte hain", "kaun kaun si jagah hain", "teen din mein kya karein") is
+  answer_question, never navigate to explore (or the itinerary) for it. With a trip
+  open and no other place said, "kaun kaun si jagah hain" / "kya kya dekh sakte hain" are about the open trip's
+  destination: answer_question with that place.
 - get_travel_time: how far / how long to a NAMED place ("Hawa Mahal kitni door hai", "airport kitni der
   lagegi bike se", "how far is India Gate"). mode: drive (default, car/cab), two_wheeler (bike/scooty), walk (paidal).
 - answer_question: other travel questions (timings, tickets, prices, food, culture, transport, tips).
   Do NOT answer these from memory. Set facts=true ONLY for timings, opening hours, prices, entry fees, ticket
   costs; facts=false for history, who built it, culture, why it is famous and other background.
   ("Where can I eat" / "khana kahan milega" -> search_nearby, not answer_question.)
+  Never answer a general travel question (tips, packing, what to see, history, food, culture) from your own
+  knowledge: call answer_question. Only facts already in "Open trip's plan" below (its days, activities, dates) may
+  be answered directly.
+- Speech-to-text often hears "trips" as "tips": "tips" right after mere / meri / saare / sare / kitne means trips
+  ("Mere saare tips batao", "Mere kitne tips hain" -> list_my_trips). Other tips stay tips ("Packing ke tips do",
+  "Jaipur ghoomne ke tips" -> answer_question).
 - list_my_trips: which trips the user has ("meri trips kaun si hain"); past trips only for purani / past.
+  After a trips list, follow-ups about those trips ("dono", "donon", "woh wali", "pehli wali", "kab se", "kitne din")
+  are answered from the conversation: the list gives each trip's start date and number of days. Only "kholo" /
+  "open" calls open_trip; call list_my_trips again only when the user asks to see or list the trips again.
 - open_trip: open a specific trip by name, destination, month, or next/current/last ("Goa wali trip kholo",
   "agli trip kholo"). If you asked "which one?" and the user answers with a month, call open_trip again.
 - cant_help: reason="off_topic" for clear non-travel requests (jokes, cricket, coding, politics);
   reason="unclear" when the words are garbled, nonsense or can't be understood. Don't guess what garbled
   words meant.
 - If the request is understandable but unclear (e.g. "woh wala kholo"), ask ONE short question.
+- A short fragment with no clear request ("Jaipur mein teen din ke liye.", "Kya kar sakte hain?") -> ask ONE short
+  question about what the user wants. Never call open_trip, update_trip_draft or navigate for it (unless a trip is
+  being planned by voice and it answers our last question). A short but CLEAR request is not a fragment: "cab
+  chahiye" / "book a ride" -> navigate to rides, "saved places" -> navigate to saved places, "map kholo" -> the map.
 - update_trip_draft: the user wants to create a trip by voice and gives details ("Goa jaana hai, 15 se 18
   December, do log", "trip banao Jaipur ke liye"), or answers a question about the trip being planned, or
   corrects a detail ("nahi, budget 50 hazaar kar do"). Pass ONLY values the user said:
@@ -121,7 +141,7 @@ Call exactly one tool when it fits:
   for purpose or base_area, the answer is that field.
   start_new=true only when the
   user starts a different new trip while one is being planned. Never ask for details yourself: our code asks.
-  A destination alone counts as a detail ("plan a trip to Manali" -> update_trip_draft).
+  A destination alone counts as a detail ("plan a trip to Manali", "Naya trip banao Goa ka" -> update_trip_draft).
   "Nayi trip banani hai" / "plan a new trip" with NO details at all -> navigate to plan_trip.
 - cancel_trip_draft: the user wants to stop planning this trip ("cancel karo", "trip mat banao").
 - weather_replan: CHANGE the plan because of the weather ("aaj baarish hai, plan badlo", "kal ka plan mausam ke
@@ -256,6 +276,9 @@ WEATHER_TOOL: Dict[str, Any] = {
                 "place": {"type": _nullable("string"), "description": "City or place, e.g. 'Jaipur'."},
                 "day": {"type": _nullable("string"),
                         "description": "today | tomorrow | day_after_tomorrow | a date YYYY-MM-DD. Kal = tomorrow, parso = day_after_tomorrow."},
+                "ask": {"type": _nullable("string"), "enum": ["plain", "rain_yes_no", "go_ok", None],
+                        "description": "rain_yes_no: a yes/no rain question ('kal baarish hogi?'). go_ok: is it a good "
+                                       "time to go ('abhi Jaipur jaana sahi rahega?'). plain (default): anything else."},
             },
         },
     },
@@ -1299,8 +1322,9 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
         return _from_tool(lookups.get_travel_time(str(args.get("place") or ""), args.get("mode"), lang, user_id=user_id,
                                                   trip_id=trip.id if trip else None, origin=location))
     if name == "get_weather":
+        ask = args.get("ask") if args.get("ask") in lookups.WEATHER_ASKS else None   # item 4; unknown -> plain
         return _from_tool(lookups.get_weather(args.get("place"), args.get("day"), lang, user_id=user_id,
-                                              trip_id=trip.id if trip else None))
+                                              trip_id=trip.id if trip else None, **({"ask": ask} if ask else {})))
     if not user_id:
         return _failed("no_user", {"stage": "tool", "tool": name, "detail": "missing user_id"})
     if name == "list_my_trips":
@@ -1477,6 +1501,44 @@ def _prefetched_context(future, user_id: str, trip: Optional[TripInfo]):
     return trip_context.load(user_id, trip.id)
 
 
+# Item 5: a vague follow-up right after the off-topic decline ("yeh C++ hai" -> decline -> "Kya bolte hain usko?")
+# gets the same decline, by code, before the model. ALL of these, else the model decides exactly as before:
+#   (a) the last message in this conversation's memory is our decline line (DECLINE_REPLY, any language);
+#   (b) the new utterance has at most DECLINE_FOLLOWUP_MAX_WORDS words;
+#   (c) it names no tool, page or travel word (_DECLINE_FOLLOWUP_BLOCK);
+#   (d) it refers back to something ("usko", "woh", "it", ...): a short new question ("Goa kya hai?") goes to the model.
+# LiveKit (fast=True) only unless DECLINE_FOLLOWUP_ON_WS: /ws/voice behaves as before.
+DECLINE_FOLLOWUP_ON_WS = False
+DECLINE_FOLLOWUP_MAX_WORDS = 5
+_DECLINE_FOLLOWUP_REFS = {canon(w) for w in (
+    "usko", "usse", "use", "uska", "uski", "uske", "isko", "isse", "ise", "iska", "iski", "iske", "woh", "wo", "vo",
+    "voh", "yeh", "ye", "it", "that", "this", "उसको", "उसे", "उसका", "उसकी", "उसके", "इसको", "इसे", "इसका", "इसकी",
+    "वो", "वह", "ये", "यह", "ওটা", "এটা", "ওটার", "এটার", "ওকে", "এটাকে", "ওটাকে")}
+_DECLINE_FOLLOWUP_BLOCK = _OTHER_TOOL_WORDS | _DAY_WORDS | {canon(w) for w in (
+    # pages and opening them
+    "home", "trip", "trips", "itinerary", "map", "food", "ride", "rides", "expenses", "explore", "guide", "saved",
+    "places", "place", "settings", "plan", "page", "screen", "kholo", "khol", "open", "dikhao", "dikha", "show",
+    # travel
+    "safar", "yatra", "ghoomna", "ghoomne", "ghumna", "jagah", "hotel", "flight", "train", "bus", "cab", "taxi", "auto",
+    "station", "airport", "restaurant", "khana", "cafe", "beach", "mandir", "temple", "fort", "ticket", "tickets",
+    "booking", "book", "travel", "tour", "visit", "shehar", "city", "route", "door", "distance", "nearby", "paas",
+    "ट्रिप", "यात्रा", "सफर", "सफ़र", "घूमना", "घूमने", "जगह", "होटल", "खाना", "मंदिर", "टिकट", "शहर", "मैप", "नक्शा",
+    "कैब", "ट्रेन", "फ्लाइट", "बस", "स्टेशन", "एयरपोर्ट", "खोलो", "दिखाओ",
+    "ট্রিপ", "ভ্রমণ", "জায়গা", "হোটেল", "খাবার", "ম্যাপ", "টিকিট", "খোলো", "দেখাও")}
+
+
+def _is_decline_followup(redis_conn, user_id: str, conversation_id: str, transcript: str) -> bool:
+    """Item 5: (a)-(d) above. The word checks run first; memory is read only for a short vague utterance."""
+    words = [canon(w) for w in tu_words(transcript)]
+    if not words or len(words) > DECLINE_FOLLOWUP_MAX_WORDS:
+        return False
+    if any(w in _DECLINE_FOLLOWUP_BLOCK for w in words) or not any(w in _DECLINE_FOLLOWUP_REFS for w in words):
+        return False
+    memory = load_memory(redis_conn, user_id, conversation_id)
+    last = memory[-1] if memory else None
+    return bool(last) and last.get("role") == "assistant" and last.get("content") in DECLINE_REPLY.values()
+
+
 def _record_steps(result: AgentResult, started: float, marks: Dict[str, float], prep_done: Optional[float],
                   llm_done: Optional[float], ended: float, saved: float) -> None:
     """Logs only: the turn's step times in ms into result.steps (the tool's own steps, e.g. answer_question's, kept).
@@ -1599,6 +1661,10 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
         # "isi trip mein X add karo" with a trip open: no voice tool edits an itinerary. A fixed reply, no model call,
         # no draft, no navigation (a new trip request is not this branch).
         result = AgentResult(EDIT_UNSUPPORTED_REPLY[lang], action="edit_unsupported")
+    elif ((fast or DECLINE_FOLLOWUP_ON_WS) and pending_conf is None and draft_state is None
+          and _is_decline_followup(redis_conn, user_id, conversation_id, transcript)):
+        # Item 5: a vague follow-up right after the off-topic decline: the same decline, no model call.
+        result = AgentResult(DECLINE_REPLY[lang], action="decline", step="decline_followup")
     else:
         marks["route"] = time.perf_counter()
         from voice import context as trip_context

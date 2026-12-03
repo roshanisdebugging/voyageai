@@ -9,6 +9,7 @@ Error codes are short labels (HTTP status + the provider's error code); never a 
 """
 
 import asyncio
+import json
 import os
 import sys
 import threading
@@ -32,6 +33,9 @@ SARVAM_STT_URL = "https://api.sarvam.ai/speech-to-text"  # REST: audio up to 30 
 SARVAM_MODEL = "saaras:v4"
 SARVAM_MODE = "translit"      # Roman script, comparable with OpenAI; try "codemix" next
 SARVAM_LANGUAGE = "unknown"   # auto-detect; "hi-IN" would pin Hindi
+# Words to bias recognition toward (saaras:v4 only; a bias, not a guarantee). "trips" was heard as "tips"
+# ("Mere saare tips batao"): on the owner's 14 saved clips, "tips" 4 -> 0 with this, "trip(s)" 10 -> 14.
+SARVAM_KEYTERMS = ["trip", "trips"]
 TIMEOUT_S = 20
 MAX_TEXT_CHARS = 4000         # keeps one data message far below LiveKit's 15 KiB limit
 # -----------------------------------------------------------------------------------------------
@@ -88,7 +92,8 @@ def sarvam_stt(pcm: bytes) -> Dict:
             SARVAM_STT_URL,
             headers={"api-subscription-key": key},
             files={"file": ("speech.wav", pcm_to_wav(pcm), "audio/wav")},
-            data={"model": SARVAM_MODEL, "mode": SARVAM_MODE, "language_code": SARVAM_LANGUAGE},
+            data={"model": SARVAM_MODEL, "mode": SARVAM_MODE, "language_code": SARVAM_LANGUAGE,
+                  "keyterms": json.dumps(SARVAM_KEYTERMS)},   # one form field: a JSON array
             timeout=TIMEOUT_S,
         )
 

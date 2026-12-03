@@ -231,7 +231,8 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
     logging.getLogger("voice").removeHandler(h)
     log = buf.getvalue()
     check("log: action, step, missing count, timings", "action=trip_draft" in log and "step=" in log and "missing=" in log and "llm_ms=" in log, log)
-    check("log: no words, names or dates", "Zebrapur" not in log and "Goa" not in log and d(30) not in log and str((TODAY + timedelta(days=30)).day) + " " not in log, log)
+    check("log: no words, names or dates", "Zebrapur" not in log and "Goa" not in log and d(30) not in log and all(f"{(TODAY + timedelta(days=30)).day} {(TODAY + timedelta(days=30)).strftime(fmt)}" not in log
+                                                   for fmt in ("%b", "%B")), log)   # "3 Jan" / "3 January", not a bare "3 "
 
 # ---------------- socket: Confirm button (same action), second confirm, cancel, another user's, socket close clears
 client = TestClient(main.app)
