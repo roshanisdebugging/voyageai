@@ -1,14 +1,21 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
 import { useTrip } from '../../features/trip/TripContext';
 import type { NavTab } from '../../types';
-import { Home, Calendar, CalendarDays, Compass, MapPin, Sparkles, Menu, UtensilsCrossed, Car, Wallet, MessageCircle } from 'lucide-react';
+import { useVoiceAnchor } from '../../voice/useVoiceAnchor';
+import { Home, Calendar, CalendarDays, Compass, MapPin, Sparkles, Settings, UtensilsCrossed, Car, Wallet, MessageCircle, PanelLeftOpen } from 'lucide-react';
 
 type RailItem = { label: string; path: string; icon: React.ElementType; active: boolean; tab?: NavTab };
 
 /** Desktop navigation: a narrow rail with the same places as the phone's bottom bar, plus the open trip's tools. */
-export const DesktopSidebar: React.FC = () => {
+export const DesktopSidebar: React.FC<{
+  /** Set while the assistant panel is collapsed: the voice orb then lives here. */
+  orbSlotRef: ((el: HTMLDivElement | null) => void) | null;
+  onShowAssistant: () => void;
+}> = ({ orbSlotRef, onShowAssistant }) => {
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
+  useVoiceAnchor(orbSlotRef ? anchor : null, 'side');
   const { setActiveTab, setTripView, setNavigationTarget, openAiAssistant } = useApp();
   const { currentTrip } = useTrip();
   const navigate = useNavigate();
@@ -29,7 +36,7 @@ export const DesktopSidebar: React.FC = () => {
     { label: 'Explore', path: '/explore', icon: Compass, tab: 'explore', active: pathname.startsWith('/explore') },
     { label: 'Map', path: '/map', icon: MapPin, active: isMap },
     { label: 'AI Guide', path: '/guide', icon: Sparkles, active: /^\/(?:guide|tour-guide)/i.test(pathname) },
-    { label: 'More', path: '/more', icon: Menu, active: pathname.startsWith('/more') },
+    { label: 'Settings', path: '/more', icon: Settings, active: pathname.startsWith('/more') },
   ];
   const tools: RailItem[] = [
     { label: 'Food', path: '/trip/food', icon: UtensilsCrossed, active: pathname.endsWith('/food') },
@@ -51,10 +58,10 @@ export const DesktopSidebar: React.FC = () => {
   };
 
   const railButton = (active: boolean) =>
-    `flex min-h-14 w-full shrink-0 flex-col items-center justify-center gap-1 rounded-xl text-[10px] leading-tight transition-colors ${
+    `flex min-h-14 w-full shrink-0 flex-col items-center justify-center gap-1 rounded-xl text-[10px] leading-tight transition-colors duration-150 ${
       active
-        ? 'bg-[#E8F0EE] dark:bg-emerald-950/60 text-[#355F58] dark:text-emerald-400 font-extrabold'
-        : 'text-[#5F6863] dark:text-zinc-400 font-semibold hover:bg-[#F0F2EF] dark:hover:bg-zinc-800 hover:text-[#1F2522] dark:hover:text-zinc-100'
+        ? 'bg-[var(--d-soft)] text-[var(--color-primary)] font-extrabold'
+        : 'text-[var(--color-text-secondary)] font-semibold hover:bg-[var(--d-soft)] hover:text-[var(--color-text-primary)]'
     }`;
   const render = (item: RailItem) => (
     <button key={item.label} type="button" onClick={() => open(item)} aria-current={item.active ? 'page' : undefined} className={railButton(item.active)}>
@@ -64,13 +71,25 @@ export const DesktopSidebar: React.FC = () => {
   );
 
   return (
-    <aside className="hidden lg:flex w-[72px] shrink-0 min-h-0 flex-col justify-between gap-2 overflow-y-auto border-r border-[#D9DEDA] dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1.5">
+    <aside className="d-rail hidden lg:flex w-[76px] shrink-0 min-h-0 flex-col justify-between gap-2 overflow-y-auto overflow-x-hidden px-2 py-3">
+      <div className="flex flex-col gap-1">
+      {orbSlotRef && (
+        <div className="mb-2 flex flex-col items-center gap-1 border-b border-[var(--d-line)] pb-2">
+          <div data-voice-orb="rail" ref={orbSlotRef} />
+          {/* The mic's messages open to the right of the rail, level with the orb. */}
+          <div ref={setAnchor} aria-hidden="true" className="-mt-11 mb-11 h-0 w-0 translate-x-11" />
+          <button type="button" onClick={onShowAssistant} aria-label="Show assistant" title="Show assistant" className="d-btn d-btn-plain !min-h-8">
+            <PanelLeftOpen className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <nav aria-label="Main" className="flex flex-col gap-1">
         {places.map(render)}
         {showTripTools && (
-          <div className="mt-1 flex flex-col gap-1 border-t border-[#D9DEDA] dark:border-zinc-800 pt-2">{tools.map(render)}</div>
+          <div className="mt-1 flex flex-col gap-1 border-t border-[var(--d-line)] pt-2">{tools.map(render)}</div>
         )}
       </nav>
+      </div>
       <button type="button" onClick={() => openAiAssistant()} title="AI Concierge" aria-label="AI Concierge" className={railButton(false)}>
         <MessageCircle className="size-5" aria-hidden="true" />
         <span>Concierge</span>

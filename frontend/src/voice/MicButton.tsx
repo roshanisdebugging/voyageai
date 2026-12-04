@@ -21,6 +21,7 @@ import { fetchUserTrips } from '../store/reducers/tripsSlice';
 import { wsClient } from '../services/wsClient';
 import { getScreenPlace, SAVED_PLACES_CHANGED } from './screenPlace';
 import { VoiceLanguageChip } from './VoiceLanguageSelect';
+import { publishMicLevel } from './micLevel';
 import { liveStatusFor, MIC_MSG, micStatusFor, startErrorMessage, type LivePhase, type MicStatus } from './micStatus';
 import { currentVoiceEngine, loadVoiceEngine, resetVoiceEngine, subscribeVoiceEngine, switchToTapToTalk, takeFallbackNotice } from './voiceEngine';
 import { askVoiceEngine } from './voiceEngineApi';
@@ -129,6 +130,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
 
   const recorder = useVoiceRecorder({
     onChunk: (chunk) => {
+      publishMicLevel(chunk); // the desktop orb reacts to the voice; reads the chunk only
       if (streamingRef.current) voiceSocket.sendAudio(chunk);
       else queuedRef.current.push(chunk);
     },
@@ -442,6 +444,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
       aria-label={label}
       title={label}
       aria-pressed={LIVE ? liveOn : phase === 'recording'}
+      data-voice-state={look}
       // A live session stays tappable (to turn the mic off) except while it connects.
       disabled={LIVE ? live.phase === 'connecting' : (phase === 'waiting' || phase === 'starting')}
       className={`${inline ? 'size-11 shrink-0 rounded-lg' : 'fixed z-[var(--z-floating)] right-4 size-14 rounded-full shadow-lg'}${LIVE && inline ? ' relative' : ''} flex flex-col items-center justify-center press-scale transition-colors disabled:cursor-wait ${

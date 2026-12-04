@@ -1,0 +1,196 @@
+/* Desktop only: the assistant panel and the voice orb. The orb IS the app's one mic button, restyled in its slot. */
+@media (min-width: 64rem) {
+  .d-assistant {
+    display: flex;
+    min-height: 0;
+    flex-shrink: 0;
+    width: 360px;
+    overflow: hidden;
+    background: var(--d-panel);
+    border-right: 1px solid var(--d-line);
+    transition: width 200ms ease-out, visibility 0s;
+  }
+
+  .d-assistant-inner {
+    display: flex;
+    width: 360px;
+    min-height: 0;
+    flex-shrink: 0;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+  }
+
+  .d-assistant-closed {
+    width: 0;
+    visibility: hidden;
+    border-right-width: 0;
+    transition: width 200ms ease-out, visibility 0s 200ms;
+  }
+
+  .d-assistant-fill { width: auto; flex: 1; flex-shrink: 1; }
+  .d-assistant-fill .d-assistant-inner { width: 100%; max-width: 52rem; margin: 0 auto; padding: 24px; }
+
+  .d-voice { position: relative; isolation: isolate; flex-shrink: 0; }
+
+  .d-voice-hero {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: safe center;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 16px 4px;
+    text-align: center;
+  }
+
+  /* The panel's accent glow sits behind the orb. */
+  [data-voice-orb='hero'] { position: relative; isolation: isolate; }
+
+  [data-voice-orb='hero']::before {
+    content: '';
+    position: absolute;
+    inset: -56px -80px;
+    z-index: -1;
+    background: radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--color-primary) 22%, transparent), transparent 100%);
+    pointer-events: none;
+  }
+
+  .d-voice-hero [data-voice-language]::before { content: 'Language · '; font-weight: 600; color: var(--color-text-secondary); }
+
+  .d-voice-compact {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-radius: 20px;
+    background: var(--d-card);
+    box-shadow: var(--d-shadow);
+    padding: 12px;
+  }
+
+  [data-voice-orb] { display: flex; flex-shrink: 0; align-items: center; justify-content: center; }
+  [data-voice-orb='hero'] { width: 160px; height: 160px; --orb: 112px; --orb-icon: 40px; }
+  [data-voice-orb='compact'] { width: 56px; height: 56px; --orb: 52px; --orb-icon: 22px; }
+  [data-voice-orb='rail'] { width: 56px; height: 56px; --orb: 46px; --orb-icon: 20px; }
+
+  [data-voice-orb] > button {
+    position: relative;
+    isolation: isolate;
+    width: var(--orb);
+    height: var(--orb);
+    border: 0;
+    border-radius: 999px;
+    background: radial-gradient(120% 120% at 30% 20%, var(--color-primary-light), var(--color-primary) 62%, #1F3B37);
+    color: #fff;
+    box-shadow: 0 14px 36px color-mix(in srgb, var(--color-primary) 45%, transparent), inset 0 2px 3px rgba(255, 255, 255, 0.35);
+    animation: d-orb-breathe 4.5s ease-in-out infinite;
+    transition: box-shadow 160ms ease-out, filter 160ms ease-out;
+  }
+
+  .dark [data-voice-orb] > button {
+    background: radial-gradient(120% 120% at 30% 20%, #a7f3d0, #34d399 55%, #0f766e);
+    color: #052e22;
+  }
+
+  [data-voice-orb] > button:hover:not(:disabled) { filter: brightness(1.08); }
+  [data-voice-orb] > button > svg { width: var(--orb-icon); height: var(--orb-icon); }
+
+  /* Two rings around the orb; each state moves them differently. */
+  [data-voice-orb] > button::before,
+  [data-voice-orb] > button::after {
+    content: '';
+    position: absolute;
+    inset: -9px;
+    z-index: -1;
+    border-radius: inherit;
+    border: 1px solid color-mix(in srgb, var(--color-primary) 32%, transparent);
+    pointer-events: none;
+  }
+
+  [data-voice-orb] > button::after { inset: -20px; border-color: color-mix(in srgb, var(--color-primary) 15%, transparent); }
+  [data-voice-orb='hero'] > button::before { background: color-mix(in srgb, var(--color-primary) 8%, transparent); }
+  [data-voice-orb='compact'] > button::before, [data-voice-orb='compact'] > button::after { inset: -2px; }
+  [data-voice-orb='rail'] > button::before { inset: -4px; }
+  [data-voice-orb='rail'] > button::after { inset: -4px; }
+
+  /* Listening: warm red, and the rings swell with the mic level (--mic-level, 0 to 1; voice/micLevel.ts). */
+  [data-voice-orb] > button[data-voice-state='recording'],
+  .dark [data-voice-orb] > button[data-voice-state='recording'] {
+    background: radial-gradient(120% 120% at 30% 20%, #fb7185, #e11d48 62%, #9f1239);
+    color: #fff;
+    box-shadow: 0 10px 34px rgba(225, 29, 72, 0.4);
+    animation: none;
+    transform: scale(calc(1 + var(--mic-level, 0) * 0.07));
+    transition: transform 100ms linear;
+  }
+
+  [data-voice-orb] > button[data-voice-state='recording']::before {
+    border: 0;
+    background: rgba(225, 29, 72, 0.22);
+    transform: scale(calc(1 + var(--mic-level, 0) * 0.22));
+    transition: transform 100ms linear;
+  }
+
+  [data-voice-orb] > button[data-voice-state='recording']::after {
+    border: 0;
+    background: rgba(225, 29, 72, 0.1);
+    transform: scale(calc(0.94 + var(--mic-level, 0) * 0.34));
+    transition: transform 140ms linear;
+  }
+
+  /* Without a level (a live session) the rings still pulse. */
+  [data-voice-orb] > button[data-voice-state='recording']:not([data-mic-metered])::after { animation: d-orb-pulse 1.6s ease-out infinite; }
+
+  /* Connecting and thinking: a turning arc around a calm orb. */
+  [data-voice-orb] > button:is([data-voice-state='starting'], [data-voice-state='waiting']) { animation: none; }
+
+  [data-voice-orb] > button:is([data-voice-state='starting'], [data-voice-state='waiting'])::before {
+    border: 3px solid transparent;
+    border-top-color: var(--color-primary);
+    border-right-color: color-mix(in srgb, var(--color-primary) 40%, transparent);
+    animation: d-orb-turn 1s linear infinite;
+  }
+
+  /* Speaking: ripples going out, and the wave bars inside. */
+  [data-voice-orb] > button[data-voice-state='speaking'] { animation: none; }
+  [data-voice-orb] > button[data-voice-state='speaking']::before { animation: d-orb-ripple 1.5s ease-out infinite; }
+  [data-voice-orb] > button[data-voice-state='speaking']::after { animation: d-orb-ripple 1.5s ease-out 0.5s infinite; }
+  [data-voice-orb='hero'] > button[data-voice-state='speaking'] > span:not([data-mic-on]) { scale: 1.9; }
+
+  @keyframes d-orb-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
+  @keyframes d-orb-pulse { from { transform: scale(0.9); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
+  @keyframes d-orb-turn { to { transform: rotate(360deg); } }
+  @keyframes d-orb-ripple { from { transform: scale(0.95); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
+
+  /* The mic's messages sit next to the orb (voice/useVoiceAnchor.ts measures where that is). */
+  body[data-voice-anchor] :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note], [data-confirm-card]) {
+    left: var(--voice-x) !important;
+    top: calc(var(--voice-y) + 40px) !important;
+    right: auto !important;
+    bottom: auto !important;
+    translate: none;
+  }
+
+  body[data-voice-anchor] [data-mic-status] { top: var(--voice-y) !important; max-width: 18rem; }
+  body[data-voice-anchor='center'] :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note], [data-confirm-card]) { translate: -50% 0; }
+  body[data-voice-anchor] [data-voice-note] { top: calc(var(--voice-y) + 76px) !important; }
+  body[data-voice-anchor] [data-confirm-card] { width: 21rem; height: max-content; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .d-assistant, .d-assistant-closed { transition: none; }
+    [data-voice-orb] > button, [data-voice-orb] > button::before, [data-voice-orb] > button::after { animation: none !important; }
+    [data-voice-orb] > button[data-voice-state='recording'] { transform: none; }
+  }
+}
+
+@media (min-width: 90rem) {
+  .d-assistant:not(.d-assistant-closed):not(.d-assistant-fill),
+  .d-assistant:not(.d-assistant-fill) > .d-assistant-inner { width: 380px; }
+}
+
+@media (min-width: 120rem) {
+  .d-assistant:not(.d-assistant-closed):not(.d-assistant-fill),
+  .d-assistant:not(.d-assistant-fill) > .d-assistant-inner { width: 420px; }
+}

@@ -4,6 +4,8 @@ import { useAuth } from '../../auth/AuthContext';
 import { useTrip } from '../../features/trip/TripContext';
 import { ArrowLeft, MapPin, Compass, ChevronDown, Check } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
+import { formatDateRange, tripStatus } from '../home/tripDates';
 
 export const MobileHeader: React.FC = () => {
   const {
@@ -20,6 +22,10 @@ export const MobileHeader: React.FC = () => {
   const location = useLocation();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  // Desktop: the open trip and how far off it is ("Goa · in 15 days"); its dates once it is over.
+  const countdown = tripStatus(currentTrip?.startDate, currentTrip?.endDate)?.replace(/^(In|Tomorrow|Starts)\b/, (word) => word.toLowerCase())
+    ?? formatDateRange(currentTrip?.startDate, currentTrip?.endDate);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const pathname = location.pathname.replace(/\/+$/, '').toLowerCase();
@@ -48,10 +54,10 @@ export const MobileHeader: React.FC = () => {
 
   return (
     <header
-      className="sticky top-0 z-[var(--z-header)] lg:shrink-0 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-b border-[#D9DEDA] dark:border-zinc-800 transition-colors"
+      className="sticky top-0 z-[var(--z-header)] d-header lg:shrink-0 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-b border-[#D9DEDA] dark:border-zinc-800 transition-colors"
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
-      <div className="flex items-center justify-between h-14 px-4 max-w-xl mx-auto gap-2 lg:max-w-[100rem] lg:px-5">
+      <div className="flex items-center justify-between h-14 px-4 max-w-xl mx-auto gap-2 lg:max-w-none lg:px-5">
 
         {/* Left Side: Brand Logo or Sub-Route Back Action */}
         {isItineraryRoute ? (
@@ -90,12 +96,26 @@ export const MobileHeader: React.FC = () => {
           </div>
         )}
 
+        {isDesktop && currentTrip && (
+          <button
+            type="button"
+            onClick={() => navigate('/trip')}
+            className="d-btn d-btn-soft ml-3 min-w-0 !rounded-full"
+          >
+            <Compass className="size-4 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+            <span className="truncate">
+              <span className="font-extrabold text-[var(--color-text-primary)]">{destinationName}</span>
+              {countdown && <span className="font-semibold"> · {countdown}</span>}
+            </span>
+          </button>
+        )}
+
         {/* Center: Single Interactive Context Switcher Pill */}
-        <div className="relative min-w-0" ref={dropdownRef}>
+        <div className="relative min-w-0 lg:ml-auto" ref={dropdownRef}>
           <button
             type="button"
             onClick={() => setDropdownOpen(prev => !prev)}
-            className="px-3 py-1.5 rounded-full bg-[#F0F2EF] dark:bg-zinc-800 border border-[#D9DEDA] dark:border-zinc-700 hover:border-[#355F58]/40 dark:hover:border-zinc-600 text-[#1F2522] dark:text-zinc-100 text-xs font-bold flex items-center gap-1.5 max-w-[175px] truncate shadow-xs transition-all press-scale"
+            className="px-3 py-1.5 rounded-full bg-[#F0F2EF] dark:bg-zinc-800 border border-[#D9DEDA] dark:border-zinc-700 hover:border-[#355F58]/40 dark:hover:border-zinc-600 text-[#1F2522] dark:text-zinc-100 text-xs font-bold flex items-center gap-1.5 max-w-[175px] truncate shadow-xs transition-all press-scale lg:max-w-[16rem] lg:min-h-10 lg:border-transparent lg:bg-transparent lg:shadow-none lg:dark:border-transparent lg:dark:bg-transparent"
             title="Tap to switch active context mode"
           >
             {activeContextMode === 'trip' && currentTrip ? (
@@ -106,6 +126,7 @@ export const MobileHeader: React.FC = () => {
             ) : (
               <>
                 <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                {isDesktop && userLocationName && <span className="shrink-0 font-semibold text-[var(--color-text-secondary)]">Near</span>}
                 <span className="truncate">{userLocationName || 'Near You'}</span>
               </>
             )}
@@ -114,7 +135,7 @@ export const MobileHeader: React.FC = () => {
 
           {/* Context Switcher Dropdown */}
           {dropdownOpen && (
-            <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-64 p-2 rounded-2xl bg-white dark:bg-zinc-900 border border-[#D9DEDA] dark:border-zinc-800 shadow-2xl z-[2001] animate-fadeIn">
+            <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 lg:left-auto lg:right-0 lg:translate-x-0 w-64 p-2 rounded-2xl bg-white dark:bg-zinc-900 border border-[#D9DEDA] dark:border-zinc-800 shadow-2xl z-[2001] animate-fadeIn">
               <div className="text-[10px] font-bold uppercase tracking-wider text-[#5F6863] dark:text-zinc-400 px-2.5 py-1 flex items-center justify-between border-b border-[#D9DEDA] dark:border-zinc-800 mb-1">
                 <span>Active Mode</span>
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />

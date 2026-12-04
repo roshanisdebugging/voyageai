@@ -34,10 +34,13 @@ import { MorePage } from './components/more/MorePage';
 import { FoodPage } from './components/food/FoodPage';
 import { RidesPage } from './components/rides/RidesPage';
 import { ExpensesPage } from './components/expenses/ExpensesPage';
-import { AssistantPanel, GuideDockProvider, GuideInstance, GuideSlot } from './components/tour-guide/guideDock';
+import { GuideDockProvider, GuideInstance, GuideSlot } from './components/tour-guide/guideDock';
+import { AssistantPanel } from './components/tour-guide/AssistantPanel';
+import { useAssistantPanelOpen } from './components/tour-guide/assistantPanelPref';
 import { useGuideDock } from './components/tour-guide/guideDockContext';
 import { DESKTOP_QUERY, useMediaQuery } from './hooks/useMediaQuery';
 import './styles/desktop.css';
+import './styles/desktop-voice.css';
 import { ItineraryView } from './components/itinerary/ItineraryView';
 import { BookingFlowPage } from './features/booking/BookingFlowPage';
 import { SavedPlacesPage } from './components/places/SavedPlacesPage';
@@ -215,12 +218,14 @@ const AppShell: React.FC = () => {
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const { composerMicSlot, markShellSeen } = useGuideDock();
   const [dockMicSlot, setDockMicSlot] = useState<HTMLDivElement | null>(null);
+  const [railMicSlot, setRailMicSlot] = useState<HTMLDivElement | null>(null);
+  const [panelOpen, setPanelOpen] = useAssistantPanelOpen();
+  const [chatOpen, setChatOpen] = useState(false);
   const [mapMicSlot, setMapMicSlot] = useState<HTMLDivElement | null>(null);
   // Voice: the mic button itself is mounted above the routes (it must survive the jump to /trips/new).
   // Raised: the Undo toast and the itinerary notices use the strip between the mic and the bottom nav.
   // On the map it sits inside the map view (mapTools).
-  // On desktop it is always docked at the top of the assistant panel.
-  useMicLayout(!isGuideView, isDesktop ? dockMicSlot : isMapView ? mapMicSlot : composerMicSlot);
+  // On desktop it is the orb: in the assistant panel, or in the rail while the panel is collapsed (below).
   useLayoutEffect(() => { markShellSeen(); }, [markShellSeen]);
   // Desktop: the content column scrolls on its own, so a new page starts at its top.
   useLayoutEffect(() => {
@@ -228,6 +233,8 @@ const AppShell: React.FC = () => {
   }, [isDesktop, location.pathname]);
   // Desktop Guide screen: the assistant panel takes the whole width.
   const panelFills = isDesktop && isGuideView && appUIState === 'ready' && !['food', 'rides', 'expenses'].includes(tripView);
+  const orbInRail = isDesktop && !panelOpen && !panelFills;
+  useMicLayout(!isGuideView, isDesktop ? (orbInRail ? railMicSlot : dockMicSlot) : isMapView ? mapMicSlot : composerMicSlot);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -264,17 +271,26 @@ const AppShell: React.FC = () => {
   return (
     <div
       ref={shellRef}
-      className={`${isGuideView ? 'guide-app-shell' : isMapView ? 'map-app-shell' : 'min-h-dvh'} bg-[#F6F7F5] dark:bg-zinc-950 text-[#1F2522] dark:text-zinc-100 flex flex-col lg:h-dvh lg:overflow-hidden antialiased overflow-x-hidden w-full max-w-full transition-colors`}
+      className={`${isGuideView ? 'guide-app-shell' : isMapView ? 'map-app-shell' : 'min-h-dvh'} bg-[#F6F7F5] dark:bg-zinc-950 text-[#1F2522] dark:text-zinc-100 d-shell flex flex-col lg:h-dvh lg:overflow-hidden antialiased overflow-x-hidden w-full max-w-full transition-colors`}
     >
       {/* Mobile Lightweight Header */}
       <MobileHeader />
 
       {/* Main Layout Area */}
-      <div className={`${isGuideView ? 'guide-app-frame min-h-0' : isMapView ? 'map-app-frame min-h-0' : ''} flex-1 flex max-w-7xl w-full mx-auto overflow-hidden lg:min-h-0 lg:max-w-[100rem]`}>
-        <DesktopSidebar />
-        {isDesktop && <AssistantPanel fill={panelFills} micSlotRef={setDockMicSlot} />}
+      <div className={`${isGuideView ? 'guide-app-frame min-h-0' : isMapView ? 'map-app-frame min-h-0' : ''} flex-1 flex max-w-7xl w-full mx-auto overflow-hidden lg:min-h-0 lg:max-w-none`}>
+        <DesktopSidebar orbSlotRef={orbInRail ? setRailMicSlot : null} onShowAssistant={() => setPanelOpen(true)} />
+        {isDesktop && (
+          <AssistantPanel
+            fill={panelFills}
+            open={panelOpen}
+            onClose={() => setPanelOpen(false)}
+            chatOpen={chatOpen}
+            onToggleChat={() => setChatOpen((v) => !v)}
+            micSlotRef={setDockMicSlot}
+          />
+        )}
 
-        <main ref={mainRef} className={`${panelFills ? 'hidden ' : ''}flex-1 lg:min-h-0 min-w-0 flex flex-col max-w-full overflow-x-hidden ${isGuideView ? 'px-0 sm:px-4 py-0 sm:py-2 overflow-hidden' : isMapView ? 'min-h-0 overflow-hidden' : 'px-4 lg:px-8 py-4 lg:py-6 overflow-y-auto'}`}>
+        <main ref={mainRef} className={`${panelFills ? 'hidden ' : ''}flex-1 lg:relative lg:min-h-0 min-w-0 flex flex-col max-w-full overflow-x-hidden ${isGuideView ? 'px-0 sm:px-4 py-0 sm:py-2 overflow-hidden' : isMapView ? 'min-h-0 overflow-hidden' : 'px-4 lg:px-8 py-4 lg:py-6 overflow-y-auto'}`}>
           <MainContent
             mapTools={isDesktop ? null : <div ref={setMapMicSlot} />}
             guide={isDesktop ? null : <GuideSlot />}

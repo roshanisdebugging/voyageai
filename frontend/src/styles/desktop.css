@@ -1,35 +1,144 @@
 /* Desktop only (Tailwind's lg and up). Nothing here applies below 1024px. */
 @media (min-width: 64rem) {
+  /* Three surface levels from the existing palette: page, panel (rail, header, assistant), card. */
+  :root {
+    --d-page: #F0F2EF;
+    --d-panel: #F9FAF8;
+    --d-card: #FFFFFF;
+    --d-soft: #E8F0EE;
+    --d-soft-hover: #DBE8E4;
+    --d-line: rgba(31, 37, 34, 0.08);
+    --d-shadow: 0 1px 2px rgba(31, 37, 34, 0.05), 0 6px 20px rgba(31, 37, 34, 0.05);
+    --d-shadow-hover: 0 2px 4px rgba(31, 37, 34, 0.06), 0 14px 34px rgba(31, 37, 34, 0.11);
+  }
+
+  .dark {
+    --d-page: #09090b;
+    --d-panel: #111113;
+    --d-card: #1b1b1f;
+    --d-soft: #12332B;
+    --d-soft-hover: #194437;
+    --d-line: rgba(255, 255, 255, 0.07);
+    --d-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --d-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 16px 38px rgba(0, 0, 0, 0.5);
+  }
+
+  .d-shell { background: var(--d-page); }
+
+  .d-header {
+    background: var(--d-panel);
+    border-color: var(--d-line);
+  }
+
+  .d-rail {
+    background: var(--d-panel);
+    border-right: 1px solid var(--d-line);
+  }
+
+  .d-card {
+    background: var(--d-card);
+    border-radius: 20px;
+    box-shadow: var(--d-shadow);
+  }
+
+  .d-lift {
+    transition: transform 160ms ease-out, box-shadow 160ms ease-out;
+  }
+
+  .d-lift:hover,
+  .d-lift:focus-within {
+    transform: translateY(-2px);
+    box-shadow: var(--d-shadow-hover);
+  }
+
+  /* The one soft accent glow per screen, behind its most important element. */
+  .d-glow { position: relative; isolation: isolate; }
+
+  .d-glow::before {
+    content: '';
+    position: absolute;
+    inset: 12% 4% -5%;
+    z-index: -1;
+    border-radius: 40px;
+    background: var(--color-primary);
+    filter: blur(34px);
+    opacity: 0.28;
+    pointer-events: none;
+  }
+
+  /* Buttons: one filled primary per view; the rest are soft or plain. */
+  .d-btn {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: 12px;
+    padding: 0 16px;
+    font-size: 13px;
+    font-weight: 700;
+    transition: background-color 160ms ease-out, color 160ms ease-out, transform 160ms ease-out;
+  }
+
+  .d-btn:active { transform: scale(0.97); }
+  .d-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .d-btn-soft { background: var(--d-soft); color: var(--color-primary); }
+  .d-btn-soft:hover:not(:disabled) { background: var(--d-soft-hover); }
+  .d-btn-plain { color: var(--color-text-secondary); padding: 0 10px; }
+  .d-btn-plain:hover:not(:disabled) { background: var(--d-soft); color: var(--color-primary); }
+
+  [data-highlights-grid] article button {
+    border-color: transparent;
+    background: var(--d-soft);
+    color: var(--color-primary);
+  }
+
+  [data-highlights-grid] article button:hover:not(:disabled) { background: var(--d-soft-hover); }
+  [data-highlights-grid] article > div:last-child { border-top-color: var(--d-line); }
+
+  /* Content arrives with a short, slightly staggered rise. */
+  .d-rise > * { animation: d-rise 220ms ease-out backwards; }
+  .d-rise > :nth-child(2) { animation-delay: 40ms; }
+  .d-rise > :nth-child(3) { animation-delay: 80ms; }
+  .d-rise > :nth-child(4) { animation-delay: 120ms; }
+  .d-rise > :nth-child(n + 5) { animation-delay: 160ms; }
+
+  @keyframes d-rise {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .d-skeleton {
+    background: linear-gradient(100deg, var(--d-line) 30%, transparent 50%, var(--d-line) 70%) var(--d-card);
+    background-size: 220% 100%;
+    animation: d-shimmer 1.4s linear infinite;
+    border-radius: 20px;
+  }
+
+  @keyframes d-shimmer {
+    from { background-position: 120% 0; }
+    to { background-position: -120% 0; }
+  }
+
   /* A visible ring for keyboard users on every control. */
   :is(button, a[href], [role='button'], summary):focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
 
-  /* Voice messages sit under the docked mic instead of over the header or the page's corner. */
-  body:has([data-voice-dock]) {
-    --voice-dock-x: calc(max(0px, (100vw - 100rem) / 2) + 5.25rem);
+  @media (prefers-reduced-motion: reduce) {
+    .d-rise > *, .d-skeleton { animation: none; }
+    .d-lift, .d-btn { transition: none; }
+    .d-lift:hover, .d-lift:focus-within { transform: none; }
   }
+}
 
-  body:has(.map-app-frame) {
-    --voice-dock-x: 5.25rem;
+/* Thin themed scrollbars. In the base layer, so a component that hides its scrollbar still wins. */
+@layer base {
+  @media (min-width: 64rem) {
+    :where(html, body, body *) {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--color-text-tertiary) 35%, transparent) transparent;
+    }
   }
-
-  body:has([data-voice-dock]) :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note], [data-confirm-card]) {
-    left: var(--voice-dock-x) !important;
-    right: auto !important;
-    bottom: auto !important;
-    translate: none;
-  }
-
-  /* The mic's state covers the dock's label while something is happening, not the chat. */
-  body:has([data-voice-dock]) [data-mic-status] {
-    left: calc(var(--voice-dock-x) + 4rem) !important;
-    top: 5.375rem !important;
-    max-width: 13rem;
-  }
-  body:has([data-voice-dock]) [data-voice-heard] { top: 8.75rem !important; }
-  body:has([data-voice-dock]) [data-tap-to-talk] { top: 8.75rem !important; }
-  body:has([data-voice-dock]) [data-voice-note] { top: 11.5rem !important; }
-  body:has([data-voice-dock]) [data-confirm-card] { top: 11.25rem !important; height: max-content; }
 }
