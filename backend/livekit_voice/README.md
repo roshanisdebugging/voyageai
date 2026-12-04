@@ -35,6 +35,9 @@ Step 4 uses `AGENT_INTERNAL_SECRET` (both read it; never share or commit it) and
 
 ## Setup (once)
 
+The full checklist for a new machine, with the settings and a check script, is
+[docs/VOICE_SETUP.md](../../docs/VOICE_SETUP.md). In short:
+
 ```sh
 # backend app: only needs livekit-api (already in requirements.txt)
 cd backend
@@ -44,9 +47,17 @@ venv\Scripts\pip install -r requirements.txt
 cd backend\livekit_voice
 python -m venv .venv
 .venv\Scripts\pip install -r requirements-agent.txt
+.venv\Scripts\python make_acks.py        # the pre-made spoken lines (a few short Sarvam calls, once)
+
+# then, from backend/: everything in place? (never prints a key)
+venv\Scripts\python -m scripts.check_voice_setup
 ```
 
 ## Run (three terminals)
+
+The agent calls the backend at `BACKEND_INTERNAL_URL`, default `http://127.0.0.1:8000`: uvicorn itself, never
+nginx or ngrok (they refuse `/internal/`). So uvicorn must listen on port 8000 (nginx on :80 can sit in front of it
+for the app as usual). Running uvicorn on another port: set `BACKEND_INTERNAL_URL` to match.
 
 ```sh
 # 1. agent worker (from backend/): uses the agent venv, dev mode
@@ -55,8 +66,8 @@ cd backend
 #    or, to also save each utterance as a WAV:
 $env:VOICE_DEBUG_WAV = "1"; .\run_livekit_agent.ps1
 
-# 2. normal backend, as usual (from backend/)
-uvicorn main:app --reload --host 0.0.0.0 --port 80
+# 2. normal backend (from backend/), on the port the agent calls
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
 # 3. frontend (from frontend/)
 npm run dev

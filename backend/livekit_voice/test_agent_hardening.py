@@ -173,8 +173,60 @@ async def t_privacy():
           "printed at worker start and logged at every session start")
 
 
+async def turn_with_context(context_fn, trip_id="trip_from_token"):
+    msgs = []
+
+    async def publish(topic, data):
+        msgs.append((topic, json.loads(data)))
+    stats = agent.SessionStats()
+    sp = agent.Speaker(tb.Src(), publish, stats, streaming=True, open_stream=tb.stream_factory(length=0.3))
+    brain = brain_reply("Theek hai.")
+    turns = agent.BrainTurns(brain, publish, stats, "usr_test", trip_id, conversation_id="voice-test", speak=sp.say,
+                             context=context_fn)
+    slot = turns.reserve(time.perf_counter(), False)
+    await turns.handle(slot, "utt-001", "aaj ka plan batao", "hi-IN", 1200, time.perf_counter())
+    await asyncio.wait_for(sp.idle(), 8)
+    await sp.close()
+    return brain.payloads, msgs
+
+
+async def t_context():
+    print("3a. a turn before any voice_context message: the token's trip only, the rest empty; the turn completes")
+    page = agent.PageContext("trip_from_token")
+    payloads, msgs = await turn_with_context(page.snapshot)
+    p = payloads[0] if payloads else {}
+    check(p.get("trip_id") == "trip_from_token" and all(p.get(k) is None for k in
+          ("screen", "location", "screen_place", "voice_language")), "payload: token trip, nothing else", p)
+    check([m for _, m in msgs if m.get("type") == "reply_meta"] and [m for _, m in msgs
+                                                                     if m.get("type") == "reply_audio_done"],
+          "reply sent and spoken")
+    print("3b. no context source at all (context=None): the token's trip, no context keys; the turn completes")
+    payloads, msgs = await turn_with_context(None)
+    p = payloads[0] if payloads else {}
+    check(p.get("trip_id") == "trip_from_token" and "screen" not in p and "location" not in p, "payload", p)
+    check([m for _, m in msgs if m.get("type") == "reply_audio_done"], "reply spoken")
+    print("3c. no trip in the token and no context: trip None; the turn completes")
+    payloads, msgs = await turn_with_context(agent.PageContext(None).snapshot, trip_id=None)
+    check(payloads and payloads[0].get("trip_id") is None and [m for _, m in msgs if m.get("type") == "reply_meta"],
+          "trip None, reply sent", payloads)
+    print("3d. a partial voice_context (only the language) and a bad location: the rest empty, nothing breaks")
+    msg = agent.parse_page_message(json.dumps({"type": "voice_context", "voice_language": "bn",
+                                               "location": {"lat": "x", "lng": 1}}).encode())
+    page = agent.PageContext("trip_from_token")
+    page.update(msg)
+    payloads, _ = await turn_with_context(page.snapshot)
+    p = payloads[0] if payloads else {}
+    check(p.get("voice_language") == "bn" and p.get("location") is None and p.get("trip_id") is None and
+          p.get("screen") is None, "language kept; bad location dropped; the page sent no trip -> none", p)
+    print("3e. the ack language with no context: from the STT language (hi-IN -> hi, en-US -> en, none -> hi)")
+    t = agent.BrainTurns(brain_reply("x"), None, agent.SessionStats(), "u", None, conversation_id="c")
+    check((t._ack_language("hi-IN", None), t._ack_language("en-US", None), t._ack_language(None, None),
+           t._ack_language(None, {"voice_language": None})) == ("hi", "en", "hi", "hi"), "ack language fallbacks")
+
+
 async def main():
     await t_privacy()
+    await t_context()
     print("ALL PASS" if not fails else f"{fails} FAILED")
     return fails
 

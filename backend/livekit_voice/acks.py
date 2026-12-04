@@ -69,6 +69,12 @@ def load(rate: int) -> Dict[str, bytes]:
     return found
 
 
+def status(rate: Optional[int] = None) -> Dict[str, bool]:
+    """{"ack-hi": True, ...}: whether each file exists for the current voice (scripts/check_voice_setup.py)."""
+    rate = rate or tts_live.sample_rate()
+    return {f"ack-{lang}": path_for(lang, code, text, rate).exists() for lang, (code, text) in texts().items()}
+
+
 def make(rate: Optional[int] = None) -> Dict[str, str]:
     """Creates the missing ack files (one REST TTS call per missing language; existing ones cost nothing).
     Returns {lang: "made 0.62 s" / "exists 0.62 s" / "error ..."}."""
