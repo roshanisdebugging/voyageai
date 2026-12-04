@@ -93,6 +93,20 @@ BACKEND_DOWN_AFTER = 2
 LLM_DOWN_CODES = ("llm_error", "llm_transient_twice", "rate_limited")   # voice/agent.py's LLM failures (in reply)
 # The user's connection dropped (not a "leave"): wait this long for them to reconnect before ending the session.
 RECONNECT_GRACE_S = float(os.getenv("VOICE_RECONNECT_GRACE_S", "20"))
+
+
+def _per_min(raw: Optional[str], default: int = 20) -> int:
+    """VOICE_STT_PER_MIN: a whole number >= 1; anything else (empty, 0, negative, text) = the default. No "off"."""
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 1 else default
+
+
+# Step 9 cheap protection: speech-to-text calls one session may make in any 60 s (utterances AND barge-in checks).
+# Reaching it ends the session with "stt_limit" (and the pre-made stt_limit line). Inside the agent only.
+STT_PER_MIN = _per_min(os.getenv("VOICE_STT_PER_MIN"))
 # Cached acknowledgement (acks.py): if the brain hasn't answered ACK_AFTER_S after the END OF SPEECH (STT time
 # included), a short pre-made "Ek second." plays (only when nothing else is playing or waiting). 0 = off. Never
 # sooner than ACK_MIN_AFTER_BRAIN_S after the brain call starts (an utterance whose STT was slow, or that waited
@@ -190,6 +204,90 @@ def prewarm(proc: JobProcess) -> None:
 server.setup_fnc = prewarm
 
 
+class SttBudget:
+    """At most per_min speech-to-text calls in any 60 s for one session (utterances and barge-in checks together).
+    take() records a call and returns True, or returns False (nothing recorded) once the cap is reached; the first
+    refusal calls on_exceeded once (the session ends)."""
+
+    def __init__(self, per_min: int = STT_PER_MIN, on_exceeded: Optional[Callable[[], None]] = None,
+                 now: Callable[[], float] = time.monotonic):
+        self.per_min, self.on_exceeded, self.now = per_min, on_exceeded, now
+        self.times: deque = deque()
+        self.refused = 0
+        self.calls = {"utterance": 0, "barge": 0}
+
+    def used(self) -> int:
+        cut = self.now() - 60.0
+        while self.times and self.times[0] <= cut:
+            self.times.popleft()
+        return len(self.times)
+
+    def take(self, kind: str = "utterance") -> bool:
+        if self.used() >= self.per_min:
+            self.refused += 1
+            if self.refused == 1:
+                logger.info("stt cap reached: %d calls in the last minute (VOICE_STT_PER_MIN %d)", self.per_min,
+                            self.per_min)
+                if self.on_exceeded:
+                    self.on_exceeded()
+            return False
+        self.times.append(self.now())
+        self.calls[kind] = self.calls.get(kind, 0) + 1
+        return True
+
+
+class TurnLog:
+    """Step 9: one `voice_turn {json}` log line per turn: timings, counts and codes, NEVER words. Pieces of a split
+    utterance are joined into the turn of the last piece. A turn's line is written when it ends: spoken (or cut /
+    dropped), no speech, skipped or failed; flush() writes what is still open when the session ends."""
+
+    def __init__(self, emit: Optional[Callable[[str], None]] = None):
+        self.emit = emit or (lambda line: logger.info("voice_turn %s", line))
+        self.open: Dict[str, Dict] = {}
+        self.finished: deque = deque(maxlen=50)   # ids already written: late additions are ignored
+        self.count = 0
+
+    def add(self, rid: str, **fields) -> None:
+        if rid in self.finished:
+            return
+        entry = self.open.setdefault(rid, {"id": rid})
+        for key, value in fields.items():
+            if key in ("stt_ms", "audio_ms", "pieces") and key in entry:
+                entry[key] += value
+            else:
+                entry[key] = value
+
+    def merge(self, ids: List[str]) -> None:
+        """A split utterance's pieces -> the last piece's turn (summed STT / audio)."""
+        rid = ids[-1]
+        for other in ids[:-1]:
+            fields = self.open.pop(other, None) or {}
+            fields.pop("id", None)
+            self.add(rid, **fields)
+
+    def done(self, rid: str, **fields) -> None:
+        if rid in self.finished:
+            return
+        self.add(rid, **fields)
+        entry = self.open.pop(rid)
+        self.finished.append(rid)
+        self.count += 1
+        self.emit(json.dumps(entry, separators=(",", ":"), sort_keys=True))
+
+    def item_done(self, rid: str, info: Dict) -> None:
+        """Speaker.on_item_done: an ack / line adds to its turn; a reply's audio ends it."""
+        if "ack" in info or "line" in info:
+            self.add(rid, **info)
+            return
+        outcome = ("interrupted" if info.get("interrupted") else
+                   "tts_failed" if info.get("tts_error") and not info.get("tts_audio_s") else "spoken")
+        self.done(rid, outcome=outcome, **info)
+
+    def flush(self, outcome: str = "session_ended") -> None:
+        for rid in list(self.open):
+            self.done(rid, outcome=self.open[rid].get("outcome", outcome))
+
+
 @dataclass
 class SessionStats:
     audio_s: float = 0.0   # all mic audio received
@@ -216,6 +314,12 @@ class SessionStats:
     ack_delay_ms: List[int] = field(default_factory=list)   # how long each real reply waited for an ack to end
     acks_cut: int = 0       # acks faded out early because the reply was ready
     lines_played: int = 0   # step 9: pre-made failure lines played
+    # step 9 structured logs (voice_session): counts only
+    stt_calls: int = 0      # utterance STT calls (barge-in checks: BargeIn.counts)
+    stt_audio_s: float = 0.0
+    tts_calls: int = 0
+    tts_chars: int = 0
+    tts_audio_s: float = 0.0
 
     def summary(self) -> str:
         pct = 100 * self.speech_s / self.audio_s if self.audio_s else 0.0
@@ -666,8 +770,9 @@ class BrainTurns:
                  context: Optional[Callable[[], Dict]] = None,
                  on_error: Optional[Callable[[str], None]] = None,
                  ack: Optional[Callable[[str, str, float], bool]] = None, ack_after_s: float = ACK_AFTER_S,
-                 health: Optional["Health"] = None):
+                 health: Optional["Health"] = None, turnlog: Optional["TurnLog"] = None):
         self.call_brain, self.publish, self.stats = call_brain, publish, stats
+        self.turnlog = turnlog          # step 9: the voice_turn log lines
         self.health = health            # step 9: failure lines / ending the session when a stage is down
         self.speak = speak              # step 5: (id, reply text, Sarvam language, speech ended), after reply_meta
         self.context = context          # the page context now (PageContext.snapshot); None: the token's trip only
@@ -781,6 +886,9 @@ class BrainTurns:
                     audio_ms: int, ended: float, context: Optional[Dict] = None,
                     own: Optional[asyncio.Future] = None) -> None:
         rid = ids[-1]  # the row of the last piece on the page
+        log = self.turnlog
+        if log:
+            log.merge(ids)
         waited_from = time.perf_counter()
         if prev:
             await prev  # one brain call at a time, in speech order
@@ -789,6 +897,9 @@ class BrainTurns:
             self.stats.brain_skipped += 1
             why = "call ended" if self.closed else ("no user in dispatch metadata" if text.strip() else "empty transcript")
             logger.info("%s brain skipped (%s)", rid, why)
+            if log:
+                log.done(rid, outcome="skipped", reason="call_ended" if self.closed else
+                         ("no_user" if text.strip() else "empty_transcript"))
             if not self.closed:
                 await self._send({"type": "turn_skipped", "id": rid}, rid)   # the page stops showing "thinking"
             return
@@ -812,6 +923,9 @@ class BrainTurns:
             self.stats.brain_errors += 1
             code = err.code if isinstance(err, brain_client.BrainError) else f"exception:{type(err).__name__}"
             logger.warning("%s brain failed (%s) after %.2f s", rid, code, time.perf_counter() - started)
+            if log:
+                log.done(rid, outcome="brain_error", error=code, brain_ms=int((time.perf_counter() - started) * 1000),
+                         waited_ms=int(waited * 1000))
             message = getattr(err, "message", None)
             await self._send({"type": "error", "id": rid, "stage": "brain", "code": code,
                               **({"message": message} if message else {})}, rid)
@@ -824,7 +938,14 @@ class BrainTurns:
         if ack_timer:
             ack_timer.cancel()   # answered in time: no ack (an ack already queued plays; the reply follows it)
         message = {"type": "reply_meta", "id": rid, **({"ids": ids} if len(ids) > 1 else {}), **body["reply"]}
-        if await self._send(message, rid):
+        if log:
+            log.add(rid, brain_ms=int(brain_s * 1000), backend_ms=body.get("brain_ms"), pre_ms=body.get("pre_ms"),
+                    waited_ms=int(waited * 1000), action=str(body["reply"].get("action") or "")[:40] or None,
+                    error_code=body["reply"].get("error_code"))
+        sent = await self._send(message, rid)
+        if not sent and log:
+            log.done(rid, outcome="not_sent")
+        if sent:
             after = time.perf_counter() - ended
             self.stats.brain_s.append(brain_s)
             self.stats.reply_after_s.append(after)
@@ -833,10 +954,16 @@ class BrainTurns:
                         "speech ended -> reply sent %.2f s | %s", rid, brain_s, backend_s, pre_s,
                         max(0.0, brain_s - backend_s - pre_s), waited, after, body["reply"].get("action"))
             reply_text = body["reply"].get("reply_text") or ""
+            if log:
+                log.add(rid, reply_after_ms=int(after * 1000))
             if self.health and self.health.brain_reply(rid, body["reply"].get("error_code"), language):
+                if log:
+                    log.done(rid, outcome="line_instead")
                 return   # a pre-made line instead of the brain's error text (or the session is ending)
             if self.speak and reply_text.strip():
                 self.speak(rid, reply_text, body.get("tts_language"), ended)  # the text is already on the page
+            elif log:
+                log.done(rid, outcome="no_speech")
 
 
 @dataclass
@@ -897,8 +1024,11 @@ class Speaker:
                  synth: Callable[[str, Optional[str]], "tts_live.Speech"] = tts_live.synthesize,
                  guard: bool = SPEAK_GUARD, tail_s: float = SPEAK_GUARD_TAIL_S,
                  streaming: Optional[bool] = None, open_stream: Optional[Callable] = None,
-                 on_interrupted: Optional[Callable[[str, int, Optional[int], Optional[int]], None]] = None):
+                 on_interrupted: Optional[Callable[[str, int, Optional[int], Optional[int]], None]] = None,
+                 on_item_done: Optional[Callable[[str, Dict], None]] = None):
         self.source, self.publish, self.stats, self.synth = source, publish, stats, synth
+        # Step 9: (rid, {tts counts / timings / codes}) when a queued item ends (played, cut, dropped, failed).
+        self.on_item_done = on_item_done
         # Step 7 stage 3: (rid, played_ms, total_ms or None, received_ms or None) for each reply cut or dropped by
         # interrupt(); the agent tells the backend, which shortens that reply in the conversation memory.
         self.on_interrupted = on_interrupted
@@ -959,6 +1089,8 @@ class Speaker:
     def say(self, rid: str, text: str, language: Optional[str], ended: float) -> None:
         if self.closed:
             return
+        self.stats.tts_calls += 1
+        self.stats.tts_chars += len(text)
         if self.streaming:
             stream = self.open_stream(text, language, self._http_session())
             self.pending += 1
@@ -1035,9 +1167,36 @@ class Speaker:
                 raise
             finally:
                 self._last_text = text
+                self._item_done(rid, tts, text, sub)
                 self._current, self._now = None, None
                 self.pending -= 1
                 self._queue.task_done()
+
+    def _item_done(self, rid: str, item, text: Optional[str], sub: Optional[asyncio.Task]) -> None:
+        """Step 9: the counts of one finished item for the turn log (an ack / line: its kind only). Never raises."""
+        try:
+            if isinstance(item, _Ack):
+                info: Dict = {"line" if item.line else "ack": 1}
+            else:
+                info = {"tts_chars": len(text or "")}
+                audio_s, first_ms, total_ms, error = 0.0, None, None, None
+                if hasattr(item, "audio_bytes"):   # a stream
+                    rate = getattr(item, "sample_rate", 0) or 0
+                    audio_s = item.audio_bytes / 2 / rate if rate else 0.0
+                    first_ms, total_ms, error = item.first_ms, item.total_ms, item.error
+                elif isinstance(item, asyncio.Future) and item.done() and not item.cancelled()                         and item.exception() is None:   # REST: the whole call
+                    speech = item.result()
+                    rate = getattr(speech, "sample_rate", 0) or 0
+                    audio_s = len(speech.pcm or b"") / 2 / rate if rate else 0.0
+                    first_ms = total_ms = speech.tts_ms
+                    error = speech.error
+                self.stats.tts_audio_s += audio_s
+                info.update(tts_audio_s=round(audio_s, 2), tts_first_ms=first_ms, tts_total_ms=total_ms,
+                            tts_error=error, interrupted=bool(sub is not None and sub.cancelled()) or None)
+            if self.on_item_done is not None:
+                self.on_item_done(rid, {k: v for k, v in info.items() if v is not None})
+        except Exception as err:
+            logger.warning("%s turn log failed (%s)", rid, type(err).__name__)
 
     async def _push(self, frame) -> None:
         """Every frame of the item playing goes through here: kept in its PCM (so a resume can push again from the
@@ -1188,6 +1347,11 @@ class Speaker:
                 item.cancel()
             if not isinstance(item, _Ack):
                 dropped.append(rid)
+                if self.on_item_done is not None:
+                    try:
+                        self.on_item_done(rid, {"tts": "dropped", "interrupted": True})
+                    except Exception:
+                        pass
             self.pending -= 1
             self._queue.task_done()
         live = cur is not None and not cur.done()
@@ -1513,8 +1677,9 @@ class BargeIn:
                  check_wait_s: float = BARGE_IN_CHECK_WAIT_S, echo_match: Optional[float] = BARGE_IN_ECHO_MATCH,
                  echo_window_s: float = BARGE_IN_ECHO_WINDOW_S, echo_recheck_s: float = BARGE_IN_ECHO_RECHECK_S,
                  echo_max_checks: int = BARGE_IN_ECHO_MAX_CHECKS,
-                 now: Callable[[], float] = time.perf_counter):
+                 now: Callable[[], float] = time.perf_counter, budget: Optional["SttBudget"] = None):
         self.speaker, self.stop_acks, self.check = speaker, stop_acks, check
+        self.budget = budget   # step 9: the session's STT cap (a check counts as an STT call)
         self.pause_s, self.commit_s, self.min_dbfs, self.min_words = pause_s, commit_s, min_dbfs, min_words
         self.resume_s, self.checks_per_min, self.max_checks, self.recheck_s = resume_s, checks_per_min, max_checks, recheck_s
         # None, 0 or a share outside (0, 1] = the own-echo check is off (never "everything is echo")
@@ -1596,6 +1761,10 @@ class BargeIn:
             logger.info("barge-in: speech %.2f s, level %.1f dBFS: Sarvam check skipped (cap %d a minute reached)",
                         speech_s, level, self.checks_per_min)
             return
+        if self.budget is not None and not self.budget.take("barge"):   # the session's STT cap: it is ending
+            c["checks"] = max(self.max_checks, self.echo_max_checks)
+            self.counts["capped"] += 1
+            return
         if c["echo"]:
             end = len(pcm) - int(silence_s * rate) * 2
             pcm = pcm[max(0, end - int(self.echo_window_s * rate) * 2):max(0, end)]
@@ -1603,6 +1772,7 @@ class BargeIn:
         c["last_check_s"] = speech_s
         self.check_times.append(self.now())
         self.counts["checks"] += 1
+        self.counts["check_audio_ms"] = self.counts.get("check_audio_ms", 0) + len(pcm) * 1000 // (2 * rate)
         c["task"] = self._spawn(self._check(c, pcm, speech_s, level))
 
     async def _check(self, c: Dict, pcm: bytes, speech_s: float, level: float) -> None:
@@ -1765,7 +1935,8 @@ async def handle_control(msg: Dict, user_id: str, conversation_id: str, context:
 async def transcribe_and_send(uid: str, pcm: bytes, ended: float, stats: SessionStats,
                               saver: UtteranceSaver, publish: Publish,
                               slot: Optional[Slot] = None, turns: Optional[BrainTurns] = None,
-                              on_stt: Optional[Callable[[str, bool, Optional[str]], None]] = None) -> None:
+                              on_stt: Optional[Callable[[str, bool, Optional[str]], None]] = None,
+                              turnlog: Optional[TurnLog] = None) -> None:
     """STT (both providers with STT_COMPARE=1) -> one log line, one transcript message, the .txt when
     saving; then the Sarvam text goes to the brain in order (turns)."""
     text, language = "", None
@@ -1779,6 +1950,14 @@ async def transcribe_and_send(uid: str, pcm: bytes, ended: float, stats: Session
             else:
                 stats.stt_seconds.setdefault(name, []).append(r["seconds"])
         sarvam = results.get("sarvam") or {}
+        stats.stt_calls += 1
+        stats.stt_audio_s += len(pcm) / 2 / SAMPLE_RATE
+        if turnlog:   # counts and codes only
+            turnlog.add(uid, pieces=1, audio_ms=len(pcm) * 1000 // (2 * SAMPLE_RATE),
+                        stt_ms=int((sarvam.get("seconds") or 0) * 1000),
+                        **({"stt_error": str(sarvam["error"])[:60]} if sarvam.get("error") else {}),
+                        **({"echo": True} if sarvam.get("echo") else {}),
+                        **({"language": str(sarvam["language"])[:12]} if sarvam.get("language") else {}))
         if not sarvam.get("error") and not sarvam.get("echo"):
             text, language = sarvam.get("text") or "", sarvam.get("language")
         if on_stt:   # step 9 (Health): a failed Sarvam call plays a line / ends the session after several in a row
@@ -1802,6 +1981,34 @@ async def mic_frames(track: rtc.Track) -> AsyncIterator[rtc.AudioFrame]:
             yield event.frame
     finally:
         await stream.aclose()
+
+
+def session_record(stats: SessionStats, minutes: float, end_reason: Optional[str], turns: int,
+                   health: Optional[Dict] = None, budget: Optional[SttBudget] = None,
+                   barge: Optional[Dict] = None, reconnect_waits: int = 0) -> Dict:
+    """Step 9: the `voice_session {json}` record: counts, timings and codes only (never words)."""
+    def avg_ms(xs: List[float]) -> Optional[int]:
+        return int(sum(xs) / len(xs) * 1000) if xs else None
+    barge = barge or {}
+    return {
+        "minutes": round(minutes, 2), "end_reason": end_reason, "turns": turns,
+        "audio_s": round(stats.audio_s, 1), "speech_s": round(stats.speech_s, 1), "utterances": stats.utterances,
+        "dropped": stats.dropped, "ignored": stats.ignored,
+        "stt_calls": stats.stt_calls + barge.get("checks", 0), "stt_utterance_calls": stats.stt_calls,
+        "stt_barge_checks": barge.get("checks", 0),
+        "stt_audio_s": round(stats.stt_audio_s + barge.get("check_audio_ms", 0) / 1000, 1),
+        "stt_errors": sum(stats.stt_errors.values()), "stt_avg_ms": avg_ms(stats.stt_seconds.get("sarvam", [])),
+        "stt_cap": budget.per_min if budget else None, "stt_cap_refused": budget.refused if budget else 0,
+        "brain_turns": len(stats.brain_s), "brain_errors": stats.brain_errors, "brain_skipped": stats.brain_skipped,
+        "brain_avg_ms": avg_ms(stats.brain_s), "reply_after_avg_ms": avg_ms(stats.reply_after_s),
+        "tts_calls": stats.tts_calls, "tts_chars": stats.tts_chars, "tts_audio_s": round(stats.tts_audio_s, 1),
+        "tts_errors": stats.tts_errors, "tts_first_avg_ms": avg_ms(stats.tts_s),
+        "first_audio_avg_ms": avg_ms(stats.first_audio_after_s),
+        "acks": len(stats.ack_after_s), "acks_cut": stats.acks_cut, "lines": stats.lines_played,
+        **{f"health_{k}": v for k, v in (health or {}).items()},
+        **{f"barge_{k}": v for k, v in barge.items() if k not in ("checks", "check_audio_ms")},
+        "reconnect_waits": reconnect_waits,
+    }
 
 
 @server.rtc_session(agent_name="cruiser-agent")
@@ -1865,7 +2072,9 @@ async def entrypoint(ctx: JobContext):
                 logger.warning("%s memory not shortened (%s)", rid, getattr(err, "code", type(err).__name__))
         spawn(send())
 
-    speaker = Speaker(source, publish, stats, on_interrupted=report_interrupted)
+    turnlog = TurnLog()   # step 9: voice_turn {json} per turn (counts, timings, codes; never words)
+    session_started = time.perf_counter()
+    speaker = Speaker(source, publish, stats, on_interrupted=report_interrupted, on_item_done=turnlog.item_done)
     logger.info("tts: %s", "HTTP stream (24000 Hz)" if speaker.streaming else "REST")
     page = PageContext(trip_id)   # the page's voice_context (hints); until the first one, the token's trip
     ending: Dict[str, Optional[str]] = {"reason": None}
@@ -1897,11 +2106,14 @@ async def entrypoint(ctx: JobContext):
     health = Health(play_line, lambda reason: spawn(end_session(reason)), context=page.snapshot)
     turns = BrainTurns(call_brain, publish, stats, user_id, trip_id, conversation_id=room_name, speak=speaker.say,
                        context=page.snapshot, on_error=on_brain_error, ack=play_ack if ack_audio else None,
-                       health=health)
+                       health=health, turnlog=turnlog)
     logger.info("ack after %.1f s from end of speech (default %.1f; min %.1f s after the brain call starts): %s | "
                 "VAD min silence %.2f s", ACK_AFTER_S, ACK_AFTER_DEFAULT_S, ACK_MIN_AFTER_BRAIN_S,
                 ", ".join(sorted(ack_audio)) or "off", MIN_SILENCE_S)
-    barge = BargeIn(speaker, turns.stop_acks) if BARGE_IN else None
+    # Step 9: the session's STT cap (utterances + barge-in checks); reaching it ends the session with a spoken line.
+    budget = SttBudget(STT_PER_MIN, on_exceeded=lambda: spawn(end_session("stt_limit", line_name="stt_limit")))
+    logger.info("stt cap: %d calls a minute (utterances + barge-in checks)", STT_PER_MIN)
+    barge = BargeIn(speaker, turns.stop_acks, budget=budget) if BARGE_IN else None
     if barge is not None:
         logger.info("barge-in ON: pause at %.2f s of speech; commit at %.2f s if level >= %.1f dBFS and Sarvam hears "
                     ">= %d words; else resume after %.1f s (waits at most %.1f s for a running check) | checks capped "
@@ -1972,8 +2184,13 @@ async def entrypoint(ctx: JobContext):
         # Its own task per utterance: STT overlaps freely and the VAD loop never waits. The slot is
         # reserved now, in speech order, so brain turns run in that order whatever STT does.
         slot = turns.reserve(ended, continues)
+        if not budget.take("utterance"):   # over the STT cap: no STT call; the slot resolves (the session is ending)
+            task = asyncio.create_task(turns.handle(slot, uid, "", None, 0, ended))
+            stt_tasks.add(task)
+            task.add_done_callback(stt_tasks.discard)
+            return
         task = asyncio.create_task(transcribe_and_send(uid, pcm, ended, stats, saver, publish, slot, turns,
-                                                       on_stt=health.stt))
+                                                       on_stt=health.stt, turnlog=turnlog))
         stt_tasks.add(task)
         task.add_done_callback(stt_tasks.discard)
 
@@ -2023,6 +2240,11 @@ async def entrypoint(ctx: JobContext):
         logger.info("session %s chain: %s", room_name, stats.chain_summary())
         if barge is not None:
             logger.info("session %s %s", room_name, barge.summary())
+        turnlog.flush()
+        logger.info("voice_session %s", json.dumps(session_record(
+            stats, minutes=(time.perf_counter() - session_started) / 60, end_reason=ending["reason"],
+            turns=turnlog.count, health=health.counts(), budget=budget, barge=barge.counts if barge else None,
+            reconnect_waits=grace.waits), separators=(",", ":"), sort_keys=True))
 
     ctx.add_shutdown_callback(log_summary)
     spawn(speaker.warm())   # streaming: the Sarvam connection opens while the room connects (nothing billed)

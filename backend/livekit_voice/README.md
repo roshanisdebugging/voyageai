@@ -292,7 +292,36 @@ sentence would still cost STT): it says why on `voice_control`, then deletes the
 and shows "Reconnecting..." while LiveKit restores a dropped connection. A closed tab leaves the room (livekit-client on
 pagehide; otherwise LiveKit times the participant out) and the agent clears the call's memory.
 
+## Step 9: failures, the STT cap, structured logs
+
+When a stage fails the agent says a **pre-made line** (`acks.py` `DEFAULT_LINES`, made once by `make_acks.py`, so a
+failure never needs TTS; gender-neutral; hi / en / bn by the page's voice language, else the last STT language):
+
+| Fails | What happens (`Health`) | Ends the session with |
+|---|---|---|
+| speech-to-text | the 1st failure in a row: "stt_failed" line; the 2nd: quiet | `stt_down` after 3 in a row |
+| backend unreachable / timeout / 5xx | "backend_failed" line each time | `backend_down` after 2 in a row |
+| the LLM (reply `error_code` llm_error / llm_transient_twice / rate_limited) | the same line **instead of** the brain's text (no file: the text is spoken) | `llm_down` after 2 in a row |
+| other brain errors (403, brain_failed, ...) | the line | never |
+| TTS | the page shows the reply's text; once, "Voice replies unavailable, showing text" | never |
+| the agent itself (crash, killed) | the page: "Voice stopped. Tap to try again." | (no agent) |
+| no agent joins in 10 s | the page offers **Use tap-to-talk** (the push-to-talk mic for this page load) | - |
+
+`rate_limited` / `demo_limit` brain errors still end the session at once, as before. A participant that disappears
+without hanging up (network, signal lost, a reconnect) gets `VOICE_RECONNECT_GRACE_S` (20 s) to come back
+(`LeaveGrace`); a hang-up ends at once.
+
+**STT cap** (`SttBudget`): at most `VOICE_STT_PER_MIN` (20) speech-to-text calls per session in any minute,
+utterances and barge-in checks together; reaching it says the "stt_limit" line and ends the session (`stt_limit`).
+Inside the agent only (no backend route, no Redis).
+
+**Structured logs** (counts, timings and codes only, never words): `voice_turn {json}` per turn (pieces, audio_ms,
+stt_ms, language, brain / backend / pre / waited ms, reply_after_ms, action, error codes, ack, tts chars / audio s /
+first / total ms / error, outcome) and `voice_session {json}` at the end (minutes, end_reason, STT calls and audio
+seconds incl. barge-in checks, TTS calls / chars / audio seconds, brain turns and errors, acks, lines, barge-in counts,
+health counts, cap refusals, reconnect waits). OpenAI token counts are not recorded (the backend doesn't read them).
+
 ## Not done yet
 
-Rate limit on STT (only the session limits bound it); a relevance gate for the always-on mic (anything said nearby
-becomes a turn; big actions still need a Confirm); barge-in (step 7: a tap ends the session, it doesn't interrupt).
+A relevance gate for the always-on mic (anything said nearby becomes a turn; big actions still need a Confirm);
+LiveKit minute tracking and Redis totals; a backend STT route.

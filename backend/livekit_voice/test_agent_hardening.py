@@ -3,6 +3,7 @@
  6. privacy: the transcript log line without words (VOICE_LOG_TRANSCRIPTS, default off); the privacy startup line; the
     canary (a unique phrase through the fake STT, brain and TTS: no log record, stdout or stderr has it).
  3. context: a turn with no / partial page context still completes.
+ 5. the session STT cap (VOICE_STT_PER_MIN), 7. the structured logs (voice_turn / voice_session).
  4. failures (agent rows): STT down, backend down, LLM down, other brain errors, the line language, a LiveKit
     reconnect (LeaveGrace), Speaker.line. The page rows (agent crash, TTS down, agent not running) are in
     frontend/tests/liveKitMessages.test.mjs.
@@ -422,10 +423,138 @@ async def t_failures():
           "grace.left(getattr(p, \"disconnect_reason\", None))" in src, "wired in the entrypoint")
 
 
+async def t_stt_cap():
+    print("5a. the session STT cap: VOICE_STT_PER_MIN parsing (default 20; no 'off')")
+    check([agent._per_min(v) for v in (None, "", "0", "-3", "abc", "1", "35", " 7 ")] == [20, 20, 20, 20, 20, 1, 35, 7],
+          "None/''/0/-3/abc -> 20; 1, 35, ' 7 ' kept")
+    check(agent.STT_PER_MIN == agent._per_min(os.getenv("VOICE_STT_PER_MIN")), "STT_PER_MIN from the setting")
+    print("5b. SttBudget: 60 s sliding window, utterances and barge-in checks share it, on_exceeded once")
+    clock = {"t": 0.0}
+    hit = []
+    b = agent.SttBudget(3, on_exceeded=lambda: hit.append(clock["t"]), now=lambda: clock["t"])
+    got = [b.take("utterance"), b.take("barge"), b.take("utterance"), b.take("utterance"), b.take("barge")]
+    check(got == [True, True, True, False, False] and hit == [0.0] and b.refused == 2,
+          "3 allowed, then refused; on_exceeded called once", (got, hit, b.refused))
+    check(b.calls == {"utterance": 2, "barge": 1}, "calls counted by kind (refused ones not)", b.calls)
+    clock["t"] = 60.5
+    check(b.take() and b.used() == 1, "a minute later the window has room again")
+    print("5c. BargeIn: a check refused by the session cap is skipped (no Sarvam call) and counted as capped")
+    fc = tb.FakeCheck([1, 1, 1], delay=0.05)
+    budget = agent.SttBudget(1)
+    sp, src, msgs, bi, stopped = await tb.barge_setup(length=8.0, check=fc, resume_s=0.2, max_checks=1, budget=budget)
+    for _ in range(2):
+        bi.start(1.0)
+        await tb.drive(bi, 0.7, -20)
+        await asyncio.sleep(0.25)
+    check(fc.calls == 1 and bi.counts["capped"] == 1 and budget.calls["barge"] == 1 and budget.refused == 1,
+          "1 check, then capped by the session cap", (fc.calls, bi.counts, budget.calls))
+    check(bi.counts.get("check_audio_ms", 0) > 0, "the check's audio counted (check_audio_ms)", bi.counts)
+    await sp.close()
+    print("5d. wired: utterances and barge-in checks take from one budget; reaching it ends with stt_limit + line")
+    src_ = open("agent.py", encoding="utf-8").read()
+    check('if not budget.take("utterance"):' in src_ and "BargeIn(speaker, turns.stop_acks, budget=budget)" in src_
+          and 'end_session("stt_limit", line_name="stt_limit")' in src_, "entrypoint wiring")
+
+
+async def t_logs():
+    print("7a. voice_turn {json}: one line per turn, counts / timings / codes; the canary never appears")
+    lines = []
+    log = agent.TurnLog(emit=lines.append)
+    msgs = []
+
+    async def publish(topic, data):
+        msgs.append((topic, json.loads(data)))
+    stats = agent.SessionStats()
+    sp = agent.Speaker(tb.Src(), publish, stats, streaming=True, open_stream=tb.stream_factory(length=0.4),
+                       on_item_done=log.item_done)
+    turns = agent.BrainTurns(brain_reply(f"Aapne kaha {CANARY}."), publish, stats, "usr_test", None,
+                             conversation_id="c", speak=sp.say, turnlog=log)
+    saved = agent.transcribe_both
+    agent.transcribe_both = fake_stt(f"Mujhe {CANARY} batao")
+    try:
+        with capture_all() as (grab, out, err):
+            ended = time.perf_counter()
+            slot = turns.reserve(ended, False)
+            await agent.transcribe_and_send("utt-001", PCM_1S, ended, stats, agent.UtteranceSaver(None), publish, slot,
+                                            turns, turnlog=log)
+            await asyncio.wait_for(sp.idle(), 8)
+    finally:
+        agent.transcribe_both = saved
+    await sp.close()
+    rec = json.loads(lines[0]) if lines else {}
+    check(len(lines) == 1 and rec.get("outcome") == "spoken", "one spoken turn", lines)
+    need = ("id", "pieces", "audio_ms", "stt_ms", "language", "brain_ms", "backend_ms", "pre_ms", "waited_ms",
+            "reply_after_ms", "action", "tts_chars", "tts_audio_s", "tts_first_ms", "tts_total_ms")
+    check(all(k in rec for k in need), "fields: " + ", ".join(need), sorted(rec))
+    check(rec.get("audio_ms") == 1000 and rec.get("stt_ms") == 310 and rec.get("tts_chars") == len(f"Aapne kaha {CANARY}.")
+          and abs(rec.get("tts_audio_s", 0) - 0.4) < 0.01, "values: 1 s audio, 310 ms STT, chars, 0.4 s TTS", rec)
+    check(not leaked(lines[0]) and not [l for l in grab.lines if leaked(l)], "no words in the JSON or any log record")
+    check(stats.stt_calls == 1 and abs(stats.stt_audio_s - 1.0) < 0.01 and stats.tts_calls == 1
+          and stats.tts_chars == rec.get("tts_chars"), "session counters", (stats.stt_calls, stats.tts_chars))
+    print("7b. the other endings: skipped, brain error, no speech, a split utterance, an ack, a dropped reply, flush")
+    lines.clear()
+    log = agent.TurnLog(emit=lines.append)
+    stats = agent.SessionStats()
+    sp = agent.Speaker(tb.Src(), publish, stats, streaming=True, open_stream=tb.stream_factory(length=0.3),
+                       on_item_done=log.item_done)
+    brain = raising_brain("timeout", {"reply_text": "", "ui_actions": [], "action": "navigate:map"})
+    turns = agent.BrainTurns(brain, publish, stats, "usr_test", None, conversation_id="c", speak=sp.say, turnlog=log)
+    for i, text in enumerate(["", "x", "y"]):
+        slot = turns.reserve(time.perf_counter(), False)
+        log.add(f"t-{i}", pieces=1, audio_ms=500, stt_ms=200)
+        await turns.handle(slot, f"t-{i}", text, "hi-IN", 500, time.perf_counter())
+    recs = {r["id"]: r for r in map(json.loads, lines)}
+    check(recs.get("t-0", {}).get("outcome") == "skipped" and recs["t-0"].get("reason") == "empty_transcript",
+          "empty transcript -> skipped", recs.get("t-0"))
+    check(recs.get("t-1", {}).get("outcome") == "brain_error" and recs["t-1"].get("error") == "timeout",
+          "brain error -> its code", recs.get("t-1"))
+    check(recs.get("t-2", {}).get("outcome") == "no_speech" and recs["t-2"].get("action") == "navigate:map",
+          "a reply with nothing to say -> no_speech (+ action)", recs.get("t-2"))
+    log.add("p-1", pieces=1, audio_ms=400, stt_ms=100)
+    log.add("p-2", pieces=1, audio_ms=600, stt_ms=150)
+    log.merge(["p-1", "p-2"])
+    log.add("p-2", ack=1)
+    log.item_done("p-2", {"tts": "dropped", "interrupted": True})
+    r = json.loads(lines[-1])
+    check(r["id"] == "p-2" and r["pieces"] == 2 and r["audio_ms"] == 1000 and r["stt_ms"] == 250 and r["ack"] == 1
+          and r["outcome"] == "interrupted", "split pieces summed, ack noted, dropped -> interrupted", r)
+    log.add("q-1", pieces=1, audio_ms=300)
+    log.flush()
+    check(json.loads(lines[-1]).get("outcome") == "session_ended", "flush writes open turns at session end")
+    n = len(lines)
+    log.add("q-1", line=1)
+    log.done("q-1", outcome="again")
+    check(len(lines) == n, "a finished turn is never written twice")
+    await sp.close()
+    print("7c. voice_session {json}: counts, timings, codes; the barge-in checks count as STT")
+    st = agent.SessionStats(audio_s=30.0, speech_s=9.5, utterances=4, stt_calls=4, stt_audio_s=9.5, tts_calls=3,
+                            tts_chars=120, tts_audio_s=7.25, lines_played=1)
+    st.stt_seconds["sarvam"] = [0.3, 0.5]
+    st.brain_s.extend([1.0, 2.0])
+    budget = agent.SttBudget(20)
+    budget.refused = 2
+    rec = agent.session_record(st, minutes=1.5, end_reason="stt_limit", turns=4,
+                               health={"stt_failures": 1, "backend_failures": 0, "llm_failures": 0}, budget=budget,
+                               barge={"checks": 3, "check_audio_ms": 2400, "commits": 1, "pauses": 2}, reconnect_waits=1)
+    check(rec["stt_calls"] == 7 and rec["stt_barge_checks"] == 3 and rec["stt_audio_s"] == 11.9 and rec["stt_avg_ms"] == 400,
+          "STT: 4 utterances + 3 checks, 9.5 + 2.4 s", rec)
+    check(rec["end_reason"] == "stt_limit" and rec["minutes"] == 1.5 and rec["tts_chars"] == 120 and rec["lines"] == 1
+          and rec["brain_avg_ms"] == 1500 and rec["barge_commits"] == 1 and rec["health_stt_failures"] == 1
+          and rec["stt_cap_refused"] == 2 and rec["reconnect_waits"] == 1, "the rest", rec)
+    check(all(isinstance(v, (int, float, type(None))) or k == "end_reason" for k, v in rec.items()),
+          "numbers only (plus the end reason code)")
+    src_ = open("agent.py", encoding="utf-8").read()
+    check('logger.info("voice_session %s", json.dumps(session_record(' in src_ and "turnlog.flush()" in src_,
+          "written at session end")
+    print("7d. OpenAI token counts: not recorded (report only; openai_client.chat_tools returns content + tool_calls)")
+
+
 async def main():
     await t_privacy()
     await t_context()
     await t_failures()
+    await t_stt_cap()
+    await t_logs()
     print("ALL PASS" if not fails else f"{fails} FAILED")
     return fails
 

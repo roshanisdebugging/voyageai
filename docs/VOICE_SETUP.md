@@ -49,7 +49,9 @@ cd backend\livekit_voice
 .venv\Scripts\python make_acks.py
 ```
 
-A few short Sarvam TTS calls, one per line and language, only for files that don't exist yet. The files go in
+`make_acks.py --list` first prints every text and whether its file exists (no Sarvam call). Then: a few short Sarvam
+TTS calls (3 acks + 9 failure lines), one per file, only for files that don't exist yet. Without the line files the
+failures are still shown on the page, just not spoken. The files go in
 `ack_cache/` (gitignored, never copied into an image). Run it again after changing the TTS voice, model, pace, sample
 rate or any line's text.
 
@@ -89,6 +91,7 @@ The agent does not reload itself: restart it (Ctrl+C, then `.\run_livekit_agent.
 | `VOICE_DEBUG_WAV`, `STT_COMPARE`, `VOICE_LOG_TRANSCRIPTS` | may be `1` | unset (off) |
 | `VOICE_DEBUG_STORE`, `VOICE_DEBUG_DATABASE_URL`, `VOICE_DEBUG_AUDIO_DIR` | may be set (local DB) | unset |
 | `BARGE_IN` | may be `1` (with headphones) | unset (off) unless browser echo cancellation is verified |
+| `VOICE_STT_PER_MIN` | default 20 | default 20 (or lower) |
 | `AGENT_INTERNAL_SECRET` | its own | a new random value |
 | `LIVEKIT_URL` / `_API_KEY` / `_API_SECRET` | dev project | ideally a separate project |
 | `LIVEKIT_VOICE_ALLOWED_USERS` | your test ids | the real allowed ids |

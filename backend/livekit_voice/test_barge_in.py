@@ -900,7 +900,7 @@ def t_default_off():
     import re
     src = open("agent.py", encoding="utf-8").read()
     check('BARGE_IN = os.getenv("BARGE_IN", "0") == "1"' in src, "code default: BARGE_IN off unless the value is 1")
-    check("ignore=speaker.guarded" in src and "barge = BargeIn(speaker, turns.stop_acks) if BARGE_IN else None" in src,
+    check("ignore=speaker.guarded" in src and "barge = BargeIn(speaker, turns.stop_acks, budget=budget) if BARGE_IN else None" in src,
           "wiring: guard when barge is None; BargeIn only with BARGE_IN=1")
     check("headphones recommended; with speakers keep BARGE_IN=0 \"\n                    \"unless browser echo cancellation is verified" in src,
           "the barge-in ON startup line says: headphones recommended; with speakers keep BARGE_IN=0 ...")
