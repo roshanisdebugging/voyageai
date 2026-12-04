@@ -220,7 +220,9 @@ const AppShell: React.FC = () => {
   const { composerMicSlot, markShellSeen } = useGuideDock();
   const [dockMicSlot, setDockMicSlot] = useState<HTMLDivElement | null>(null);
   const [railMicSlot, setRailMicSlot] = useState<HTMLDivElement | null>(null);
-  const [panelOpen, setPanelOpen] = useAssistantPanelOpen();
+  const isItineraryView = /^\/(?:trip(?:\/(?:itinerary|details))?|itinerary)\/?$/i.test(location.pathname)
+    && !['food', 'rides', 'expenses'].includes(tripView);
+  const [panelOpen, setPanelOpen] = useAssistantPanelOpen(isItineraryView);
   const [chatOpen, setChatOpen] = useState(false);
   // A folded panel opens while a voice Confirm card waits, without changing the remembered choice.
   const confirmPending = useConfirmPending();

@@ -73,7 +73,7 @@ export const GettingThere: React.FC<{ trip: Trip; transports: TripTransport[] }>
                   <span className="d-transport-icon"><Icon className="size-4" aria-hidden="true" /></span>
                   <span className="min-w-0 flex-1">
                     <span className="d-transport-route">{route}</span>
-                    <span className="block text-xs text-[var(--color-text-secondary)]">{duration ?? 'Duration —'}</span>
+                    {duration && <span className="block text-xs text-[var(--color-text-secondary)]">{duration}</span>}
                     <span className="block text-sm font-extrabold tabular-nums text-[var(--color-text-primary)]">
                       {t.estimatedFare > 0 ? `~${inr(t.estimatedFare)}` : <span className="text-xs font-medium text-[var(--color-text-secondary)]">Fare —</span>}
                     </span>
