@@ -89,7 +89,7 @@ function buildSlices(state: any, includeDetails: boolean): Envelope['slices'] {
       const newest = [...s.data]
         .sort((a: any, b: any) => (b.fetchedAt ?? 0) - (a.fetchedAt ?? 0))
         .slice(0, CAPS.tripDetails);
-      slices.tripDetails = { ...s, data: newest };
+      slices.tripDetails = { ...s, data: newest.map(({ loadError: _failed, ...detail }: any) => detail) };
     } else if (key === 'tourGuide') {
       // Optimistic (pending) messages are never persisted: a reload would strand them forever.
       slices.tourGuide = { ...s, data: s.data.filter((m: any) => !m.pending).slice(-CAPS.tourGuide) };

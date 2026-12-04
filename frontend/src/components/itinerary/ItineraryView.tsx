@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useTrip } from '../../features/trip/TripContext';
-import { MapPin, Sparkles, Wallet, CloudRain, RefreshCw, Navigation, Car, Calendar, Download, Copy, Check, Printer, CheckCircle2, Circle, TrainFront, Plane, Bus } from 'lucide-react';
+import { MapPin, Sparkles, Wallet, CloudRain, RefreshCw, Navigation, Car, Calendar, Download, Copy, Check, Printer, CheckCircle2, Circle, TrainFront, Plane, Bus, AlertTriangle } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl, getAuthHeaders } from '../../config/apiConfig';
 import { useToast } from '../common/UndoToast';
@@ -15,6 +15,8 @@ import { PlanCardInfo, PlanDayLabel, UnresolvedStopNote } from './PlanCardInfo';
 import { PlaceVerifyLabel } from './PlaceVerifyLabel';
 import { planCardOf } from './planCard';
 import { BookingOfferCard } from '../../features/booking/BookingOfferCard';
+import { useAppSelector } from '../../store/hooks';
+import { selectTripDetail } from '../../store/reducers/tripDetailsSlice';
 
 const aiActionClassName =
   'flex min-h-11 items-center gap-1.5 rounded-full border border-[#355F58]/30 bg-[#E8F0EE] px-3 py-1.5 text-xs font-bold text-(--color-primary) press-scale hover:bg-[#D4E4E0] max-sm:px-3.5 dark:border-emerald-800 dark:bg-[#12332B] dark:hover:bg-[#194437]';
@@ -22,7 +24,9 @@ const aiActionClassName =
 export const ItineraryView: React.FC = () => {
   const navigate = useNavigate();
   const { openCabModal, openInAppNavigation, openSwapAssistant } = useApp();
-  const { currentTrip, currentItinerary, optimizeDayItinerary, optimizeBudget, weatherReplan, setActivityDone, transports, trips, isLoading: isTripsLoading } = useTrip();
+  const { currentTrip, currentItinerary, optimizeDayItinerary, optimizeBudget, weatherReplan, setActivityDone, refetchItinerary, transports, trips, isLoading: isTripsLoading } = useTrip();
+  const loadError = useAppSelector(s => selectTripDetail(s, currentTrip?.id)?.loadError);
+  const [isRetrying, setIsRetrying] = useState(false);
   const { showToast } = useToast();
   const [doneBusyId, setDoneBusyId] = useState<string | null>(null);
 
@@ -84,6 +88,20 @@ export const ItineraryView: React.FC = () => {
 
   const days = currentItinerary?.days || [];
   const selectedDay = days.find(d => d.dayNumber === expandedDayNumber) || days[0];
+
+  // Nothing to show and the fetch failed. "No itinerary yet" while the trip is still generating is not a failure.
+  const loadFailed = days.length === 0 && Boolean(loadError)
+    && !(loadError === 'Empty itinerary' && currentTrip?.itineraryStatus === 'GENERATING');
+
+  const handleRetryLoad = async () => {
+    if (!currentTrip?.id) return;
+    setIsRetrying(true);
+    try {
+      await refetchItinerary(currentTrip.id);
+    } finally {
+      setIsRetrying(false);
+    }
+  };
 
   const handleOptimizeCurrentDay = async () => {
     if (!currentTrip?.id || !selectedDay?.id) return;
@@ -423,9 +441,11 @@ export const ItineraryView: React.FC = () => {
         <h1 className="text-xl sm:text-2xl font-black text-[var(--color-text-primary)]">
           {currentTrip?.title || `${destName} Tour Package`}
         </h1>
-        <p className="text-xs text-[var(--color-text-secondary)] font-medium">
-          {days.length} Days Detailed AI Itinerary{travellerCount > 0 ? ` · ${travellerCount} Travelers` : ''}
-        </p>
+        {!loadFailed && (
+          <p className="text-xs text-[var(--color-text-secondary)] font-medium">
+            {days.length} Days Detailed AI Itinerary{travellerCount > 0 ? ` · ${travellerCount} Travelers` : ''}
+          </p>
+        )}
         {/* Optional, VITE_MAP_3D=true only */}
         <Trip3DFlyoverButton />
       </div>
@@ -463,8 +483,23 @@ export const ItineraryView: React.FC = () => {
         </div>
       )}
 
-      {/* If Generating or Empty */}
-      {(!days || days.length === 0) ? (
+      {/* If Failed, Generating or Empty */}
+      {loadFailed ? (
+        <div role="alert" className="bg-(--color-surface) border border-(--itinerary-border) rounded-3xl p-8 text-center space-y-3 shadow-xs">
+          <AlertTriangle className="w-8 h-8 text-(--itinerary-error) mx-auto" aria-hidden="true" />
+          <h2 className="text-lg font-extrabold text-[var(--color-text-primary)]">Couldn't load your itinerary</h2>
+          <p className="text-xs text-[var(--color-text-secondary)] font-medium">Check your connection and try again.</p>
+          <button
+            type="button"
+            onClick={handleRetryLoad}
+            disabled={isRetrying}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-[var(--color-primary)] px-6 text-sm font-extrabold text-white dark:text-zinc-950 press-scale disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 ${isRetrying ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
+            Retry
+          </button>
+        </div>
+      ) : (!days || days.length === 0) ? (
         <div className="bg-(--color-surface) border border-(--itinerary-border) rounded-3xl p-8 text-center space-y-3 shadow-xs">
           <RefreshCw className="w-8 h-8 text-(--itinerary-accent) animate-spin mx-auto" />
           <h2 className="text-lg font-extrabold text-[var(--color-text-primary)]">Generating AI Itinerary...</h2>

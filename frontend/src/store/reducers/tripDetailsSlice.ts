@@ -17,6 +17,8 @@ export interface TripDetail {
   fetchedAt: number;
   /** When stays/transports/expenses were last fetched from the server. */
   packageFetchedAt?: number;
+  /** Why the last itinerary fetch failed; cleared by the next successful one. Never persisted. */
+  loadError?: string;
 }
 export type TripDetailsState = CacheState<TripDetail>;
 
@@ -121,6 +123,7 @@ const { slice } = createCacheSlice<TripDetail>()({
         if (existing) {
           existing.itinerary = itinerary;
           existing.fetchedAt = Date.now();
+          delete existing.loadError;
         } else {
           state.data.push({ tripId, itinerary, fetchedAt: Date.now() });
         }
@@ -131,6 +134,10 @@ const { slice } = createCacheSlice<TripDetail>()({
       .addCase(fetchTripDetail.rejected, (state, action) => {
         if (action.payload === STALE) return;
         state.error = action.payload || 'Failed to fetch itinerary';
+        const { tripId } = action.meta.arg;
+        const entry = state.data.find((d) => d.tripId === tripId);
+        if (entry) entry.loadError = state.error;
+        else state.data.push({ tripId, itinerary: null, fetchedAt: 0, loadError: state.error });
       })
       .addCase(fetchTripPackage.fulfilled, (state, action) => {
         const { tripId, stays, transports, expenses } = action.payload;
