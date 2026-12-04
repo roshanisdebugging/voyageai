@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, MessageSquareText, PanelLeftClose } from 'lucid
 import { useTrip } from '../../features/trip/TripContext';
 import { VoiceLanguageChip } from '../../voice/VoiceLanguageSelect';
 import { useVoiceAnchor } from '../../voice/useVoiceAnchor';
+import { setConfirmSlot } from '../../voice/voiceDock';
 import { GuideSlot } from './guideDock';
 
 interface Props {
@@ -72,7 +73,7 @@ export const AssistantPanel: React.FC<Props> = ({ fill, open, onClose, chatOpen,
           {showChat && <VoiceLanguageChip className={chipClass} />}
 
           {!showChat && (
-            <div className="mt-8 w-full max-w-[19rem] shrink-0">
+            <div data-voice-examples className="mt-8 w-full max-w-[19rem] shrink-0">
               <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">Try saying</p>
               <ul className="space-y-2">
                 {examples((currentTrip?.totalDays ?? 0) >= 2, Boolean(currentTrip)).map((e) => (
@@ -84,6 +85,9 @@ export const AssistantPanel: React.FC<Props> = ({ fill, open, onClose, chatOpen,
             </div>
           )}
         </div>
+
+        {/* The voice Confirm card's own place, so it never covers the heading or the examples. */}
+        <div ref={setConfirmSlot} data-confirm-slot className="shrink-0 empty:hidden" />
 
         {!fill && (
           <button type="button" onClick={onToggleChat} aria-expanded={chatOpen} className="d-btn d-btn-soft shrink-0 !justify-between">

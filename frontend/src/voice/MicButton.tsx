@@ -22,6 +22,7 @@ import { wsClient } from '../services/wsClient';
 import { getScreenPlace, SAVED_PLACES_CHANGED } from './screenPlace';
 import { VoiceLanguageChip } from './VoiceLanguageSelect';
 import { publishMicLevel } from './micLevel';
+import { useConfirmSlot, useReportConfirm } from './voiceDock';
 import { liveStatusFor, MIC_MSG, micStatusFor, startErrorMessage, type LivePhase, type MicStatus } from './micStatus';
 import { currentVoiceEngine, loadVoiceEngine, resetVoiceEngine, subscribeVoiceEngine, switchToTapToTalk, takeFallbackNotice } from './voiceEngine';
 import { askVoiceEngine } from './voiceEngineApi';
@@ -79,6 +80,8 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   const [confirmCard, setConfirmCard] = useState<{ id: string; summary: string; title?: string } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const confirmKindRef = useRef<'confirm' | 'cancel' | null>(null);
+  const confirmSlot = useConfirmSlot(); // desktop: the card's own place in the assistant panel
+  useReportConfirm(Boolean(confirmCard));
   const noteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (noteTimerRef.current) clearTimeout(noteTimerRef.current); }, []);
   // A mic / connection problem, shown in the status pill next to the mic (not a silent fail).
@@ -494,6 +497,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           onConfirm={onConfirmTap}
           onCancel={onCancelTap}
           bottom={place === 'wizard' ? 'calc(env(safe-area-inset-bottom, 0px) + 12px)' : undefined}
+          container={confirmSlot}
         />
       )}
       {note && (

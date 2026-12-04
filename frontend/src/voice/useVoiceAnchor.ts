@@ -2,9 +2,10 @@ import { useEffect } from 'react';
 
 /**
  * Desktop: tells the stylesheet where the orb's messages go (status, "Heard", note, Confirm card), because the mic
- * button renders them with fixed positions. `center`: under the orb; `side`: starting at the anchor's left edge.
+ * button renders them with fixed positions. `center`: under the orb; `side`: starting at the anchor's left edge;
+ * `rail`: the panel is folded, so the stylesheet keeps them clear of the page (header and bottom corner).
  */
-export function useVoiceAnchor(anchor: HTMLElement | null, mode: 'center' | 'side') {
+export function useVoiceAnchor(anchor: HTMLElement | null, mode: 'center' | 'side' | 'rail') {
   useEffect(() => {
     if (!anchor) return;
     const body = document.body;

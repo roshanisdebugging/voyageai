@@ -15,7 +15,8 @@ export const DesktopSidebar: React.FC<{
   onShowAssistant: () => void;
 }> = ({ orbSlotRef, onShowAssistant }) => {
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
-  useVoiceAnchor(orbSlotRef ? anchor : null, 'side');
+  // With the orb in the rail the mic's messages go to the header and the bottom corner, never over the page title.
+  useVoiceAnchor(orbSlotRef ? anchor : null, 'rail');
   const { setActiveTab, setTripView, setNavigationTarget, openAiAssistant } = useApp();
   const { currentTrip } = useTrip();
   const navigate = useNavigate();
@@ -74,10 +75,8 @@ export const DesktopSidebar: React.FC<{
     <aside className="d-rail hidden lg:flex w-[76px] shrink-0 min-h-0 flex-col justify-between gap-2 overflow-y-auto overflow-x-hidden px-2 py-3">
       <div className="flex flex-col gap-1">
       {orbSlotRef && (
-        <div className="mb-2 flex flex-col items-center gap-1 border-b border-[var(--d-line)] pb-2">
+        <div ref={setAnchor} className="mb-2 flex flex-col items-center gap-1 border-b border-[var(--d-line)] pb-2">
           <div data-voice-orb="rail" ref={orbSlotRef} />
-          {/* The mic's messages open to the right of the rail, level with the orb. */}
-          <div ref={setAnchor} aria-hidden="true" className="-mt-11 mb-11 h-0 w-0 translate-x-11" />
           <button type="button" onClick={onShowAssistant} aria-label="Show assistant" title="Show assistant" className="d-btn d-btn-plain !min-h-8">
             <PanelLeftOpen className="size-4" aria-hidden="true" />
           </button>

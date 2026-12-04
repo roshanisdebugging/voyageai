@@ -41,6 +41,7 @@ import { useGuideDock } from './components/tour-guide/guideDockContext';
 import { DESKTOP_QUERY, useMediaQuery } from './hooks/useMediaQuery';
 import './styles/desktop.css';
 import './styles/desktop-voice.css';
+import { useConfirmPending } from './voice/voiceDock';
 import { ItineraryView } from './components/itinerary/ItineraryView';
 import { BookingFlowPage } from './features/booking/BookingFlowPage';
 import { SavedPlacesPage } from './components/places/SavedPlacesPage';
@@ -221,6 +222,9 @@ const AppShell: React.FC = () => {
   const [railMicSlot, setRailMicSlot] = useState<HTMLDivElement | null>(null);
   const [panelOpen, setPanelOpen] = useAssistantPanelOpen();
   const [chatOpen, setChatOpen] = useState(false);
+  // A folded panel opens while a voice Confirm card waits, without changing the remembered choice.
+  const confirmPending = useConfirmPending();
+  const panelShown = panelOpen || confirmPending;
   const [mapMicSlot, setMapMicSlot] = useState<HTMLDivElement | null>(null);
   // Voice: the mic button itself is mounted above the routes (it must survive the jump to /trips/new).
   // Raised: the Undo toast and the itinerary notices use the strip between the mic and the bottom nav.
@@ -233,7 +237,7 @@ const AppShell: React.FC = () => {
   }, [isDesktop, location.pathname]);
   // Desktop Guide screen: the assistant panel takes the whole width.
   const panelFills = isDesktop && isGuideView && appUIState === 'ready' && !['food', 'rides', 'expenses'].includes(tripView);
-  const orbInRail = isDesktop && !panelOpen && !panelFills;
+  const orbInRail = isDesktop && !panelShown && !panelFills;
   useMicLayout(!isGuideView, isDesktop ? (orbInRail ? railMicSlot : dockMicSlot) : isMapView ? mapMicSlot : composerMicSlot);
 
   useEffect(() => {
@@ -282,7 +286,7 @@ const AppShell: React.FC = () => {
         {isDesktop && (
           <AssistantPanel
             fill={panelFills}
-            open={panelOpen}
+            open={panelShown}
             onClose={() => setPanelOpen(false)}
             chatOpen={chatOpen}
             onToggleChat={() => setChatOpen((v) => !v)}

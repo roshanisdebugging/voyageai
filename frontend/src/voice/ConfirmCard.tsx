@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Loader2 } from 'lucide-react';
 import { Portal } from '../components/common/Portal';
 
@@ -14,10 +15,12 @@ export const ConfirmCard: React.FC<{
   busy?: boolean;
   /** CSS bottom offset; defaults to just above the bottom nav. */
   bottom?: string;
+  /** Desktop: render inside this element (the assistant panel's slot) instead of floating. */
+  container?: HTMLElement | null;
   onConfirm: () => void;
   onCancel: () => void;
-}> = ({ summary, title = 'Create this trip?', busy = false, bottom, onConfirm, onCancel }) => (
-  <Portal>
+}> = ({ summary, title = 'Create this trip?', busy = false, bottom, container, onConfirm, onCancel }) => {
+  const card = (
     <div
       role="dialog"
       aria-modal="false"
@@ -47,5 +50,6 @@ export const ConfirmCard: React.FC<{
         </button>
       </div>
     </div>
-  </Portal>
-);
+  );
+  return container ? createPortal(card, container) : <Portal>{card}</Portal>;
+};

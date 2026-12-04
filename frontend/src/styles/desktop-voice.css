@@ -165,7 +165,7 @@
   @keyframes d-orb-ripple { from { transform: scale(0.95); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
 
   /* The mic's messages sit next to the orb (voice/useVoiceAnchor.ts measures where that is). */
-  body[data-voice-anchor] :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note], [data-confirm-card]) {
+  body[data-voice-anchor]:not([data-voice-anchor='rail']) :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note]) {
     left: var(--voice-x) !important;
     top: calc(var(--voice-y) + 40px) !important;
     right: auto !important;
@@ -174,9 +174,44 @@
   }
 
   body[data-voice-anchor] [data-mic-status] { top: var(--voice-y) !important; max-width: 18rem; }
-  body[data-voice-anchor='center'] :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note], [data-confirm-card]) { translate: -50% 0; }
+  body[data-voice-anchor='center'] :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note]) { translate: -50% 0; }
   body[data-voice-anchor] [data-voice-note] { top: calc(var(--voice-y) + 76px) !important; }
-  body[data-voice-anchor] [data-confirm-card] { width: 21rem; height: max-content; }
+
+  /* Panel folded: the state label sits in the header's empty middle; longer messages go to the bottom left corner. */
+  body[data-voice-anchor='rail'] [data-mic-status] {
+    top: 13px !important;
+    bottom: auto !important;
+    left: 50% !important;
+    right: auto !important;
+    translate: -50% 0;
+    max-width: 22rem;
+    z-index: calc(var(--z-header) + 1) !important;
+  }
+
+  body[data-voice-anchor='rail'] :is([data-voice-heard], [data-tap-to-talk], [data-voice-note]) {
+    top: auto !important;
+    bottom: 16px !important;
+    left: 92px !important;
+    right: auto !important;
+    translate: none;
+  }
+
+  body[data-voice-anchor='rail'] [data-voice-note] { bottom: 56px !important; }
+
+  /* The Confirm card in its own place in the panel. */
+  [data-confirm-slot] [data-confirm-card] {
+    position: static;
+    width: 100%;
+    border-color: var(--color-primary);
+    box-shadow: var(--d-shadow-hover);
+    background: var(--d-card);
+  }
+
+  /* With a card waiting on a short screen, the hero gives up some room. */
+  .d-assistant-inner:has([data-confirm-card]) .d-voice-hero { padding-block: 0; }
+  .d-assistant-inner:has([data-confirm-card]) .d-voice-hero [data-voice-orb] { height: 104px; --orb: 76px; --orb-icon: 28px; }
+  .d-assistant-inner:has([data-confirm-card]) .d-voice-hero [data-voice-examples] { margin-top: 12px; }
+  .d-assistant-inner:has([data-confirm-card]) .d-voice-hero [data-voice-orb]::before { inset: -2px -80px; }
 
   @media (prefers-reduced-motion: reduce) {
     .d-assistant, .d-assistant-closed { transition: none; }
