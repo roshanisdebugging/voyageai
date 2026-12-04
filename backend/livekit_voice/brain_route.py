@@ -39,6 +39,11 @@ from voice import pipeline
 from voice.ws import _check_rate_limits, _demo_voice_message, _parse_location, _resolve_trip, _screen_place
 
 logger = logging.getLogger("voice")  # has a handler (mount_voice); app loggers' INFO lines don't show
+# Step 9: tracebacks on the "voice" logger keep their frames but never the exception's message (it can quote the
+# user's words). Logs only; the "voice" logger is shared, so /ws/voice's tracebacks get the same treatment.
+from voice import log_privacy  # noqa: E402
+
+log_privacy.install()
 router = APIRouter(include_in_schema=False)
 
 PROXY_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded")

@@ -164,7 +164,16 @@ async def transcribe_both(pcm: bytes, providers: Optional[Dict[str, Callable[[by
 
 
 def describe(name: str, r: Dict) -> str:
-    """'sarvam -> '...' (0.61 s)' for the log and the .txt file."""
+    """'sarvam -> '...' (0.61 s)': WITH the words. Only for the .txt file (VOICE_DEBUG_WAV) and, with
+    VOICE_LOG_TRANSCRIPTS=1, the log."""
     if r["error"]:
         return f"{name} -> ERROR {r['error']}"
     return f"{name} -> '{r['text']}' ({r['seconds']:.2f} s){' (echo)' if r['echo'] else ''}"
+
+
+def describe_counts(name: str, r: Dict) -> str:
+    """'sarvam -> 23 chars, hi-IN (0.61 s)': the log line by default. Length, language and seconds; never words."""
+    if r["error"]:
+        return f"{name} -> ERROR {r['error']}"
+    return (f"{name} -> {len(r['text'] or '')} chars, {r['language'] or '-'} ({r['seconds']:.2f} s)"
+            f"{' (echo)' if r['echo'] else ''}")

@@ -1,11 +1,13 @@
-__pycache__
-*.pyc
-*.pyo
-*.pyd
+# Patterns are matched from the build context root (backend/): "venv/" alone would NOT exclude
+# livekit_voice/.venv/, so nested places use **/ or their full path.
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.pyd
 .Python
-env/
-venv/
-.venv/
+**/env/
+**/venv/
+**/.venv/
 pip-log.txt
 pip-delete-this-directory.txt
 .tox/
@@ -15,12 +17,25 @@ pip-delete-this-directory.txt
 nosetests.xml
 coverage.xml
 *.cover
-*.log
+**/*.log
 .git
 .gitignore
 .mypy_cache
 .pytest_cache
-.env
 
-# Voice test recordings, local only
+# Secrets: never in an image (pass them at run time: env_file / environment / a mounted secret)
+**/.env
+**/.env.*
+!**/.env.example
+!**/voice.env.example
+keys/
+**/*.pem
+**/*.key
+**/*.p12
+**/credentials*.json
+
+# Voice: recordings and logs stay on the machine that made them; the ack audio is made per machine (make_acks.py)
 test_audio_folder/
+livekit_voice/recordings/
+livekit_voice/ack_cache/
+logs/

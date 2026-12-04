@@ -39,7 +39,7 @@ import acks
 import brain_client
 import tts_live
 import stt_compare
-from stt_compare import describe, transcribe_both
+from stt_compare import describe, describe_counts, transcribe_both
 
 HERE = Path(__file__).parent
 # Same keys file as the backend (LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET).
@@ -60,6 +60,9 @@ MIN_UTTERANCE_S = 0.5       # ours: filter after "speech ended"; shorter = "drop
 MAX_BUFFERED_SPEECH_S = MAX_SPEECH_S + 5
 SAMPLE_RATE = 16000         # mic audio is resampled to this (Silero supports 8k/16k)
 DEBUG_WAV = os.getenv("VOICE_DEBUG_WAV", "0") == "1"
+# The transcript log line shows the words only with VOICE_LOG_TRANSCRIPTS=1 (default off: length, language and
+# seconds only). Nothing else in the agent logs words.
+LOG_TRANSCRIPTS = os.getenv("VOICE_LOG_TRANSCRIPTS", "0") == "1"
 RECORDINGS = HERE / "recordings"  # gitignored
 TRANSCRIPT_TOPIC = "transcript"   # data message topic the test page listens to
 REPLY_TOPIC = "reply"             # the brain's reply (reply_meta) or {"type": "error", "stage": "brain"}
@@ -153,6 +156,21 @@ def load_vad() -> silero.VAD:
         max_buffered_speech=MAX_BUFFERED_SPEECH_S,
         sample_rate=SAMPLE_RATE,
     )
+
+
+def debug_store_on() -> bool:
+    """The backend's voice debug store rule (voice/debug_store.enabled): VOICE_DEBUG_STORE=true and a database URL."""
+    return ((os.getenv("VOICE_DEBUG_STORE") or "").strip().lower() == "true"
+            and bool((os.getenv("VOICE_DEBUG_DATABASE_URL") or "").strip()))
+
+
+def privacy_line() -> str:
+    """Every setting that keeps or shows the user's words or audio, with its real value now."""
+    def onoff(flag: bool) -> str:
+        return "on" if flag else "off"
+    return (f"privacy: debug wav {onoff(DEBUG_WAV)}, stt compare {onoff(os.getenv('STT_COMPARE', '0') == '1')}, "
+            f"barge-in {onoff(BARGE_IN)}, transcripts in log {onoff(LOG_TRANSCRIPTS)}, "
+            f"debug store {onoff(debug_store_on())}")
 
 
 def prewarm(proc: JobProcess) -> None:
@@ -1561,7 +1579,8 @@ async def transcribe_and_send(uid: str, pcm: bytes, ended: float, stats: Session
     text, language = "", None
     try:
         results = await transcribe_both(pcm)
-        logger.info("%s %s", uid, " | ".join(describe(name, r) for name, r in results.items()))
+        line = describe if LOG_TRANSCRIPTS else describe_counts   # words only with VOICE_LOG_TRANSCRIPTS=1
+        logger.info("%s %s", uid, " | ".join(line(name, r) for name, r in results.items()))
         for name, r in results.items():
             if r["error"]:
                 stats.stt_errors[name] = stats.stt_errors.get(name, 0) + 1
@@ -1609,6 +1628,7 @@ async def entrypoint(ctx: JobContext):
         meta = {}
     user_id, trip_id = meta.get("user_id"), meta.get("trip_id")
     logger.info("session %s: user %s, trip %s", room_name, "set" if user_id else "MISSING", "set" if trip_id else "none")
+    logger.info("session %s %s", room_name, privacy_line())
 
     async def publish(topic: str, message: str) -> None:
         await ctx.room.local_participant.publish_data(message, reliable=True, topic=topic)
@@ -1810,4 +1830,5 @@ async def entrypoint(ctx: JobContext):
 
 
 if __name__ == "__main__":
+    print(privacy_line(), flush=True)   # at worker start, before LiveKit sets up its logging
     cli.run_app(server)
