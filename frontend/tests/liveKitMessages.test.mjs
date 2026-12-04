@@ -182,5 +182,25 @@ check('push-to-talk pill unchanged', S.micStatusFor('recording', 24)?.text === '
   off();
 }
 
+// Test 2 fix: the agent's heartbeat; a dead agent ends the session instead of "Listening" forever
+{
+  const { AgentWatch, AGENT_SILENT_MS } = M;
+  check('alive -> alive event (voice_control only)', J(mapAgentMessage('voice_control', { type: 'alive' })) === J([{ kind: 'alive' }])
+    && J(mapAgentMessage('reply', { type: 'alive' })) === '[]');
+  const w = new AgentWatch();
+  w.reset(0);
+  check('not armed before the first heartbeat (an older agent is never judged)', !w.gone(60_000, false));
+  w.heard(1_000, true);
+  check('armed: quiet up to 15 s is fine', !w.gone(1_000 + AGENT_SILENT_MS, false) && AGENT_SILENT_MS === 15_000);
+  check('quiet over 15 s: gone', w.gone(1_000 + AGENT_SILENT_MS + 1, false));
+  check('never while we are reconnecting', !w.gone(100_000, true));
+  w.resumed(100_000);
+  check('after our reconnect: a full window again', !w.gone(100_000 + AGENT_SILENT_MS, false) && w.gone(100_000 + AGENT_SILENT_MS + 1, false));
+  w.heard(200_000, false);
+  check('any agent message counts as a sign of life', !w.gone(200_000 + AGENT_SILENT_MS, false));
+  w.reset(300_000);
+  check('a new session: disarmed again', !w.gone(900_000, false));
+}
+
 console.log(`\n${total - failed}/${total} passed`);
 process.exit(failed ? 1 : 0);

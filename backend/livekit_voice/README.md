@@ -304,7 +304,7 @@ failure never needs TTS; gender-neutral; hi / en / bn by the page's voice langua
 | the LLM (reply `error_code` llm_error / llm_transient_twice / rate_limited) | the same line **instead of** the brain's text (no file: the text is spoken) | `llm_down` after 2 in a row |
 | other brain errors (403, brain_failed, ...) | the line | never |
 | TTS | the page shows the reply's text; once, "Voice replies unavailable, showing text" | never |
-| the agent itself (crash, killed) | the page: "Voice stopped. Tap to try again." | (no agent) |
+| the agent itself (crash, killed, Ctrl+C) | the page: "Voice stopped. Tap to try again." (the agent sends `{"type": "alive"}` every 5 s; 15 s without any agent message ends the session on the page) | (no agent) |
 | no agent joins in 10 s | the page offers **Use tap-to-talk** (the push-to-talk mic for this page load) | - |
 
 `rate_limited` / `demo_limit` brain errors still end the session at once, as before. A participant that disappears

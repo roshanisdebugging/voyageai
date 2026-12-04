@@ -13,7 +13,8 @@
  * ownership-checked against the signed user, as /ws/voice's "start".
  *
  * Ends: a tap; the agent's session_end (2 min without speech, 10 min in total, rate limit, a stage down: see
- * liveKitMessages.SESSION_END_TEXT); the agent leaving without one ("Voice stopped. Tap to try again."); a lost
+ * liveKitMessages.SESSION_END_TEXT); the agent leaving without one, or its 5 s heartbeat stopping for 15 s (crashed /
+ * stopped: "Voice stopped. Tap to try again."); a lost
  * connection that LiveKit can't restore; leaving the page (livekit-client leaves the room on pagehide); logout
  * (MicButton unmounts -> close()). Backup timers here end it too if the agent's never arrive.
  */
@@ -22,7 +23,7 @@ import { getApiBaseUrl, getAuthHeaders, getDefaultFetchOptions } from '../../con
 import type { VoiceServerMessage } from '../voiceSocket';
 import { MIC_MSG } from '../micStatus';
 import {
-  AGENT_GONE_TEXT, AGENT_MISSING_TEXT, contextMessage, mapAgentMessage, PhaseTracker, SESSION_END_INFO, sessionEndText,
+  AGENT_GONE_TEXT, AGENT_MISSING_TEXT, AgentWatch, contextMessage, mapAgentMessage, PhaseTracker, SESSION_END_INFO, sessionEndText,
   TtsFallback, type LiveEvent, type LivePhase, type VoiceContext,
 } from './liveKitMessages';
 
@@ -82,6 +83,7 @@ class LiveKitVoice {
   private audioEl: HTMLAudioElement | null = null;
   private tracker = new PhaseTracker();
   private ttsFallback = new TtsFallback();
+  private agentWatch = new AgentWatch();
   private contextSource: (() => VoiceContext) | null = null;
   private lastContext = '';
   private agentIdentity: string | null = null;
@@ -226,6 +228,7 @@ class LiveKitVoice {
     }
     this.agentIdentity = agent;
     this.startedAt = this.lastActivity = Date.now();
+    this.agentWatch.reset(this.startedAt);
     this.pushContext(true);
     this.set({ phase: 'listening' });
     this.tickTimer = setInterval(() => this.tick(), 1000);
@@ -274,8 +277,12 @@ class LiveKitVoice {
         } catch {
           return;
         }
+        const events = mapAgentMessage(topic, raw);
+        const heartbeat = events.length === 1 && events[0].kind === 'alive';
+        this.agentWatch.heard(Date.now(), heartbeat);
+        if (heartbeat) return;   // the agent is running; not user activity (the idle timer keeps counting)
         this.lastActivity = Date.now();
-        mapAgentMessage(topic, raw).forEach((ev) => this.handle(ev));
+        events.forEach((ev) => this.handle(ev));
       })
       .on(E.TrackSubscribed, (track: RemoteTrack) => {
         if (track.kind === lk.Track.Kind.Audio && this.audioEl) track.attach(this.audioEl);
@@ -302,6 +309,7 @@ class LiveKitVoice {
       .on(E.Reconnected, () => {
         if (my !== this.session) return;
         this.reconnecting = false;
+        this.agentWatch.resumed(Date.now());
         this.pushContext(true);
         this.refreshPhase();
       })
@@ -353,6 +361,10 @@ class LiveKitVoice {
   /** Every second: the stuck-message sweep and the backup timers. */
   private tick() {
     const now = Date.now();
+    if (this.agentWatch.gone(now, this.reconnecting)) {   // heartbeats stopped: the agent crashed or was stopped
+      this.stop(AGENT_GONE_TEXT, 'error');
+      return;
+    }
     this.tracker.sweep(now);
     this.refreshPhase();
     if (this.tracker.busy()) this.lastActivity = now;

@@ -76,7 +76,11 @@ SPEAK_GUARD = os.getenv("SPEAK_GUARD", "1") != "0"
 SPEAK_GUARD_TAIL_S = float(os.getenv("SPEAK_GUARD_TAIL_S", "0.5"))
 CONTEXT_TOPIC = "voice_context"   # page -> agent: {type: "voice_context", screen, trip_id, location, ...}
 CONTROL_TOPIC = "voice_control"   # page -> agent: confirm / cancel / draft_done; agent -> page: confirm_result,
-                                  # session_end
+                                  # session_end, alive (the heartbeat)
+# Every HEARTBEAT_S the agent sends {"type": "alive"} on CONTROL_TOPIC: if they stop (the agent crashed, was stopped
+# with Ctrl+C or hangs) the page ends the session ("Voice stopped. Tap to try again.") instead of showing
+# "Listening" forever; LiveKit itself can take long, or never, to report a dead agent as gone.
+HEARTBEAT_S = 5.0
 MAX_DATA_BYTES = 2048             # a bigger page message is dropped
 MAX_DATA_PER_S = 10               # page messages beyond this many a second are dropped
 # Always-on mic safety: the session ends after this long with no speech (and nothing being answered or spoken),
@@ -1983,6 +1987,18 @@ async def mic_frames(track: rtc.Track) -> AsyncIterator[rtc.AudioFrame]:
         await stream.aclose()
 
 
+async def heartbeat(send: Callable[[str], Awaitable[None]], running: Callable[[], bool],
+                    every: float = HEARTBEAT_S) -> None:
+    """{"type": "alive"} every `every` s while running() (the page's dead-agent check). A failed send is skipped."""
+    message = json.dumps({"type": "alive"})
+    while running():
+        try:
+            await send(message)
+        except Exception:
+            pass   # e.g. the room is closing; the next one tries again
+        await asyncio.sleep(every)
+
+
 def session_record(stats: SessionStats, minutes: float, end_reason: Optional[str], turns: int,
                    health: Optional[Dict] = None, budget: Optional[SttBudget] = None,
                    barge: Optional[Dict] = None, reconnect_waits: int = 0) -> Dict:
@@ -2158,6 +2174,9 @@ async def entrypoint(ctx: JobContext):
             logger.warning("session %s: room not deleted (%s)", room_name, type(err).__name__)
         ctx.shutdown(reason=reason)
 
+    async def send_alive(message: str) -> None:
+        await ctx.room.local_participant.publish_data(message, reliable=True, topic=CONTROL_TOPIC)
+
     async def watch_limits() -> None:
         while not ending["reason"]:
             await asyncio.sleep(1.0)
@@ -2264,6 +2283,7 @@ async def entrypoint(ctx: JobContext):
                 "on" if SPEAK_GUARD else "off", SPEAK_GUARD_TAIL_S)
     limits.touch()   # the idle clock starts once the agent is ready
     spawn(watch_limits())
+    spawn(heartbeat(send_alive, lambda: not ending["reason"]))
     logger.info("session limits: idle %.0f s, max %.0f s", IDLE_TIMEOUT_S, MAX_SESSION_S)
 
     # Tracks that were already subscribed before the handler could see them.

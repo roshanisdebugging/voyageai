@@ -549,12 +549,34 @@ async def t_logs():
     print("7d. OpenAI token counts: not recorded (report only; openai_client.chat_tools returns content + tool_calls)")
 
 
+async def t_heartbeat():
+    print("8a. heartbeat: {'type': 'alive'} every HEARTBEAT_S while the session runs; a failed send is skipped")
+    sent, state = [], {"on": True, "fail": 1}
+
+    async def send(message):
+        if state["fail"]:
+            state["fail"] -= 1
+            raise RuntimeError("room closing")
+        sent.append(json.loads(message))
+    task = asyncio.create_task(agent.heartbeat(send, lambda: state["on"], every=0.05))
+    await asyncio.sleep(0.23)
+    state["on"] = False
+    await asyncio.wait_for(task, 1)
+    check(3 <= len(sent) <= 5 and all(m == {"type": "alive"} for m in sent), "about 4 sent after 1 failed; stops "
+          "when the session ends", sent)
+    check(agent.HEARTBEAT_S == 5.0, "every 5 s (the page judges after 15 s)")
+    src = open("agent.py", encoding="utf-8").read()
+    check('spawn(heartbeat(send_alive, lambda: not ending["reason"]))' in src and
+          "publish_data(message, reliable=True, topic=CONTROL_TOPIC)" in src, "wired on voice_control")
+
+
 async def main():
     await t_privacy()
     await t_context()
     await t_failures()
     await t_stt_cap()
     await t_logs()
+    await t_heartbeat()
     print("ALL PASS" if not fails else f"{fails} FAILED")
     return fails
 

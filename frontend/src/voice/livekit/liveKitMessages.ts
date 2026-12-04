@@ -13,6 +13,7 @@
  *   topic "voice_control"  {type: "confirm_result", pending_id, ok, reply_text, ui_actions, request_id}
  *                          {type: "session_end", reason: "idle" | "max_length" | "rate_limited" | "demo_limit"
  *                                                     | "stt_down" | "backend_down" | "llm_down" | "stt_limit"}
+ *                          {type: "alive"}   (every 5 s: the agent is running; see AgentWatch)
  *
  * Step 9 failures: the agent says a pre-made line itself (STT / backend / LLM failing) and ends the session with one
  * of the reasons above when a stage stays down. TTS failing is handled here: the reply's text is shown instead
@@ -28,7 +29,8 @@ export type LiveEvent =
   | { kind: 'audio_start'; id: string }
   | { kind: 'audio_end'; id: string }                  // played out, or TTS failed
   | { kind: 'turn_end'; id: string }                   // no reply comes for it (skipped / brain error)
-  | { kind: 'session_end'; reason: string };
+  | { kind: 'session_end'; reason: string }
+  | { kind: 'alive' };                                 // the agent's heartbeat (not user activity)
 
 const TOPICS = new Set(['transcript', 'reply', 'voice_control']);
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -127,12 +129,48 @@ export function mapAgentMessage(topic: string | undefined, raw: unknown): LiveEv
     }
     case 'session_end':
       return topic === 'voice_control' ? [{ kind: 'session_end', reason: str(m.reason, 40) }] : [];
+    case 'alive':
+      return topic === 'voice_control' ? [{ kind: 'alive' }] : [];
     default:
       return [];
   }
 }
 
 export type { LivePhase } from '../micStatus';
+
+/** No message from an agent that sends heartbeats (every 5 s) for this long: it is gone (crashed / stopped). */
+export const AGENT_SILENT_MS = 15_000;
+
+/**
+ * The dead-agent check. LiveKit can take long (or never) to report an agent process that died as gone; the agent's
+ * heartbeat makes it certain. Only armed once a heartbeat has arrived (an older agent without them is never judged),
+ * and never while our own connection is reconnecting (nothing can arrive then).
+ */
+export class AgentWatch {
+  private last = 0;
+  private armed = false;
+
+  /** The session became live: start the clock, not armed until the first heartbeat. */
+  reset(now: number): void {
+    this.last = now;
+    this.armed = false;
+  }
+
+  /** Any agent message; a heartbeat also arms the check. */
+  heard(now: number, heartbeat: boolean): void {
+    this.last = now;
+    if (heartbeat) this.armed = true;
+  }
+
+  /** Our connection came back: give the agent a full window again. */
+  resumed(now: number): void {
+    this.last = now;
+  }
+
+  gone(now: number, reconnecting: boolean): boolean {
+    return this.armed && !reconnecting && now - this.last > AGENT_SILENT_MS;
+  }
+}
 
 /**
  * TTS failing: each failed reply's text is shown instead (show), and once per session, after TTS_NOTICE_AFTER failures
