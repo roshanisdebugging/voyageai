@@ -34,8 +34,10 @@ SARVAM_MODEL = "saaras:v4"
 SARVAM_MODE = "translit"      # Roman script, comparable with OpenAI; try "codemix" next
 SARVAM_LANGUAGE = "unknown"   # auto-detect; "hi-IN" would pin Hindi
 # Words to bias recognition toward (saaras:v4 only; a bias, not a guarantee). "trips" was heard as "tips"
-# ("Mere saare tips batao"): on the owner's 14 saved clips, "tips" 4 -> 0 with this, "trip(s)" 10 -> 14.
-SARVAM_KEYTERMS = ["trip", "trips"]
+# ("Mere saare tips batao"). ["trip","trips"] fixed that but turned "Packing ke tips do" into "Tripping ke tips do";
+# ["trips"] alone (5 runs per clip): "Mere saare trips" 5/5 clips right, "Packing ke tips do" kept. Adding "itinerary"
+# fixed "Itinerary dikhao" but made "home page pe le chalo" -> "likh chalo" (77 command clips), so it is not used.
+SARVAM_KEYTERMS = ["trips"]
 TIMEOUT_S = 20
 MAX_TEXT_CHARS = 4000         # keeps one data message far below LiveKit's 15 KiB limit
 # -----------------------------------------------------------------------------------------------

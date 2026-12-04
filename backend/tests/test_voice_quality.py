@@ -4,7 +4,7 @@ weather judgement, a vague follow-up after a decline, and fragments.
 
 Offline (default): the CODE parts, no network, no DB, no AI. Item 5 drives run_agent with the model call replaced by
   a recorder and the conversation memory in the local Redis (a throwaway user, deleted at the end).
-  1. Sarvam STT sends keyterms ["trip","trips"] (LiveKit agent); the prompt has the tips/trips line and the
+  1. Sarvam STT sends keyterms ["trips"] (LiveKit agent); the prompt has the tips/trips line and the
      "answer_question, not your own knowledge" rule (context facts excepted).
   2. The trips list says each trip's days (start and end day both counted), hi / en / bn; the follow-up rule.
   3. The answer-not-navigate rule.
@@ -74,7 +74,7 @@ def offline():
     print("== 1. tips / trips")
     sys.path.insert(0, str(BACKEND / "livekit_voice"))
     import stt_compare
-    check("keyterms are trip, trips", stt_compare.SARVAM_KEYTERMS == ["trip", "trips"], stt_compare.SARVAM_KEYTERMS)
+    check("keyterms are trips only", stt_compare.SARVAM_KEYTERMS == ["trips"], stt_compare.SARVAM_KEYTERMS)
     sent = {}
 
     class Res:
@@ -91,7 +91,7 @@ def offline():
     session = SimpleNamespace(post=post)
     with mock.patch.object(stt_compare, "_session", lambda: session), mock.patch.dict(os.environ, {"SARVAM_API_KEY": "x"}):
         stt_compare.sarvam_stt(b"\x00\x00" * 160)
-    check("sarvam_stt sends keyterms as one JSON form field", json.loads(sent.get("keyterms", "null")) == ["trip", "trips"], sent)
+    check("sarvam_stt sends keyterms as one JSON form field", json.loads(sent.get("keyterms", "null")) == ["trips"], sent)
     check("sarvam_stt: model/mode/language unchanged",
           (sent.get("model"), sent.get("mode"), sent.get("language_code")) == ("saaras:v4", "translit", "unknown"), sent)
     check("prompt: tips after mere/meri/saare/kitne = trips", '"tips" right after mere / meri / saare / sare / kitne means trips' in P)
