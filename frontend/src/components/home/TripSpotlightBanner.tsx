@@ -118,7 +118,10 @@ export const TripSpotlightBanner: React.FC<{
   isLocalMode?: boolean;
   latitude?: number;
   longitude?: number;
-}> = ({ destination, startDate, endDate, dates, isLocalMode = false, latitude, longitude }) => {
+  /** "panel" (phone): destination panel with a swipe row. "grid" (desktop Home, which has its own hero): all cards. */
+  layout?: 'panel' | 'grid';
+}> = ({ destination, startDate, endDate, dates, isLocalMode = false, latitude, longitude, layout = 'panel' }) => {
+  const grid = layout === 'grid';
   // Quantize coordinates to ~10km (0.1 deg) so continuous GPS ticks never trigger re-fetching
   const coarseLat = latitude !== undefined ? Number(latitude.toFixed(1)) : undefined;
   const coarseLng = longitude !== undefined ? Number(longitude.toFixed(1)) : undefined;
@@ -329,6 +332,20 @@ export const TripSpotlightBanner: React.FC<{
     return null; // Don't fetch default mock Kolkata/Goa highlights
   }
 
+  const itemClass = grid ? 'min-w-0' : 'w-60 sm:w-64 shrink-0 snap-start';
+  const cardClass = grid
+    ? 'd-card d-lift h-full flex flex-col gap-3 p-5'
+    : 'h-full flex flex-col gap-3 rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)] p-4 shadow-[0_2px_8px_rgba(31,37,34,0.06)]';
+  const gridClass = 'grid list-none grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4';
+
+  if (loading && grid) {
+    return (
+      <div role="status" aria-label={`Loading highlights for ${destination || 'your location'}`} className={gridClass}>
+        {[0, 1, 2].map((i) => <div key={i} className="d-skeleton h-44" />)}
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div role="status">
@@ -357,8 +374,13 @@ export const TripSpotlightBanner: React.FC<{
   const status = tripStatus(startDate, endDate);
 
   return (
-    <section aria-label={`Highlights for ${data.destination}`} className="w-full max-w-full">
-      {/* Destination panel */}
+    <section aria-label={`Highlights for ${data.destination}`} className={`w-full max-w-full ${grid ? 'space-y-4' : ''}`}>
+      {grid ? (
+        <div>
+          <h2 className="text-lg font-extrabold leading-6 text-[var(--color-text-primary)]">{isLocalMode ? 'Local highlights' : `Highlights in ${data.destination}`}</h2>
+          {data.overview && <p className="mt-1 max-w-3xl text-sm leading-5 text-[var(--color-text-secondary)] line-clamp-1" title={data.overview}>{data.overview}</p>}
+        </div>
+      ) : (
       <div className="relative overflow-hidden rounded-3xl bg-[#1F3B37] text-white px-5 pt-5 pb-16">
         <svg
           aria-hidden="true"
@@ -406,13 +428,14 @@ export const TripSpotlightBanner: React.FC<{
           </div>
         )}
       </div>
+      )}
 
-      {/* Highlights sit on the panel's lower edge */}
-      <ul className="relative -mt-11 flex list-none gap-3 overflow-x-auto px-3 pb-2 scroll-px-3 snap-x snap-mandatory scrollbar-none">
+      {/* Phone: the highlights sit on the panel's lower edge */}
+      <ul data-highlights-grid={grid || undefined} className={grid ? gridClass : 'relative -mt-11 flex list-none gap-3 overflow-x-auto px-3 pb-2 scroll-px-3 snap-x snap-mandatory scrollbar-none'}>
         {activities.map((act) => {
           if (isMockPayload(act)) {
             return (
-              <li key={act.id} className="w-60 sm:w-64 shrink-0 snap-start">
+              <li key={act.id} className={itemClass}>
                 <MockCardAlert
                   title={act.title}
                   location={act.location}
@@ -424,8 +447,8 @@ export const TripSpotlightBanner: React.FC<{
 
           const add = addFor(act);
           return (
-            <li key={act.id} className="w-60 sm:w-64 shrink-0 snap-start">
-              <article className="h-full flex flex-col gap-3 rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)] p-4 shadow-[0_2px_8px_rgba(31,37,34,0.06)]">
+            <li key={act.id} className={itemClass}>
+              <article className={cardClass}>
                 <div>
                   <p className="text-xs font-semibold text-[var(--color-primary)] truncate">{act.tag || 'Must visit'}</p>
                   <h3 className="mt-1 min-h-[2.75rem] text-base font-bold leading-snug text-[var(--color-text-primary)] line-clamp-2">
@@ -483,7 +506,7 @@ export const TripSpotlightBanner: React.FC<{
         {events.map((evt) => {
           if (isMockPayload(evt)) {
             return (
-              <li key={evt.id} className="w-60 sm:w-64 shrink-0 snap-start">
+              <li key={evt.id} className={itemClass}>
                 <MockCardAlert
                   title={evt.title}
                   location={evt.location}
@@ -496,8 +519,8 @@ export const TripSpotlightBanner: React.FC<{
           const add = addFor(evt);
           const when = parseISODate(evt.date);
           return (
-            <li key={evt.id} className="w-60 sm:w-64 shrink-0 snap-start">
-              <article className="h-full flex flex-col gap-3 rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)] p-4 shadow-[0_2px_8px_rgba(31,37,34,0.06)]">
+            <li key={evt.id} className={itemClass}>
+              <article className={cardClass}>
                 <div className="flex items-start gap-3">
                   {when && (
                     <div

@@ -6,6 +6,8 @@ import { useAuth } from '../../auth/AuthContext';
 import { useTrip } from '../../features/trip/TripContext';
 import { useApp } from '../../context/AppContext';
 import { TripSpotlightBanner } from './TripSpotlightBanner';
+import { HomeDesktop } from './HomeDesktop';
+import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
 import { formatDateRange } from './tripDates';
 import { AskVoyageAICard } from '../ai/AskVoyageAICard';
 import { PlaceDetailSheet, type PlaceDetailItem } from '../common/PlaceDetailSheet';
@@ -21,6 +23,7 @@ export const HomePage: React.FC = () => {
   const { currentTrip } = useTrip();
   const { userLocation, userLocationName, openInAppNavigation, requestGPSLocation } = useApp();
   const navigate = useNavigate();
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
 
   const [selectedPlace, setSelectedPlace] = useState<PlaceDetailItem | null>(null);
 
@@ -74,6 +77,15 @@ export const HomePage: React.FC = () => {
 
   const sentenceCase = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s);
   const tripRange = currentTrip ? formatDateRange(currentTrip.startDate, currentTrip.endDate) : null;
+
+  if (isDesktop) {
+    return (
+      <>
+        <HomeDesktop greeting={getGreeting()} firstName={firstName} nearbyPlaces={nearbyPlaces} onDetails={setSelectedPlace} />
+        <PlaceDetailSheet item={selectedPlace} onClose={() => setSelectedPlace(null)} />
+      </>
+    );
+  }
 
   return (
     <div className="w-full max-w-xl mx-auto space-y-6 pb-28 animate-fadeIn overflow-x-hidden">
