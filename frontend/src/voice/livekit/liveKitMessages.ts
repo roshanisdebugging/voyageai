@@ -11,14 +11,20 @@
  *                          {type: "turn_skipped", id}                     (nothing usable heard: no reply)
  *                          {type: "error", id, stage: "brain", code, message?}
  *   topic "voice_control"  {type: "confirm_result", pending_id, ok, reply_text, ui_actions, request_id}
- *                          {type: "session_end", reason: "idle" | "max_length" | "rate_limited" | "demo_limit"}
+ *                          {type: "session_end", reason: "idle" | "max_length" | "rate_limited" | "demo_limit"
+ *                                                     | "stt_down" | "backend_down" | "llm_down" | "stt_limit"}
+ *
+ * Step 9 failures: the agent says a pre-made line itself (STT / backend / LLM failing) and ends the session with one
+ * of the reasons above when a stage stays down. TTS failing is handled here: the reply's text is shown instead
+ * (TtsFallback), with one notice after TTS_NOTICE_AFTER failures in a row, never an error toast per turn.
  */
 import type { VoiceServerMessage } from '../voiceSocket';
 
 export type LiveEvent =
   | { kind: 'server'; msg: VoiceServerMessage }      // to MicButton's existing handler
   | { kind: 'heard'; id: string; text: string }       // the user's words (the "Heard:" line; thinking starts)
-  | { kind: 'replied'; ids: string[]; speaks: boolean } // the brain answered these utterances
+  | { kind: 'replied'; ids: string[]; speaks: boolean; text: string } // the brain answered these utterances
+  | { kind: 'tts_failed'; id: string }                // the reply's voice failed (the text is shown instead)
   | { kind: 'audio_start'; id: string }
   | { kind: 'audio_end'; id: string }                  // played out, or TTS failed
   | { kind: 'turn_end'; id: string }                   // no reply comes for it (skipped / brain error)
@@ -33,7 +39,20 @@ export const SESSION_END_TEXT: Record<string, string> = {
   max_length: 'Mic turned off: the 10-minute voice session limit was reached.',
   rate_limited: 'Mic turned off: too many voice requests. Try again in a minute.',
   demo_limit: "Mic turned off: today's demo voice limit is used up.",
+  stt_down: "Mic turned off: speech recognition isn't working right now. Please try again later.",
+  backend_down: "Mic turned off: Cruiser can't be reached right now. Please try again later.",
+  llm_down: "Mic turned off: Cruiser can't answer right now. Please try again later.",
+  stt_limit: 'Mic turned off: this voice session reached its limit. Please start again in a minute.',
 };
+/** Reasons shown as calm info (the rest are errors). */
+export const SESSION_END_INFO = new Set(['idle', 'max_length']);
+/** The agent left without a session_end (crashed, killed, lost): the error the page shows. */
+export const AGENT_GONE_TEXT = 'Voice stopped. Tap to try again.';
+/** No agent joined within the wait: the notice, with a button to switch this page load to tap-to-talk. */
+export const AGENT_MISSING_TEXT = "The voice assistant isn't running right now.";
+export const TAP_TO_TALK_LABEL = 'Use tap-to-talk';
+export const TTS_NOTICE_TEXT = 'Voice replies unavailable, showing text';
+export const TTS_NOTICE_AFTER = 2;
 export const sessionEndText = (reason: string): string =>
   SESSION_END_TEXT[reason] ?? 'The voice session ended.';
 
@@ -69,18 +88,16 @@ export function mapAgentMessage(topic: string | undefined, raw: unknown): LiveEv
         mime: 'audio/wav',
         tts_ms: 0,
       } as unknown as VoiceServerMessage;
-      return [{ kind: 'server', msg }, { kind: 'replied', ids: ids.length ? ids : [id], speaks: !!replyText.trim() }];
+      return [{ kind: 'server', msg }, { kind: 'replied', ids: ids.length ? ids : [id], speaks: !!replyText.trim(), text: replyText }];
     }
     case 'reply_audio': {
       if (topic !== 'reply' || !id) return [];
       const err = typeof m.tts_error === 'string' && m.tts_error ? m.tts_error : null;
       if (!err) return [{ kind: 'audio_start', id }];
-      const out: LiveEvent[] = [{ kind: 'audio_end', id }];
-      // A setting (TTS off / nothing to say) is not a failure, as in MicButton's /ws/voice path.
-      if (err !== 'tts_disabled' && err !== 'empty_text') {
-        out.unshift({ kind: 'server', msg: { type: 'error', code: 'tts_failed', message: "Couldn't play the reply.", turn_id: id, detail: err } });
-      }
-      return out;
+      // A setting (TTS off / nothing to say) is not a failure, as in MicButton's /ws/voice path. A real failure shows
+      // the reply's text (TtsFallback), not an error toast.
+      if (err === 'tts_disabled' || err === 'empty_text') return [{ kind: 'audio_end', id }];
+      return [{ kind: 'tts_failed', id }, { kind: 'audio_end', id }];
     }
     case 'reply_audio_done':
       return topic === 'reply' && id ? [{ kind: 'audio_end', id }] : [];
@@ -116,6 +133,41 @@ export function mapAgentMessage(topic: string | undefined, raw: unknown): LiveEv
 }
 
 export type { LivePhase } from '../micStatus';
+
+/**
+ * TTS failing: each failed reply's text is shown instead (show), and once per session, after TTS_NOTICE_AFTER failures
+ * in a row, the notice. A reply that plays resets the count.
+ */
+export class TtsFallback {
+  private texts = new Map<string, string>();   // reply id -> its text (the last 20)
+  private streak = 0;
+  private noticed = false;
+
+  apply(ev: LiveEvent): { show: string; notice: string | null } | null {
+    if (ev.kind === 'replied') {
+      const id = ev.ids[ev.ids.length - 1];
+      this.texts.set(id, ev.text);
+      if (this.texts.size > 20) this.texts.delete(this.texts.keys().next().value as string);
+    } else if (ev.kind === 'audio_start') {
+      this.streak = 0;
+      this.texts.delete(ev.id);
+    } else if (ev.kind === 'tts_failed') {
+      this.streak += 1;
+      const text = (this.texts.get(ev.id) ?? '').trim();
+      this.texts.delete(ev.id);
+      const notice = !this.noticed && this.streak >= TTS_NOTICE_AFTER ? TTS_NOTICE_TEXT : null;
+      if (notice) this.noticed = true;
+      if (text || notice) return { show: text, notice };
+    }
+    return null;
+  }
+
+  reset(): void {
+    this.texts.clear();
+    this.streak = 0;
+    this.noticed = false;
+  }
+}
 
 /** Max time an utterance may wait for its reply / audio before it stops counting (a lost message never sticks). */
 export const STUCK_MS = 45_000;

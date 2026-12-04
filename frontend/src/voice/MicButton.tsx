@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Loader2, Mic, MicOff } from 'lucide-react';
@@ -22,20 +22,21 @@ import { wsClient } from '../services/wsClient';
 import { getScreenPlace, SAVED_PLACES_CHANGED } from './screenPlace';
 import { VoiceLanguageChip } from './VoiceLanguageSelect';
 import { liveStatusFor, MIC_MSG, micStatusFor, startErrorMessage, type LivePhase, type MicStatus } from './micStatus';
-import { VOICE_ENGINE } from './voiceEngine';
+import { currentVoiceEngine, subscribeVoiceEngine, switchToTapToTalk } from './voiceEngine';
 import { liveKitVoice } from './livekit/liveKitVoice';
 import { useLiveKitVoice } from './livekit/useLiveKitVoice';
+import { TAP_TO_TALK_LABEL } from './livekit/liveKitMessages';
 
 const REPLY_TIMEOUT_MS = 30_000; // covers STT + TTS: only times out if no "reply" arrives
 const MIC_ERROR_MS = 7_000; // how long a mic / connection problem stays in the status pill
 
 type Phase = 'idle' | 'starting' | 'recording' | 'waiting' | 'speaking';
 
-// The voice engine, fixed for the page load (voiceEngine.ts). "websocket" (default): everything below runs as before.
-// "livekit": one tap starts an always-on session (livekit/liveKitVoice.ts), the next tap ends it; its messages come
-// in as /ws/voice's, so the same handler runs ui_actions, the note, the Confirm card and errors.
-const LIVE = VOICE_ENGINE === 'livekit';
-const engine = LIVE ? liveKitVoice : voiceSocket;
+// The voice engine (voiceEngine.ts), fixed for a mount of MicButtonInner. "websocket" (default): everything below runs
+// as before. "livekit": one tap starts an always-on session (livekit/liveKitVoice.ts), the next tap ends it; its
+// messages come in as /ws/voice's, so the same handler runs ui_actions, the note, the Confirm card and errors.
+// "Use tap-to-talk" (no LiveKit agent running) switches to "websocket" for the page load: MicButton remounts the inner
+// component (key), so LIVE / engine never change during one mount.
 // A live session's phase drawn with the push-to-talk button's looks.
 const LIVE_LOOK: Record<LivePhase, Phase> = {
   idle: 'idle', connecting: 'starting', reconnecting: 'starting', listening: 'recording', thinking: 'waiting', speaking: 'speaking',
@@ -50,7 +51,8 @@ const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slic
  */
 type MicPlace = 'shell' | 'wizard';
 
-const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | null; place: MicPlace }> = ({ raised, inlineTarget, place }) => {
+const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | null; place: MicPlace; live: boolean }> = ({ raised, inlineTarget, place, live: LIVE }) => {
+  const engine = LIVE ? liveKitVoice : voiceSocket;
   const location = useLocation();
   const navigate = useNavigate();
   const { currentTrip, trips, setCurrentTripId, refetchItinerary, fetchPackageData } = useTrip();
@@ -274,6 +276,9 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           recorder.stop();
         }
         if (phaseRef.current !== 'starting') setPhaseBoth('idle');
+      } else if (msg.type === 'live_info') {
+        // LiveKit: a reply whose voice failed is shown as text (and once, "Voice replies unavailable, showing text").
+        showToast({ message: msg.text, durationMs: Math.min(12_000, 4_000 + msg.text.length * 40) });
       } else if (msg.type === 'closed') {
         if (phaseRef.current === 'recording' || phaseRef.current === 'waiting') {
           clearReplyTimer();
@@ -284,7 +289,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
         }
       }
     });
-  }, [report, showMicError, recorder, handlers, showToast]);
+  }, [report, showMicError, recorder, handlers, showToast, engine, LIVE]);
 
   // Step 4: the wizard created the trip (Proceed by tap or by voice): the voice draft goes too.
   useEffect(() => {
@@ -294,7 +299,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     };
     window.addEventListener(TRIP_CREATED, onCreated);
     return () => window.removeEventListener(TRIP_CREATED, onCreated);
-  }, []);
+  }, [engine]);
 
   const onConfirmTap = () => {
     if (!confirmCard || confirmBusy) return;
@@ -322,7 +327,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     clearReplyTimer();
     replyPlayer.close();
     engine.close();
-  }, []);
+  }, [engine]);
 
   // 30 s countdown while recording
   useEffect(() => {
@@ -494,6 +499,20 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           style={inline ? { top: 'calc(env(safe-area-inset-top, 0px) + 52px)' } : { bottom: `calc(${micBottom} + 104px)` }}
         />
       )}
+      {LIVE && live.phase === 'idle' && live.notice?.action === 'tap_to_talk' && (
+        // No LiveKit agent is running: the push-to-talk mic works without it (for this page load).
+        <button
+          type="button"
+          data-tap-to-talk
+          onClick={() => { liveKitVoice.dismissNotice(); switchToTapToTalk(); }}
+          className={`fixed z-[var(--z-floating)] px-3 py-1.5 rounded-full text-xs font-semibold bg-[#355F58] dark:bg-emerald-600 text-white shadow-md press-scale ${inline ? 'left-1/2 -translate-x-1/2' : ''}`}
+          style={inline
+            ? { top: 'calc(env(safe-area-inset-top, 0px) + 56px)' }
+            : { right: 'calc(1rem + 3.5rem + 0.5rem)', bottom: `calc(${micBottom} + 3.25rem)` }}
+        >
+          {TAP_TO_TALK_LABEL}
+        </button>
+      )}
       {status && (
         <MicStatusPill
           status={status}
@@ -581,5 +600,8 @@ export const MicButton: React.FC<{ raised?: boolean; inlineTarget?: HTMLElement 
   place = 'shell',
 }) => {
   const { isAuthenticated } = useAuth();
-  return isAuthenticated ? <MicButtonInner raised={raised} inlineTarget={inlineTarget} place={place} /> : null;
+  const engineKind = useSyncExternalStore(subscribeVoiceEngine, currentVoiceEngine);
+  return isAuthenticated
+    ? <MicButtonInner key={engineKind} live={engineKind === 'livekit'} raised={raised} inlineTarget={inlineTarget} place={place} />
+    : null;
 };

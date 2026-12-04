@@ -55,7 +55,7 @@ check('split utterance: replied for every piece; empty reply does not speak', J(
 // 4. audio / skipped / errors
 check('reply_audio ok -> audio_start', J(mapAgentMessage('reply', { type: 'reply_audio', id: 'u1', tts_ms: 600, tts_error: null })) === J([{ kind: 'audio_start', id: 'u1' }]));
 ev = mapAgentMessage('reply', { type: 'reply_audio', id: 'u1', tts_ms: 0, tts_error: 'sarvam: http_429 x' });
-check('TTS failure -> tts_failed error (toast) + audio_end', ev[0].msg?.type === 'error' && ev[0].msg.code === 'tts_failed' && ev[1].kind === 'audio_end', J(ev));
+check('TTS failure -> tts_failed event (no error toast) + audio_end', J(ev) === J([{ kind: 'tts_failed', id: 'u1' }, { kind: 'audio_end', id: 'u1' }]), J(ev));
 check('TTS disabled is not a failure', J(mapAgentMessage('reply', { type: 'reply_audio', id: 'u1', tts_error: 'tts_disabled' })) === J([{ kind: 'audio_end', id: 'u1' }]));
 check('reply_audio_done -> audio_end', J(mapAgentMessage('reply', { type: 'reply_audio_done', id: 'u1' })) === J([{ kind: 'audio_end', id: 'u1' }]));
 check('turn_skipped -> turn_end', J(mapAgentMessage('reply', { type: 'turn_skipped', id: 'u9' })) === J([{ kind: 'turn_end', id: 'u9' }]));
@@ -136,6 +136,51 @@ check('live pill: connecting', S.liveStatusFor('connecting')?.text === 'Connecti
 check('live pill says the mic is on in every session state', ['listening', 'thinking', 'speaking', 'reconnecting'].every((p) => S.liveStatusFor(p)?.text.startsWith('Mic on')));
 check('live pill: idle shows nothing', S.liveStatusFor('idle') === null);
 check('push-to-talk pill unchanged', S.micStatusFor('recording', 24)?.text === 'Listening... 24s' && S.micStatusFor('waiting', 0)?.text === 'Thinking...');
+
+// Step 9, item 4: failure behaviour (the page rows)
+{
+  const { TtsFallback, TTS_NOTICE_TEXT, SESSION_END_INFO, AGENT_GONE_TEXT, AGENT_MISSING_TEXT, TAP_TO_TALK_LABEL } = M;
+  // TTS down: each failed reply's text is shown; one notice after 2 in a row; never again in the session.
+  const fb = new TtsFallback();
+  const run = (id, text, audio, f = fb) => {
+    const out = [];
+    for (const e of [...mapAgentMessage('reply', { type: 'reply_meta', id, reply_text: text, ui_actions: [] }),
+      ...mapAgentMessage('reply', { type: 'reply_audio', id, tts_error: audio })]) {
+      const r = f.apply(e);
+      if (r) out.push(r);
+    }
+    return out;
+  };
+  check('TTS down 1st: the reply text shown, no notice', J(run('a', 'Jaipur mein 3 din.', 'sarvam: http_500')) === J([{ show: 'Jaipur mein 3 din.', notice: null }]));
+  check('TTS down 2nd in a row: text + the notice', J(run('b', 'Hawa Mahal paas hai.', 'timeout')) === J([{ show: 'Hawa Mahal paas hai.', notice: TTS_NOTICE_TEXT }]));
+  check('notice text', TTS_NOTICE_TEXT === 'Voice replies unavailable, showing text');
+  check('3rd: text only (the notice is shown once a session)', J(run('c', 'Theek hai.', 'timeout')) === J([{ show: 'Theek hai.', notice: null }]));
+  check('a reply that plays: nothing shown', J(run('d', 'Ho gaya.', null)) === '[]');
+  check('TTS off / empty text is not a failure', J(run('e', 'x', 'tts_disabled')) === '[]');
+  fb.reset();
+  run('f', 'one', 'timeout');
+  check('reset (new session): the notice can show again', J(run('g', 'two', 'timeout')) === J([{ show: 'two', notice: TTS_NOTICE_TEXT }]));
+  const f2 = new TtsFallback();
+  const n = (id, a) => run(id, id, a, f2).map((r) => r.notice);
+  check('a reply that plays between failures resets the count',
+    J([n('p', 'timeout'), n('q', null), n('r', 'timeout'), n('s', 'timeout')]) === J([[null], [], [null], [TTS_NOTICE_TEXT]]));
+  // STT down / backend down / LLM down / STT limit: the session_end reasons, shown as errors.
+  for (const reason of ['stt_down', 'backend_down', 'llm_down', 'stt_limit']) {
+    const t = sessionEndText(reason);
+    check(`session_end ${reason}: its own text, an error`, t.startsWith('Mic turned off') && t !== sessionEndText('x') && !SESSION_END_INFO.has(reason), t);
+  }
+  check('idle / max_length stay info', SESSION_END_INFO.has('idle') && SESSION_END_INFO.has('max_length'));
+  check('agent gone without session_end (crash) text', AGENT_GONE_TEXT === 'Voice stopped. Tap to try again.');
+  check('agent not running: notice + "Use tap-to-talk"', AGENT_MISSING_TEXT.includes("isn't running") && TAP_TO_TALK_LABEL === 'Use tap-to-talk');
+  // "Use tap-to-talk": switches the engine for this page load (memory only) and tells MicButton (it remounts).
+  let calls = 0;
+  const off = E.subscribeVoiceEngine(() => { calls++; });
+  check('engine before: the configured one', E.currentVoiceEngine() === E.VOICE_ENGINE);
+  E.switchToTapToTalk();
+  E.switchToTapToTalk();
+  check('after Use tap-to-talk: websocket, listeners told once', E.currentVoiceEngine() === 'websocket' && calls === 1, calls);
+  off();
+}
 
 console.log(`\n${total - failed}/${total} passed`);
 process.exit(failed ? 1 : 0);

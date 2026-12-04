@@ -47,7 +47,9 @@ export type VoiceServerMessage =
       ui_actions?: Array<{ type: string; [key: string]: unknown }>;
     }
   | { type: 'error'; code: string; message: string; turn_id?: string; detail?: string }
-  | { type: 'closed'; code: number };
+  | { type: 'closed'; code: number }
+  /** LiveKit engine only: text to show for a moment (a reply whose voice failed, and the one-time notice). */
+  | { type: 'live_info'; text: string };
 
 type Listener = (msg: VoiceServerMessage) => void;
 

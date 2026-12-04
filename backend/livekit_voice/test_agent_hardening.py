@@ -2,6 +2,10 @@
 
  6. privacy: the transcript log line without words (VOICE_LOG_TRANSCRIPTS, default off); the privacy startup line; the
     canary (a unique phrase through the fake STT, brain and TTS: no log record, stdout or stderr has it).
+ 3. context: a turn with no / partial page context still completes.
+ 4. failures (agent rows): STT down, backend down, LLM down, other brain errors, the line language, a LiveKit
+    reconnect (LeaveGrace), Speaker.line. The page rows (agent crash, TTS down, agent not running) are in
+    frontend/tests/liveKitMessages.test.mjs.
 
 Run from backend/livekit_voice with the agent venv:  .venv/Scripts/python test_agent_hardening.py
 Fakes are the ones of test_barge_in.py (a real-time audio source, Sarvam streams, a fake brain).
@@ -224,9 +228,204 @@ async def t_context():
            t._ack_language(None, {"voice_language": None})) == ("hi", "en", "hi", "hi"), "ack language fallbacks")
 
 
+LINE_PCM = (1234).to_bytes(2, "little", signed=True) * int(tb.RATE * 0.3)   # 0.3 s "pre-made line"
+
+
+class FakeHealthIO:
+    """Health's line / end callbacks, recorded."""
+    def __init__(self, have_files=True):
+        self.lines, self.ends, self.have_files = [], [], have_files
+
+    def line(self, rid, name, lang):
+        self.lines.append((rid, name, lang))
+        return self.have_files
+
+    def end(self, reason):
+        self.ends.append(reason)
+
+
+def raising_brain(*codes):
+    """Raises BrainError(code) for each code in turn (None = answer "Theek hai.")."""
+    seq = list(codes)
+
+    async def call(payload):
+        call.payloads.append(payload)
+        code = seq.pop(0) if seq else None
+        if code is None:
+            return {"ok": True, "brain_ms": 40, "pre_ms": 5, "tts_language": "hi-IN",
+                    "reply": {"reply_text": "Theek hai.", "ui_actions": [], "action": "answer"}}
+        if isinstance(code, dict):   # a reply with an error_code (the LLM failed inside the backend)
+            return {"ok": True, "brain_ms": 40, "pre_ms": 5, "tts_language": "hi-IN", "reply": code}
+        raise agent.brain_client.BrainError(code)
+    call.payloads = []
+    return call
+
+
+async def run_turns(brain, n, health, context=None):
+    """n brain turns through a real Speaker (fake TTS stream) with `health`. Returns (msgs, speaker, streams made)."""
+    msgs = []
+
+    async def publish(topic, data):
+        msgs.append((topic, json.loads(data)))
+    stats = agent.SessionStats()
+    tb.Stream.made.clear()
+    sp = agent.Speaker(tb.Src(), publish, stats, streaming=True, open_stream=tb.stream_factory(length=0.3))
+    turns = agent.BrainTurns(brain, publish, stats, "usr_test", None, conversation_id="voice-test", speak=sp.say,
+                             context=context, health=health)
+    for i in range(n):
+        slot = turns.reserve(time.perf_counter(), False)
+        await turns.handle(slot, f"utt-{i:03d}", "aaj ka plan batao", "hi-IN", 1200, time.perf_counter())
+        await asyncio.wait_for(sp.idle(), 8)
+    streams = len(tb.Stream.made)
+    await sp.close()
+    return msgs, sp, streams
+
+
+async def t_failures():
+    print("4a. STT down: line on the 1st failure in a row, none on the 2nd, the session ends (stt_down) on the 3rd")
+    io_ = FakeHealthIO()
+    h = agent.Health(io_.line, io_.end)
+    r = [h.stt("u1", False), h.stt("u2", False)]
+    check(r == ["line", None] and io_.lines == [("u1", "stt_failed", "hi")] and not io_.ends, "1st: line; 2nd: quiet",
+          (r, io_.lines, io_.ends))
+    h.stt("u3", True, "en-IN")   # a success resets the count
+    r = [h.stt("u4", False), h.stt("u5", False), h.stt("u6", False)]
+    check(r == ["line", None, "end"] and io_.ends == ["stt_down"], "a success resets; 3 in a row -> end stt_down",
+          (r, io_.ends))
+    check(io_.lines[-1] == ("u4", "stt_failed", "en"), "the line in the last STT language (en)", io_.lines)
+    check(h.stt("u7", False) == "end" and io_.ends == ["stt_down"], "ends once only", io_.ends)
+    print("4a'. through transcribe_and_send: a Sarvam error calls Health; the line really plays (Speaker.line)")
+    msgs = []
+
+    async def publish(topic, data):
+        msgs.append((topic, json.loads(data)))
+    stats = agent.SessionStats()
+    sp = agent.Speaker(tb.Src(), publish, stats, streaming=True, open_stream=tb.stream_factory(length=0.3))
+    h = agent.Health(lambda rid, name, lang: sp.line(rid, LINE_PCM, tb.RATE, name), lambda reason: None)
+    turns = agent.BrainTurns(brain_reply("x"), publish, stats, "usr_test", None, conversation_id="c", speak=sp.say)
+    saved = agent.transcribe_both
+    agent.transcribe_both = fake_stt("", error="http_503")
+    try:
+        slot = turns.reserve(time.perf_counter(), False)
+        await agent.transcribe_and_send("utt-001", PCM_1S, time.perf_counter(), stats, agent.UtteranceSaver(None),
+                                        publish, slot, turns, on_stt=h.stt)
+        await asyncio.wait_for(sp.idle(), 8)
+    finally:
+        agent.transcribe_both = saved
+    await sp.close()
+    check(stats.lines_played == 1 and h.stt_streak == 1, "one line played, streak 1", (stats.lines_played, h.stt_streak))
+    check(not [m for _, m in msgs if m.get("type") == "reply_meta"], "no brain turn for the failed transcript")
+
+    print("4b. backend down: the line each time, the session ends after 2 unreachable in a row (backend_down)")
+    io_ = FakeHealthIO()
+    h = agent.Health(io_.line, io_.end)
+    msgs, sp, streams = await run_turns(raising_brain("backend_unreachable:ConnectionError", None,
+                                                      "timeout", "http_502"), 4, h)
+    errors = [m for _, m in msgs if m.get("type") == "error"]
+    check(len(errors) == 3 and [e["code"] for e in errors] == ["backend_unreachable:ConnectionError", "timeout",
+                                                                "http_502"], "the page gets each error", errors)
+    check([n for _, n, _ in io_.lines] == ["backend_failed", "backend_failed"] and io_.ends == ["backend_down"],
+          "line, (success resets), line, then end on the 2nd in a row", (io_.lines, io_.ends))
+    check(streams == 1, "the one successful reply was spoken (TTS), none for the failures", streams)
+    print("4b'. a refusal-type brain error (http_403, brain_failed): the line, never an end")
+    io_ = FakeHealthIO()
+    h = agent.Health(io_.line, io_.end)
+    await run_turns(raising_brain("http_403", "brain_failed", "http_403"), 3, h)
+    check(len(io_.lines) == 3 and not io_.ends, "3 lines, no end", (io_.lines, io_.ends))
+    print("4b''. rate_limited / demo_limit (END_SESSION_CODES): left to on_brain_error, Health does nothing")
+    io_ = FakeHealthIO()
+    h = agent.Health(io_.line, io_.end)
+    await run_turns(raising_brain("rate_limited"), 1, h)
+    check(not io_.lines and not io_.ends, "no line, no end from Health", (io_.lines, io_.ends))
+    check([agent.backend_down_code(c) for c in ("backend_unreachable:X", "timeout", "http_500", "http_503",
+                                                "http_403", "http_5000", "brain_failed")] ==
+          [True, True, True, True, False, False, False], "backend_down_code")
+
+    print("4c. LLM down: the brain answers with reply.error_code -> the line INSTEAD of TTS; 2 in a row -> llm_down")
+    io_ = FakeHealthIO()
+    h = agent.Health(io_.line, io_.end)
+    llm = {"reply_text": "Abhi jawab nahi de paa raha, thodi der baad phir try karein.", "ui_actions": [],
+           "action": "answer", "error_code": "llm_error"}
+    msgs, sp, streams = await run_turns(raising_brain(llm, None, dict(llm, error_code="llm_transient_twice"),
+                                                      dict(llm, error_code="rate_limited")), 4, h)
+    metas = [m for _, m in msgs if m.get("type") == "reply_meta"]
+    check(len(metas) == 4 and metas[0].get("error_code") == "llm_error", "the page gets every reply_meta (text shown)",
+          len(metas))
+    check(streams == 1, "only the good reply was spoken by TTS; the LLM failures got the line", streams)
+    check([n for _, n, _ in io_.lines] == ["backend_failed", "backend_failed"] and io_.ends == ["llm_down"],
+          "line, (success resets), line, then end on the 2nd in a row", (io_.lines, io_.ends))
+    print("4c'. LLM failure with no line file: the brain's text is spoken by TTS (nothing silent)")
+    io_ = FakeHealthIO(have_files=False)
+    h = agent.Health(io_.line, io_.end)
+    _, _, streams = await run_turns(raising_brain(llm), 1, h)
+    check(streams == 1 and io_.lines, "TTS spoke the reply", streams)
+
+    print("4d. the line language: the page's voice_language, else the STT language, else the last, else hi")
+    io_ = FakeHealthIO()
+    h = agent.Health(io_.line, io_.end, context=lambda: {"voice_language": "bn"})
+    h.stt("a", False, None)
+    h2 = agent.Health(io_.line, io_.end, context=lambda: {})
+    h2.brain_error("b", "timeout", "en-US")
+    h2.brain_error("c", "http_403", None)
+    h3 = agent.Health(io_.line, io_.end)
+    h3.stt("d", False)
+    check([l for _, _, l in io_.lines] == ["bn", "en", "en", "hi"], "bn (page), en (STT), en (last), hi (default)",
+          io_.lines)
+
+    print("4e. Speaker.line: queued even behind a reply (an ack would be refused), plays in full, no ack stats")
+    sp, msgs = await tb.make(length=0.5)
+    sp.say("r1", "jawab", "hi-IN", time.perf_counter())
+    check(not sp.ack("a1", LINE_PCM, tb.RATE, time.perf_counter(), "ack") and
+          sp.line("l1", LINE_PCM, tb.RATE, "line"), "ack refused while busy; line queued")
+    t0 = time.perf_counter()
+    await asyncio.wait_for(sp.idle(), 8)
+    check(sp.stats.lines_played == 1 and not sp.stats.ack_after_s and sp.stats.acks_cut == 0,
+          "line played, no ack stats", (sp.stats.lines_played, sp.stats.ack_after_s))
+    check(time.perf_counter() - t0 >= 0.75, "the reply (0.5 s) then the whole line (0.3 s)",
+          round(time.perf_counter() - t0, 2))
+    await sp.close()
+
+    print("4f. a LiveKit reconnect does not end the session (LeaveGrace)")
+    DR = agent.rtc.DisconnectReason
+    left = {"n": 0}
+    shut = []
+    g = agent.LeaveGrace(lambda: left["n"], shut.append, grace_s=0.3)
+    g.left(int(DR.SIGNAL_CLOSE))
+    await asyncio.sleep(0.1)
+    left["n"] = 1
+    g.joined()
+    await asyncio.sleep(0.4)
+    check(not shut, "dropped (signal closed), back within the grace: the session goes on", shut)
+    left["n"] = 0
+    g.left(int(getattr(DR, "UNKNOWN_REASON", 0)))
+    await asyncio.sleep(0.15)
+    check(not shut, "unknown reason: still waiting", shut)
+    await asyncio.sleep(0.3)
+    check(shut == ["user left (no reconnect)"], "not back after the grace: ends", shut)
+    shut.clear()
+    g.left(int(DR.CLIENT_INITIATED))
+    check(shut == ["user left"], "hung up (CLIENT_INITIATED): ends at once", shut)
+    shut.clear()
+    left["n"] = 1
+    g.left(int(DR.SIGNAL_CLOSE))
+    await asyncio.sleep(0.4)
+    check(not shut, "the reconnected participant joined BEFORE the old one left: nothing to do", shut)
+    left["n"] = 0
+    g.left(None)
+    g.cancel()
+    await asyncio.sleep(0.4)
+    check(not shut, "cancel() (session shutting down) stops the wait", shut)
+    check(agent.RECONNECT_GRACE_S == float(os.getenv("VOICE_RECONNECT_GRACE_S", "20")), "grace from "
+          "VOICE_RECONNECT_GRACE_S (default 20 s)")
+    src = open("agent.py", encoding="utf-8").read()
+    check('ctx.room.on("participant_connected", on_participant_joined)' in src and
+          "grace.left(getattr(p, \"disconnect_reason\", None))" in src, "wired in the entrypoint")
+
+
 async def main():
     await t_privacy()
     await t_context()
+    await t_failures()
     print("ALL PASS" if not fails else f"{fails} FAILED")
     return fails
 

@@ -12,7 +12,8 @@
  * location, place on screen, voice language) is only a hint the backend checks on every turn: the trip is
  * ownership-checked against the signed user, as /ws/voice's "start".
  *
- * Ends: a tap; the agent's session_end (2 min without speech, 10 min in total, rate limit); the agent leaving; a lost
+ * Ends: a tap; the agent's session_end (2 min without speech, 10 min in total, rate limit, a stage down: see
+ * liveKitMessages.SESSION_END_TEXT); the agent leaving without one ("Voice stopped. Tap to try again."); a lost
  * connection that LiveKit can't restore; leaving the page (livekit-client leaves the room on pagehide); logout
  * (MicButton unmounts -> close()). Backup timers here end it too if the agent's never arrive.
  */
@@ -21,7 +22,8 @@ import { getApiBaseUrl, getAuthHeaders, getDefaultFetchOptions } from '../../con
 import type { VoiceServerMessage } from '../voiceSocket';
 import { MIC_MSG } from '../micStatus';
 import {
-  contextMessage, mapAgentMessage, PhaseTracker, sessionEndText, type LiveEvent, type LivePhase, type VoiceContext,
+  AGENT_GONE_TEXT, AGENT_MISSING_TEXT, contextMessage, mapAgentMessage, PhaseTracker, SESSION_END_INFO, sessionEndText,
+  TtsFallback, type LiveEvent, type LivePhase, type VoiceContext,
 } from './liveKitMessages';
 
 type LiveKitModule = typeof import('livekit-client');
@@ -43,8 +45,10 @@ export const IDLE_BACKUP_MS = 150_000;
 export const MAX_BACKUP_MS = 630_000;
 const HEARD_MS = 3_000;
 const NOTICE_MS = 7_000;
+const ACTION_NOTICE_MS = 15_000;   // a notice with a button stays longer
 
-export interface LiveNotice { tone: 'error' | 'info'; text: string }
+/** action "tap_to_talk": the page shows a "Use tap-to-talk" button with the notice (no agent running). */
+export interface LiveNotice { tone: 'error' | 'info'; text: string; action?: 'tap_to_talk' }
 export interface LiveState {
   phase: LivePhase;
   notice: LiveNotice | null;               // why the session didn't start / ended (shown for a few seconds)
@@ -77,6 +81,7 @@ class LiveKitVoice {
   private mic: LocalAudioTrack | null = null;
   private audioEl: HTMLAudioElement | null = null;
   private tracker = new PhaseTracker();
+  private ttsFallback = new TtsFallback();
   private contextSource: (() => VoiceContext) | null = null;
   private lastContext = '';
   private agentIdentity: string | null = null;
@@ -159,6 +164,7 @@ class LiveKitVoice {
     const my = ++this.session;
     this.clearNotice();
     this.tracker.reset();
+    this.ttsFallback.reset();
     this.set({ phase: 'connecting', heard: null });
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return this.fail(my, MIC_MSG.insecure);
     this.ensureAudioElement();
@@ -214,7 +220,10 @@ class LiveKitVoice {
     }
     const agent = await this.waitForAgent(lk, room, AGENT_WAIT_MS);
     if (my !== this.session) return;
-    if (!agent) return this.fail(my, "The voice assistant isn't running right now. Please try again later.");
+    if (!agent) {   // no agent worker: offer the push-to-talk mic for this page load
+      if (my === this.session) this.stop(AGENT_MISSING_TEXT, 'error', 'tap_to_talk');
+      return;
+    }
     this.agentIdentity = agent;
     this.startedAt = this.lastActivity = Date.now();
     this.pushContext(true);
@@ -275,7 +284,8 @@ class LiveKitVoice {
         if (track.kind === lk.Track.Kind.Audio) track.detach();
       })
       .on(E.ParticipantDisconnected, (p: RemoteParticipant) => {
-        if (my === this.session && p.identity === this.agentIdentity) this.stop('The voice session ended.', 'info');
+        // Without a session_end first (that one stops the session itself): the agent crashed or was stopped.
+        if (my === this.session && p.identity === this.agentIdentity) this.stop(AGENT_GONE_TEXT, 'error');
       })
       .on(E.ActiveSpeakersChanged, (speakers: Participant[]) => {
         if (my !== this.session) return;
@@ -320,10 +330,11 @@ class LiveKitVoice {
       return;
     }
     if (ev.kind === 'session_end') {
-      const tone = ev.reason === 'idle' || ev.reason === 'max_length' ? 'info' : 'error';
-      this.stop(sessionEndText(ev.reason), tone);
+      this.stop(sessionEndText(ev.reason), SESSION_END_INFO.has(ev.reason) ? 'info' : 'error');
       return;
     }
+    const tts = this.ttsFallback.apply(ev);   // TTS failed: show the reply's text (and once, the notice)
+    if (tts) this.emit({ type: 'live_info', text: tts.notice ? (tts.show ? `${tts.notice}: ${tts.show}` : tts.notice) : tts.show });
     if (ev.kind === 'heard') {
       if (this.heardTimer) clearTimeout(this.heardTimer);
       this.set({ heard: { id: ev.id, text: ev.text } });
@@ -388,7 +399,7 @@ class LiveKitVoice {
   }
 
   /** Ends the session: the mic stops, the room is left (the agent then clears the call's memory). */
-  private stop(text?: string, tone: LiveNotice['tone'] = 'info') {
+  private stop(text?: string, tone: LiveNotice['tone'] = 'info', action?: LiveNotice['action']) {
     this.session++;
     if (this.tickTimer) clearInterval(this.tickTimer);
     if (this.heardTimer) clearTimeout(this.heardTimer);
@@ -396,6 +407,7 @@ class LiveKitVoice {
     if (this.unlockAudio) document.removeEventListener('pointerdown', this.unlockAudio);
     this.unlockAudio = null;
     this.tracker.reset();
+    this.ttsFallback.reset();
     this.reconnecting = false;
     this.agentIdentity = null;
     this.lastContext = '';
@@ -407,13 +419,18 @@ class LiveKitVoice {
     void room?.disconnect().catch(() => {});
     if (this.audioEl) this.audioEl.srcObject = null;
     this.set({ phase: 'idle', heard: null });
-    if (text) this.showNotice(text, tone);
+    if (text) this.showNotice(text, tone, action);
   }
 
-  private showNotice(text: string, tone: LiveNotice['tone']) {
+  private showNotice(text: string, tone: LiveNotice['tone'], action?: LiveNotice['action']) {
     if (this.noticeTimer) clearTimeout(this.noticeTimer);
-    this.set({ notice: { tone, text } });
-    this.noticeTimer = setTimeout(() => this.set({ notice: null }), NOTICE_MS);
+    this.set({ notice: action ? { tone, text, action } : { tone, text } });
+    this.noticeTimer = setTimeout(() => this.set({ notice: null }), action ? ACTION_NOTICE_MS : NOTICE_MS);
+  }
+
+  /** The "Use tap-to-talk" button was used: the notice goes (the mic button switches engine). */
+  dismissNotice() {
+    this.clearNotice();
   }
 
   private clearNotice() {

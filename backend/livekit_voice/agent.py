@@ -84,6 +84,15 @@ MAX_DATA_PER_S = 10               # page messages beyond this many a second are 
 IDLE_TIMEOUT_S = float(os.getenv("VOICE_IDLE_TIMEOUT_S", "120"))
 MAX_SESSION_S = float(os.getenv("VOICE_MAX_SESSION_S", "600"))
 END_SESSION_CODES = ("rate_limited", "demo_limit")  # brain errors after which every further sentence fails too
+# Step 9, failures (Health): the first speech-to-text failure in a row plays the pre-made "stt_failed" line;
+# STT_DOWN_AFTER in a row end the session ("stt_down"). A brain failure plays the "backend_failed" line; the backend
+# unreachable (or timing out / a 5xx) BACKEND_DOWN_AFTER times in a row ends it ("backend_down"); the LLM failing
+# (the brain answers with one of LLM_DOWN_CODES) as many times in a row ends it too ("llm_down"). The page shows why.
+STT_DOWN_AFTER = 3
+BACKEND_DOWN_AFTER = 2
+LLM_DOWN_CODES = ("llm_error", "llm_transient_twice", "rate_limited")   # voice/agent.py's LLM failures (in reply)
+# The user's connection dropped (not a "leave"): wait this long for them to reconnect before ending the session.
+RECONNECT_GRACE_S = float(os.getenv("VOICE_RECONNECT_GRACE_S", "20"))
 # Cached acknowledgement (acks.py): if the brain hasn't answered ACK_AFTER_S after the END OF SPEECH (STT time
 # included), a short pre-made "Ek second." plays (only when nothing else is playing or waiting). 0 = off. Never
 # sooner than ACK_MIN_AFTER_BRAIN_S after the brain call starts (an utterance whose STT was slow, or that waited
@@ -206,6 +215,7 @@ class SessionStats:
     ack_after_s: List[float] = field(default_factory=list)  # "speech ended" -> ack's first frame (slow turns only)
     ack_delay_ms: List[int] = field(default_factory=list)   # how long each real reply waited for an ack to end
     acks_cut: int = 0       # acks faded out early because the reply was ready
+    lines_played: int = 0   # step 9: pre-made failure lines played
 
     def summary(self) -> str:
         pct = 100 * self.speech_s / self.audio_s if self.audio_s else 0.0
@@ -491,6 +501,153 @@ class Slot:
     context: Optional[Dict] = None  # the page context when speech ended (screen, trip hint, location, ...)
 
 
+def backend_down_code(code: str) -> bool:
+    """A brain error that means the backend itself is unreachable / not answering (not a refusal)."""
+    code = code or ""
+    return (code.startswith("backend_unreachable") or code == "timeout"
+            or (code.startswith("http_5") and len(code) == 8))
+
+
+def spoken_language(chosen: Optional[str], stt_language: Optional[str], last: str = "hi") -> str:
+    """hi / en / bn for a pre-made line: the voice language chosen on the page, else the STT language, else `last`."""
+    chosen = str(chosen or "").lower()
+    if chosen in ("hi", "en", "bn"):
+        return chosen
+    code = (stt_language or "").lower()
+    if code:
+        return "en" if code.startswith("en") else "bn" if code.startswith("bn") else "hi"
+    return last if last in ("hi", "en", "bn") else "hi"
+
+
+class Health:
+    """Step 9: what the session does when a stage fails (counts in a row; any success resets that stage's count).
+
+    STT: the first failure in a row plays the "stt_failed" line; STT_DOWN_AFTER in a row end the session (stt_down).
+    Brain unreachable (backend_down_code): the "backend_failed" line; BACKEND_DOWN_AFTER in a row end it (backend_down).
+    LLM (the brain answered with reply.error_code in LLM_DOWN_CODES): the same line INSTEAD of speaking the brain's
+    error text; LLM_DOWN_AFTER (= BACKEND_DOWN_AFTER) in a row end it (llm_down). Other brain errors: the line, no end.
+    END_SESSION_CODES (rate_limited, demo_limit) are left to on_brain_error (it ends the session at once).
+    `line(rid, name, lang)` -> True if a pre-made file was queued; `end(reason)` ends the session (once)."""
+
+    def __init__(self, line: Callable[[str, str, str], bool], end: Callable[[str], None],
+                 context: Optional[Callable[[], Dict]] = None,
+                 stt_down_after: int = STT_DOWN_AFTER, backend_down_after: int = BACKEND_DOWN_AFTER):
+        self.line, self.end, self.context = line, end, context
+        self.stt_down_after, self.backend_down_after = stt_down_after, backend_down_after
+        self.stt_streak = self.backend_streak = self.llm_streak = 0
+        self.stt_failures = self.backend_failures = self.llm_failures = 0
+        self.ended: Optional[str] = None
+        self.last_language = "hi"
+
+    def language(self, stt_language: Optional[str] = None) -> str:
+        chosen = (self.context() or {}).get("voice_language") if self.context else None
+        lang = spoken_language(chosen, stt_language, self.last_language)
+        self.last_language = lang
+        return lang
+
+    def _end(self, reason: str) -> str:
+        if not self.ended:
+            self.ended = reason
+            logger.info("session ending: %s", reason)
+            self.end(reason)
+        return "end"
+
+    def stt(self, rid: str, ok: bool, language: Optional[str] = None) -> Optional[str]:
+        """After each STT call of an utterance: None, "line" or "end"."""
+        if ok:
+            self.stt_streak = 0
+            if language:
+                self.language(language)
+            return None
+        self.stt_streak += 1
+        self.stt_failures += 1
+        if self.stt_streak >= self.stt_down_after:
+            return self._end("stt_down")
+        if self.stt_streak == 1 and not self.ended:
+            self.line(rid, "stt_failed", self.language())
+            return "line"
+        return None
+
+    def brain_error(self, rid: str, code: str, language: Optional[str] = None) -> Optional[str]:
+        """The brain call raised (BrainTurns' error branch)."""
+        if code in END_SESSION_CODES or self.ended:
+            return None
+        self.backend_failures += 1
+        if backend_down_code(code):
+            self.backend_streak += 1
+            if self.backend_streak >= self.backend_down_after:
+                return self._end("backend_down")
+        self.line(rid, "backend_failed", self.language(language))
+        return "line"
+
+    def brain_reply(self, rid: str, error_code: Optional[str], language: Optional[str] = None) -> bool:
+        """The brain answered. True = handled here (a line was queued or the session ends): don't speak the reply."""
+        self.backend_streak = 0
+        if error_code not in LLM_DOWN_CODES:
+            self.llm_streak = 0
+            return False
+        self.llm_failures += 1
+        self.llm_streak += 1
+        if self.llm_streak >= self.backend_down_after:
+            self._end("llm_down")
+            return True
+        if self.ended:
+            return True
+        return self.line(rid, "backend_failed", self.language(language))   # no file: the reply is spoken (TTS)
+
+    def counts(self) -> Dict[str, int]:
+        return {"stt_failures": self.stt_failures, "backend_failures": self.backend_failures,
+                "llm_failures": self.llm_failures}
+
+
+LEFT_FOR_GOOD = {int(getattr(rtc.DisconnectReason, name)) for name in
+                 ("CLIENT_INITIATED", "PARTICIPANT_REMOVED", "ROOM_DELETED", "ROOM_CLOSED")
+                 if hasattr(rtc.DisconnectReason, name)}
+
+
+class LeaveGrace:
+    """Step 9: the user's participant went away. They left on purpose (hung up, removed, room gone): end at once.
+    Anything else (network drop, signal lost, a reconnect that replaces the old participant): wait grace_s for them
+    to come back (participant_connected cancels) before ending, so a LiveKit reconnect never ends the session."""
+
+    def __init__(self, remaining: Callable[[], int], shutdown: Callable[[str], None],
+                 grace_s: float = RECONNECT_GRACE_S):
+        self.remaining, self.shutdown, self.grace_s = remaining, shutdown, grace_s
+        self._wait: Optional[asyncio.Task] = None
+        self.waits = 0   # how many times a drop was waited out (the summary)
+
+    def left(self, reason) -> None:
+        if self.remaining():
+            return   # someone is still here (e.g. the reconnected participant joined first)
+        try:
+            code = int(reason)
+        except (TypeError, ValueError):
+            code = -1
+        if code in LEFT_FOR_GOOD or self.grace_s <= 0:
+            self.cancel()
+            self.shutdown("user left")
+            return
+        if self._wait is None or self._wait.done():
+            self.waits += 1
+            logger.info("user's connection dropped (reason %s): waiting %.0f s for a reconnect", code, self.grace_s)
+            self._wait = asyncio.create_task(self._later())
+
+    def joined(self) -> None:
+        if self._wait is not None and not self._wait.done():
+            logger.info("user reconnected: the session goes on")
+        self.cancel()
+
+    def cancel(self) -> None:
+        if self._wait is not None and not self._wait.done():
+            self._wait.cancel()
+        self._wait = None
+
+    async def _later(self) -> None:
+        await asyncio.sleep(self.grace_s)
+        if not self.remaining():
+            self.shutdown("user left (no reconnect)")
+
+
 class BrainTurns:
     """The brain turns of one call: never two at once, always in the order speech ended.
 
@@ -508,8 +665,10 @@ class BrainTurns:
                  speak: Optional[Callable[[str, str, Optional[str], float], None]] = None,
                  context: Optional[Callable[[], Dict]] = None,
                  on_error: Optional[Callable[[str], None]] = None,
-                 ack: Optional[Callable[[str, str, float], bool]] = None, ack_after_s: float = ACK_AFTER_S):
+                 ack: Optional[Callable[[str, str, float], bool]] = None, ack_after_s: float = ACK_AFTER_S,
+                 health: Optional["Health"] = None):
         self.call_brain, self.publish, self.stats = call_brain, publish, stats
+        self.health = health            # step 9: failure lines / ending the session when a stage is down
         self.speak = speak              # step 5: (id, reply text, Sarvam language, speech ended), after reply_meta
         self.context = context          # the page context now (PageContext.snapshot); None: the token's trip only
         self.on_error = on_error        # a brain error code (e.g. rate_limited: the session ends)
@@ -605,11 +764,7 @@ class BrainTurns:
 
     def _ack_language(self, language: Optional[str], context: Optional[Dict]) -> str:
         """The ack's language: the voice language chosen on the page, else this utterance's STT language."""
-        chosen = str((context or {}).get("voice_language") or "").lower()
-        if chosen in ("hi", "en", "bn"):
-            return chosen
-        code = (language or "").lower()
-        return "en" if code.startswith("en") else "bn" if code.startswith("bn") else "hi"
+        return spoken_language((context or {}).get("voice_language"), language)
 
     async def _ack_later(self, rid: str, lang: str, ended: float, own: Optional[asyncio.Future]) -> None:
         """ack_after_s after the end of speech with no brain answer: queue the cached ack, only if the user isn't
@@ -662,6 +817,8 @@ class BrainTurns:
                               **({"message": message} if message else {})}, rid)
             if self.on_error:
                 self.on_error(code)
+            if self.health:
+                self.health.brain_error(rid, code, language)
             return
         brain_s = time.perf_counter() - started
         if ack_timer:
@@ -676,6 +833,8 @@ class BrainTurns:
                         "speech ended -> reply sent %.2f s | %s", rid, brain_s, backend_s, pre_s,
                         max(0.0, brain_s - backend_s - pre_s), waited, after, body["reply"].get("action"))
             reply_text = body["reply"].get("reply_text") or ""
+            if self.health and self.health.brain_reply(rid, body["reply"].get("error_code"), language):
+                return   # a pre-made line instead of the brain's error text (or the session is ending)
             if self.speak and reply_text.strip():
                 self.speak(rid, reply_text, body.get("tts_language"), ended)  # the text is already on the page
 
@@ -686,6 +845,7 @@ class _Ack:
     pcm: bytes
     rate: int
     text: Optional[str] = None   # what it says (barge-in's own-words check)
+    line: bool = False           # step 9: a pre-made failure line (plays in full, never faded for a reply)
 
 
 def _faded(frame: rtc.AudioFrame, index: int, count: int) -> rtc.AudioFrame:
@@ -823,6 +983,15 @@ class Speaker:
         self._reply_ready = None
         self.pending += 1
         self._queue.put_nowait((rid, ended, _Ack(pcm, rate, text)))
+        return True
+
+    def line(self, rid: str, pcm: bytes, rate: int, text: Optional[str] = None) -> bool:
+        """Step 9: queues a pre-made failure line (bytes, no TTS: TTS may be what is down). Unlike an ack it is queued
+        even behind a reply and plays in full."""
+        if self.closed or not pcm:
+            return False
+        self.pending += 1
+        self._queue.put_nowait((rid, time.perf_counter(), _Ack(pcm, rate, text, line=True)))
         return True
 
     def current_text(self) -> Optional[str]:
@@ -1056,6 +1225,9 @@ class Speaker:
         is ready. Ready with more than ACK_MAX_DELAY_S of ack left: fade out over ACK_FADE_FRAMES frames and stop.
         ack_delay_ms = how long the ready reply waited for the ack to end (0 if it wasn't ready by then)."""
         frames = list(pcm_frames(ack.pcm, ack.rate))
+        if ack.line:
+            await self._play_line(rid, ack, frames)
+            return
         frame_s = FRAME_MS / 1000
         ready_at: Optional[float] = None
         cut = False
@@ -1100,6 +1272,25 @@ class Speaker:
             logger.info("%s ack played (%.2f s of audio%s) | speech ended -> ack %.2f s | ack_delay_ms=%d", rid,
                         len(ack.pcm) / 2 / ack.rate, ", faded out: reply ready" if cut else "",
                         self.stats.ack_after_s[-1] if self.stats.ack_after_s else 0.0, delay_ms)
+        finally:
+            self.playing = False
+            self.guard_until = time.perf_counter() + self.tail_s
+
+    async def _play_line(self, rid: str, line: "_Ack", frames: list) -> None:
+        """Step 9: a pre-made failure line, played in full (at most ACK_LEAD_S queued ahead); no ack stats."""
+        self.playing = True
+        try:
+            for frame in frames:
+                if self.closed:
+                    return
+                await self._push(frame)
+                while getattr(self.source, "queued_duration", 0.0) > ACK_LEAD_S and not self.closed:
+                    await asyncio.sleep(0.01)
+            if self.closed:
+                return
+            await self._drain()
+            self.stats.lines_played += 1
+            logger.info("%s line played (%.2f s of audio)", rid, len(line.pcm) / 2 / line.rate)
         finally:
             self.playing = False
             self.guard_until = time.perf_counter() + self.tail_s
@@ -1573,7 +1764,8 @@ async def handle_control(msg: Dict, user_id: str, conversation_id: str, context:
 
 async def transcribe_and_send(uid: str, pcm: bytes, ended: float, stats: SessionStats,
                               saver: UtteranceSaver, publish: Publish,
-                              slot: Optional[Slot] = None, turns: Optional[BrainTurns] = None) -> None:
+                              slot: Optional[Slot] = None, turns: Optional[BrainTurns] = None,
+                              on_stt: Optional[Callable[[str, bool, Optional[str]], None]] = None) -> None:
     """STT (both providers with STT_COMPARE=1) -> one log line, one transcript message, the .txt when
     saving; then the Sarvam text goes to the brain in order (turns)."""
     text, language = "", None
@@ -1589,6 +1781,8 @@ async def transcribe_and_send(uid: str, pcm: bytes, ended: float, stats: Session
         sarvam = results.get("sarvam") or {}
         if not sarvam.get("error") and not sarvam.get("echo"):
             text, language = sarvam.get("text") or "", sarvam.get("language")
+        if on_stt:   # step 9 (Health): a failed Sarvam call plays a line / ends the session after several in a row
+            on_stt(uid, not sarvam.get("error"), sarvam.get("language"))
         message = json.dumps({"type": "transcript", "id": uid, "results": results}, ensure_ascii=False)
         try:
             await publish(TRANSCRIPT_TOPIC, message)
@@ -1689,8 +1883,21 @@ async def entrypoint(ctx: JobContext):
         text = (ack_texts.get(lang if lang in ack_audio else "hi") or ("", ""))[1]
         return bool(pcm) and speaker.ack(rid, pcm, source.sample_rate, ended, text)
 
+    # Step 9: pre-made failure lines (acks.py, files only; a missing file = that failure is shown on the page only).
+    line_audio = acks.load_lines(source.sample_rate)
+    line_texts = acks.line_texts()
+
+    def play_line(rid: str, name: str, lang: str) -> bool:
+        langs = line_audio.get(name) or {}
+        use = lang if lang in langs else "hi"
+        pcm = langs.get(use)
+        text = ((line_texts.get(name) or {}).get(use) or ("", ""))[1]
+        return bool(pcm) and speaker.line(rid, pcm, source.sample_rate, text)
+
+    health = Health(play_line, lambda reason: spawn(end_session(reason)), context=page.snapshot)
     turns = BrainTurns(call_brain, publish, stats, user_id, trip_id, conversation_id=room_name, speak=speaker.say,
-                       context=page.snapshot, on_error=on_brain_error, ack=play_ack if ack_audio else None)
+                       context=page.snapshot, on_error=on_brain_error, ack=play_ack if ack_audio else None,
+                       health=health)
     logger.info("ack after %.1f s from end of speech (default %.1f; min %.1f s after the brain call starts): %s | "
                 "VAD min silence %.2f s", ACK_AFTER_S, ACK_AFTER_DEFAULT_S, ACK_MIN_AFTER_BRAIN_S,
                 ", ".join(sorted(ack_audio)) or "off", MIN_SILENCE_S)
@@ -1713,12 +1920,19 @@ async def entrypoint(ctx: JobContext):
         task.add_done_callback(tasks.discard)
         return task
 
-    async def end_session(reason: str) -> None:
-        """Tell the page why (it shows it), then close the room for everyone (the mic stops) and finish."""
+    async def end_session(reason: str, line_name: Optional[str] = None) -> None:
+        """Tell the page why (it shows it), then close the room for everyone (the mic stops) and finish.
+        line_name: a pre-made line to say first (e.g. stt_limit); waits for it at most 10 s."""
         if ending["reason"]:
             return
         ending["reason"] = reason
+        turns.closed = True   # queued turns are skipped from now on
         logger.info("session %s: ending (%s)", room_name, reason)
+        if line_name and play_line("end", line_name, health.language()):
+            try:
+                await asyncio.wait_for(speaker.idle(), timeout=10)
+            except asyncio.TimeoutError:
+                pass
         try:
             await ctx.room.local_participant.publish_data(json.dumps({"type": "session_end", "reason": reason}),
                                                           reliable=True, topic=CONTROL_TOPIC)
@@ -1758,7 +1972,8 @@ async def entrypoint(ctx: JobContext):
         # Its own task per utterance: STT overlaps freely and the VAD loop never waits. The slot is
         # reserved now, in speech order, so brain turns run in that order whatever STT does.
         slot = turns.reserve(ended, continues)
-        task = asyncio.create_task(transcribe_and_send(uid, pcm, ended, stats, saver, publish, slot, turns))
+        task = asyncio.create_task(transcribe_and_send(uid, pcm, ended, stats, saver, publish, slot, turns,
+                                                       on_stt=health.stt))
         stt_tasks.add(task)
         task.add_done_callback(stt_tasks.discard)
 
@@ -1773,15 +1988,21 @@ async def entrypoint(ctx: JobContext):
             spawn(run_vad(mic_frames(track), vad, stats, saver, on_utterance, ignore=speaker.guarded,
                           activity=limits.touch))
 
-    def on_participant_left(_p: rtc.RemoteParticipant) -> None:
-        if not ctx.room.remote_participants:
-            ctx.shutdown(reason="user left")
+    # A LiveKit reconnect must not end the session: only a deliberate leave ends it at once (LeaveGrace).
+    grace = LeaveGrace(lambda: len(ctx.room.remote_participants), lambda why: ctx.shutdown(reason=why))
+
+    def on_participant_left(p: rtc.RemoteParticipant) -> None:
+        grace.left(getattr(p, "disconnect_reason", None))
+
+    def on_participant_joined(_p: rtc.RemoteParticipant) -> None:
+        grace.joined()
 
     async def log_summary() -> None:
         # The user left: queued brain turns are skipped (nothing acts for a user who is gone); a turn
         # already at the brain finishes. Then the call's memory and pending items are cleared, as /ws/voice
         # does when its socket closes. LiveKit allows ~10 s for all of this.
         turns.closed = True
+        grace.cancel()
         ending["reason"] = ending["reason"] or "user left"   # stops watch_limits
         if barge is not None:
             await barge.close()
@@ -1809,6 +2030,7 @@ async def entrypoint(ctx: JobContext):
     # Register before connecting so a track that arrives during connect isn't missed.
     ctx.room.on("track_subscribed", lambda track, _pub, _p: start_track(track))
     ctx.room.on("participant_disconnected", on_participant_left)
+    ctx.room.on("participant_connected", on_participant_joined)
     ctx.room.on("data_received", on_data)
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     logger.info("joined room %s", room_name)

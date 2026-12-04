@@ -32,3 +32,25 @@ function readEngine(): VoiceEngine {
 }
 
 export const VOICE_ENGINE: VoiceEngine = readEngine();
+
+/**
+ * Step 9: "Use tap-to-talk" (offered when the LiveKit agent isn't running) switches the mic to the websocket engine
+ * until the page is reloaded. Kept in memory only: the next load tries the configured engine again.
+ */
+let override: VoiceEngine | null = null;
+const engineListeners = new Set<() => void>();
+
+export function currentVoiceEngine(): VoiceEngine {
+  return override ?? VOICE_ENGINE;
+}
+
+export function switchToTapToTalk(): void {
+  if (override === 'websocket') return;
+  override = 'websocket';
+  engineListeners.forEach((fn) => fn());
+}
+
+export function subscribeVoiceEngine(fn: () => void): () => void {
+  engineListeners.add(fn);
+  return () => { engineListeners.delete(fn); };
+}
