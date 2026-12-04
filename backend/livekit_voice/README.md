@@ -225,11 +225,18 @@ Fast path (`brain_route.py`, `voice_answer(fast=True)`):
   prices get "no facts", as before. The state is the Redis key `voice:gemini:skip`, shared by both uvicorn
   processes. A background probe (lock key `voice:gemini:probe`, at most one per 10 minutes across processes)
   re-tests grounded Gemini; only a success clears the skip. To force a re-test: delete both keys.
-- The Guide history of an answer is saved in a background thread.
+- Parallel guard + answer: while that skip is on (and the question is not a timings / prices one), the OpenAI answer
+  starts at the same time as the cost guard, in a small pool (`lk-answer`, 4 slots; all busy -> guard first, then
+  answer, as before). It is used only after the guard allows (travel, or emergency as before). On refuse / unknown /
+  guard error the answer is dropped unread: not spoken, not saved, not logged, never sent to Gemini; the user hears
+  the same decline line. Saves about 0.9 s per answered turn; a refused turn costs one small OpenAI call (~170 input +
+  ~16 output tokens). Gemini answering (skip off) and `LIVEKIT_FAST=0` keep the old order. Test:
+  `python -m tests.test_voice_parallel_answer`.
+- The Guide history of an answer is saved in a background thread (allowed, successful turns only).
 - `POST /internal/voice/warm` (called by the agent when a session starts): OpenAI `GET /v1/models` (no tokens),
   two DB `SELECT 1`, Redis `PING`. Nothing billed.
 - The backend logs a `[VOICE] livekit turn=... steps limits= demo= trip= state= route= trip_ctx= memory= model=
-  save= [guard= grounded= plain= openai= history=]` line per turn (ms); the agent logs `brain X s (backend Y s +
+  save= [guard= grounded= plain= openai= openai_wait= history=]` line per turn (ms; `openai_wait` = the wait for a parallel answer after the guard); the agent logs `brain X s (backend Y s +
   checks Z s, hop W s, ...)`.
 
 Cached acknowledgement (`acks.py`): run once, from this folder: `.venv\Scripts\python make_acks.py` (one short

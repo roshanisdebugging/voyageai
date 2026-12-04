@@ -1415,14 +1415,23 @@ def _gemini_rest(question: str, system_prompt: str, grounded: bool) -> Tuple[Opt
     return text, None
 
 
-def _voice_llm(question: str, system_prompt: str) -> Optional[str]:
+def _voice_llm_result(question: str, system_prompt: str) -> Tuple[Optional[str], Optional[str]]:
+    """The voice answer call: (text, None), or (None, error class name) on any failure. Logs nothing, so a result
+    that is thrown away (the parallel answer on a refused turn) leaves no trace."""
     try:
         from openai_client import chat
         return chat([{"role": "system", "content": system_prompt}, {"role": "user", "content": question}],
-                    temperature=0.3, timeout=VOICE_LLM_TIMEOUT, max_completion_tokens=400, reasoning_effort="low")
+                    temperature=0.3, timeout=VOICE_LLM_TIMEOUT, max_completion_tokens=400,
+                    reasoning_effort="low"), None
     except Exception as e:
-        log.warning("[voice answer] openai failed: %s", type(e).__name__)
-        return None
+        return None, type(e).__name__
+
+
+def _voice_llm(question: str, system_prompt: str) -> Optional[str]:
+    raw, err = _voice_llm_result(question, system_prompt)
+    if err:
+        log.warning("[voice answer] openai failed: %s", err)
+    return raw
 
 
 # ---- LiveKit fast path (voice_answer(fast=True) only; /ws/voice never reads or writes any of this) ----
@@ -1495,6 +1504,51 @@ def _maybe_probe_gemini() -> None:
     threading.Thread(target=_probe_gemini, name="gemini-probe", daemon=True).start()
 
 
+# Parallel guard + answer (LiveKit fast path only). While the Gemini skip is on and the question is not a timings /
+# prices one, the OpenAI answer starts in this pool at the same time as the cost guard. Its result is used only after
+# the guard allows; on refuse / unknown / error it is dropped unread (never spoken, saved, logged or sent to Gemini).
+# The pool is small and never queues: all slots busy -> the turn runs in today's order (guard, then answer).
+PARALLEL_ANSWER_SLOTS = 4
+_parallel_slots = threading.BoundedSemaphore(PARALLEL_ANSWER_SLOTS)
+_parallel_pool = None
+_parallel_pool_lock = threading.Lock()
+
+
+def _answer_pool():
+    global _parallel_pool
+    with _parallel_pool_lock:
+        if _parallel_pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _parallel_pool = ThreadPoolExecutor(max_workers=PARALLEL_ANSWER_SLOTS, thread_name_prefix="lk-answer")
+        return _parallel_pool
+
+
+def _start_parallel_answer(q: str, system_prompt: str, facts: bool):
+    """Returns (future of (text, error, ms), skip reason), or None for today's order: Gemini not skipped (Gemini
+    answers, after the guard as before), a timings / prices question (no answer call at all), or the pool full."""
+    if facts:
+        return None
+    skip = _gemini_skip_reason()
+    if not skip:
+        return None
+    if not _parallel_slots.acquire(blocking=False):
+        return None
+
+    def run():
+        t0 = time.perf_counter()
+        try:
+            raw, err = _voice_llm_result(q, system_prompt)
+            return raw, err, int((time.perf_counter() - t0) * 1000)
+        finally:
+            _parallel_slots.release()
+
+    try:
+        return _answer_pool().submit(run), skip
+    except Exception:          # pool shut down (interpreter exit): today's order
+        _parallel_slots.release()
+        return None
+
+
 def _save_voice_history(user_id: str, q: str, full: str, trip_id: Optional[str], source: str) -> None:
     try:
         persist_message(user_id, "user", q, "voice", trip_id, {"via": "voice"})
@@ -1535,15 +1589,18 @@ def voice_answer(question: str, lang: str = "hi", user_id: Optional[str] = None,
     if not q:
         return {**empty, "status": "failed"}
     facts = is_fact_question(q) if facts is None else (facts or is_fact_question(q))
+    system_prompt = VOICE_ANSWER_PROMPT.format(lang_rule=VOICE_LANG_RULE[lang], decline=VOICE_DECLINE[lang])
+    # LiveKit fast path: the OpenAI answer may start now, alongside the guard (None = today's order).
+    early = _start_parallel_answer(q, system_prompt, facts) if fast else None
 
     allowed, gate, _reply = timed("guard", evaluate_cost_guards, q)
     if not allowed:
+        # A parallel answer, if any, is dropped unread: never spoken, saved, logged or sent to Gemini.
         log.info("[voice answer] cost guard refused (%s)", gate)
         return {**empty, "status": "declined", "spoken": VOICE_DECLINE[lang]}
 
-    system_prompt = VOICE_ANSWER_PROMPT.format(lang_rule=VOICE_LANG_RULE[lang], decline=VOICE_DECLINE[lang])
     if fast:
-        return _voice_answer_fast(q, lang, user_id, trip_id, facts, system_prompt, timed, timings, empty)
+        return _voice_answer_fast(q, lang, user_id, trip_id, facts, system_prompt, timed, timings, empty, early)
     raw, code = timed("grounded", _gemini_rest, q, system_prompt, grounded=True)
     source, note, fallback_code = "gemini_grounded", None, None
     if code is not None:
@@ -1575,11 +1632,24 @@ def voice_answer(question: str, lang: str = "hi", user_id: Optional[str] = None,
 
 
 def _voice_answer_fast(q: str, lang: str, user_id: Optional[str], trip_id: Optional[str], facts: bool,
-                       system_prompt: str, timed, timings: Dict[str, int], empty: Dict[str, Any]) -> Dict[str, Any]:
+                       system_prompt: str, timed, timings: Dict[str, int], empty: Dict[str, Any],
+                       early=None) -> Dict[str, Any]:
     """voice_answer for the LiveKit path (fast=True), after the cost guard allowed it. Same replies and statuses as
     the /ws/voice path, but: (cut 1) no Gemini call on the turn while the shared skip is on, and a failure that sets
-    it skips plain Gemini too; (cut 2) the Guide history is saved in a background thread."""
+    it skips plain Gemini too; (cut 2) the Guide history is saved in a background thread; (parallel) early = the
+    OpenAI answer started alongside the guard (_start_parallel_answer), used here as the skip-on answer."""
     source, note, fallback_code, raw = "gemini_grounded", None, None, None
+    if early is not None:
+        future, _skip = early
+        _maybe_probe_gemini()           # as below: only once the guard allowed
+        fallback_code, source, note = "gemini_skip", "openai", VOICE_NOTE[lang]
+        t0 = time.perf_counter()
+        raw, err, answer_ms = future.result()   # the call has its own timeout (VOICE_LLM_TIMEOUT), as below
+        timings["openai"] = answer_ms
+        timings["openai_wait"] = int((time.perf_counter() - t0) * 1000)   # after the guard; logs only
+        if err:
+            log.warning("[voice answer] openai failed: %s", err)
+        return _fast_finish(raw, user_id, trip_id, q, source, note, fallback_code, timings, empty)
     skip = _gemini_skip_reason()
     if skip:
         _maybe_probe_gemini()           # background, at most one per GEMINI_PROBE_EVERY_S across processes
@@ -1607,6 +1677,13 @@ def _voice_answer_fast(q: str, lang: str, user_id: Optional[str], trip_id: Optio
                         log.warning("[voice answer] plain gemini failed: %s", code2)
                 if not raw:
                     raw, source = timed("openai", _voice_llm, q, system_prompt), "openai"
+    return _fast_finish(raw, user_id, trip_id, q, source, note, fallback_code, timings, empty)
+
+
+def _fast_finish(raw: Optional[str], user_id: Optional[str], trip_id: Optional[str], q: str, source: str,
+                 note: Optional[str], fallback_code: Optional[str], timings: Dict[str, int],
+                 empty: Dict[str, Any]) -> Dict[str, Any]:
+    """The fast path's end, for an allowed turn: 2 sentences; history saved in the background only on success."""
     full = _first_sentences(_clean_spoken(raw or ""), 2)
     if not full:
         return {**empty, "status": "failed", "fallback_code": fallback_code}
