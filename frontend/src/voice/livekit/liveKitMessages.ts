@@ -6,6 +6,8 @@
  *   topic "reply"          {type: "reply_meta", id, ids?, reply_text, ui_actions, note, pending_confirmation, ...}
  *                          {type: "reply_audio", id, tts_ms, tts_error}   (audio starts on the agent's track)
  *                          {type: "reply_audio_done", id}                 (played out)
+ *                          {type: "reply_audio_done", id, interrupted: true, played_ms, total_ms}
+ *                                                                         (barge-in cut or dropped it: the same audio_end)
  *                          {type: "turn_skipped", id}                     (nothing usable heard: no reply)
  *                          {type: "error", id, stage: "brain", code, message?}
  *   topic "voice_control"  {type: "confirm_result", pending_id, ok, reply_text, ui_actions, request_id}

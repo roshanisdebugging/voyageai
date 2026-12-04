@@ -88,6 +88,21 @@ apply('reply', { type: 'reply_audio', id: 'utt-001', tts_error: null }, 200);
 check('audio started -> speaking', t.phase() === 'speaking');
 apply('reply', { type: 'reply_audio_done', id: 'utt-001' }, 300);
 check('played out -> listening', t.phase() === 'listening' && !t.busy());
+// step 7: a barge-in cut (extra fields) is the same audio_end; a dropped reply (no reply_audio) also ends
+check('reply_audio_done interrupted -> the same audio_end', J(mapAgentMessage('reply', { type: 'reply_audio_done', id: 'utt-009', interrupted: true, played_ms: 1200, total_ms: null })) === J([{ kind: 'audio_end', id: 'utt-009' }]));
+{
+  const t2 = new PhaseTracker();
+  const ap = (topic, msg, now) => mapAgentMessage(topic, msg).forEach((e) => t2.apply(e, now));
+  ap('transcript', { type: 'transcript', id: 'utt-a', results: { sarvam: { text: 'mausam batao' } } }, 0);
+  ap('reply', { type: 'reply_meta', id: 'utt-a', reply_text: 'Aaj dhoop hai.' }, 100);
+  ap('reply', { type: 'reply_audio', id: 'utt-a', tts_error: null }, 200);
+  ap('transcript', { type: 'transcript', id: 'utt-b', results: { sarvam: { text: 'aur kal?' } } }, 250);
+  ap('reply', { type: 'reply_meta', id: 'utt-b', reply_text: 'Kal baarish.' }, 260);
+  check('two replies, one speaking', t2.phase() === 'speaking');
+  ap('reply', { type: 'reply_audio_done', id: 'utt-a', interrupted: true, played_ms: 900, total_ms: 2400 }, 300);
+  ap('reply', { type: 'reply_audio_done', id: 'utt-b', interrupted: true, played_ms: 0, total_ms: null }, 301);
+  check('interrupted (cut + dropped before its audio) -> listening, not busy', t2.phase() === 'listening' && !t2.busy(), t2.phase());
+}
 apply('transcript', { type: 'transcript', id: 'utt-002', results: { sarvam: { text: 'umm' } } }, 400);
 apply('reply', { type: 'turn_skipped', id: 'utt-002' }, 500);
 check('skipped turn -> listening', t.phase() === 'listening');

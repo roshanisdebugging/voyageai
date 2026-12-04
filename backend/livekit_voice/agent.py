@@ -436,6 +436,15 @@ class BrainTurns:
         self.tasks: set = set()         # watchdogs and their late turns
         self._tail: Optional[asyncio.Future] = None
         self._carry: Optional[Carry] = None
+        self._ack_timers: set = set()   # pending _ack_later tasks (stop_acks() cancels them)
+
+    def stop_acks(self) -> int:
+        """Barge-in: no ack for the turns already waiting on the brain (their replies still come). Returns how many
+        timers were stopped."""
+        timers = [t for t in self._ack_timers if not t.done()]
+        for timer in timers:
+            timer.cancel()
+        return len(timers)
 
     def _next(self) -> Tuple[Optional[asyncio.Future], asyncio.Future]:
         prev, done = self._tail, asyncio.get_running_loop().create_future()
@@ -552,6 +561,9 @@ class BrainTurns:
         started = time.perf_counter()
         ack_timer = (asyncio.create_task(self._ack_later(rid, self._ack_language(language, context), ended, own))
                      if self.ack and self.ack_after_s > 0 else None)
+        if ack_timer:
+            self._ack_timers.add(ack_timer)
+            ack_timer.add_done_callback(self._ack_timers.discard)
         try:
             body = await self.call_brain(payload)
         except Exception as err:
@@ -625,6 +637,11 @@ class Speaker:
     chunk; tts_ms = time to the first chunk, and reply_audio_done carries tts_total_ms. At most MAX_STREAMS
     streams are open at once (the one playing + the next one buffering); later replies start theirs in turn.
     close() cancels every open stream and never starts a queued one. Streaming off: exactly the step 5 path.
+
+    Step 7, interrupt() (barge-in; nothing calls it unless BARGE_IN=1): stops the reply or ack playing now, empties the
+    track's queue, cancels every Sarvam stream, drops the replies waiting to be spoken. Each dropped or cut reply gets
+    reply_audio_done with interrupted: true and played_ms (audio actually played: captured minus what was still
+    queued) / total_ms (null while the stream was still arriving). The session carries on.
     """
 
     MAX_STREAMS = 2
@@ -645,8 +662,10 @@ class Speaker:
         self._queue: asyncio.Queue = asyncio.Queue()
         self._http = None               # one aiohttp session per agent session (streaming), made on first use
         self._waiting: deque = deque()  # streams made but not started (over MAX_STREAMS)
-        self._open = 0                  # streams started and not yet finished playing
+        self._started: set = set()      # streams started and not yet finished playing (or dropped)
         self._stream_tasks: set = set()
+        self._current: Optional[asyncio.Task] = None   # the item being played (interrupt() cancels it)
+        self._now: Optional[Dict] = None               # its rid, kind, samples captured, sample rate, end sent
         self._reply_ready: Optional[Callable[[], bool]] = None   # the newest reply: is its first audio ready?
         self._task = asyncio.create_task(self._run())
 
@@ -662,10 +681,14 @@ class Speaker:
         took = await tts_live.warm_up(self._http_session())
         logger.info("tts warm-up: %s", f"connection open in {took:.2f} s" if took is not None else "failed (ignored)")
 
+    @property
+    def _open(self) -> int:
+        return len(self._started)
+
     def _start_streams(self) -> None:
         while self._waiting and self._open < self.MAX_STREAMS and not self.closed:
             stream = self._waiting.popleft()
-            self._open += 1
+            self._started.add(stream)
             task = asyncio.create_task(stream.run())
             self._stream_tasks.add(task)
             task.add_done_callback(self._stream_tasks.discard)
@@ -714,23 +737,117 @@ class Speaker:
         except Exception as err:  # e.g. the room already closed
             logger.warning("%s reply_audio not sent (%s)", rid, type(err).__name__)
 
+    async def _play_item(self, rid: str, ended: float, tts) -> None:
+        if isinstance(tts, _Ack):
+            await self._play_ack(rid, ended, tts)
+        elif self.streaming:
+            await self._speak_stream(rid, ended, tts)
+        else:
+            await self._speak(rid, ended, tts)
+
     async def _run(self) -> None:
         while True:
             rid, ended, tts = await self._queue.get()
+            self._now = {"rid": rid, "item": tts, "ack": isinstance(tts, _Ack), "samples": 0, "rate": 0,
+                         "end_sent": False}
+            sub = asyncio.create_task(self._play_item(rid, ended, tts))
+            self._current = sub
             try:
-                if isinstance(tts, _Ack):
-                    await self._play_ack(rid, ended, tts)
-                elif self.streaming:
-                    await self._speak_stream(rid, ended, tts)
-                else:
-                    await self._speak(rid, ended, tts)
-            except asyncio.CancelledError:
+                await asyncio.wait({sub})   # never raises: interrupt() may cancel sub, the loop carries on
+                if not sub.cancelled() and sub.exception() is not None:
+                    logger.warning("%s speaking failed (%s)", rid, type(sub.exception()).__name__)
+            except asyncio.CancelledError:   # close()
+                sub.cancel()
                 raise
-            except Exception as err:
-                logger.warning("%s speaking failed (%s)", rid, type(err).__name__)
             finally:
+                self._current, self._now = None, None
                 self.pending -= 1
                 self._queue.task_done()
+
+    def _captured(self, frame) -> None:
+        """Counts the samples of the item playing now pushed to the track (interrupt() derives played_ms)."""
+        if self._now is not None:
+            self._now["samples"] += frame.samples_per_channel
+            self._now["rate"] = frame.sample_rate
+
+    def _end_sent(self) -> None:
+        if self._now is not None:
+            self._now["end_sent"] = True
+
+    @staticmethod
+    def _total_samples(item) -> Optional[int]:
+        """The whole reply's length in samples, if known now (a stream still arriving: None)."""
+        if isinstance(item, _Ack):
+            return len(item.pcm) // 2
+        if hasattr(item, "audio_bytes"):   # a SpeechStream: complete once run() has finished
+            return item.audio_bytes // 2 if item.total_ms is not None else None
+        if isinstance(item, asyncio.Future) and item.done() and not item.cancelled() and item.exception() is None:
+            speech = item.result()
+            return len(speech.pcm) // 2 if speech.pcm else 0
+        return None
+
+    async def interrupt(self) -> Optional[Dict]:
+        """Barge-in: stop speaking now. Order: empty the track's queue (the sound stops), cancel every Sarvam stream,
+        drop the queued replies and any ack, cancel the item playing, then tell the page (reply_audio_done,
+        interrupted: true) for each reply that was cut or dropped. Returns what was stopped (rid, played_ms,
+        total_ms, dropped, stop_ms = call -> queue cleared, done_ms = call -> all cancelled and sent), or None when
+        nothing was playing or waiting. Never closes the session."""
+        if self.closed:
+            return None
+        t0 = time.perf_counter()
+        now, cur = self._now, self._current
+        queued = getattr(self.source, "queued_duration", 0.0)
+        try:
+            self.source.clear_queue()
+        except Exception:
+            pass
+        stop_ms = (time.perf_counter() - t0) * 1000
+        played_ms = total_ms = None
+        if now is not None and now["rate"]:
+            played_ms = max(0, int(now["samples"] * 1000 / now["rate"] - queued * 1000))
+        if now is not None:
+            total = self._total_samples(now["item"])
+            rate = now["rate"] or getattr(now["item"], "sample_rate", 0)
+            total_ms = int(total * 1000 / rate) if total is not None and rate else None
+        # Nothing more is fetched or billed; the replies waiting to be spoken are dropped.
+        tasks = list(self._stream_tasks)
+        for task in tasks:
+            task.cancel()
+        self._waiting.clear()
+        dropped: List[str] = []
+        while True:
+            try:
+                rid, _ended, item = self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            self._started.discard(item)
+            if isinstance(item, asyncio.Future):
+                item.cancel()
+            if not isinstance(item, _Ack):
+                dropped.append(rid)
+            self.pending -= 1
+            self._queue.task_done()
+        live = cur is not None and not cur.done()
+        if live:
+            cur.cancel()
+        self._reply_ready = None
+        self.playing = False
+        await asyncio.gather(*([cur] if live else []), *tasks, return_exceptions=True)
+        self.playing = False
+        self.guard_until = 0.0   # after the cut item's own finally (which sets a tail): the user is speaking
+        cut = now is not None and live and not now["ack"] and not now["end_sent"]
+        for rid, played in ([(now["rid"], played_ms)] if cut else []) + [(r, 0) for r in dropped]:
+            await self._send({"type": "reply_audio_done", "id": rid, "interrupted": True, "played_ms": played or 0,
+                              "total_ms": total_ms if rid == (now or {}).get("rid") else None}, rid)
+        if not live and not dropped and not tasks:
+            return None
+        result = {"rid": now["rid"] if now else None, "ack": bool(now and now["ack"]), "played_ms": played_ms,
+                  "total_ms": total_ms, "dropped": dropped, "stop_ms": round(stop_ms, 2),
+                  "done_ms": round((time.perf_counter() - t0) * 1000, 2)}
+        logger.info("interrupted %s%s: played %s of %s ms, %d queued dropped | queue cleared in %.2f ms, all stopped "
+                    "in %.2f ms", result["rid"], " (ack)" if result["ack"] else "", played_ms, total_ms, len(dropped),
+                    stop_ms, result["done_ms"])
+        return result
 
     async def _play_ack(self, rid: str, ended: float, ack: "_Ack") -> None:
         """Plays the ack with at most ACK_LEAD_S queued ahead, checking every 10 ms whether the reply's first audio
@@ -762,6 +879,7 @@ class Speaker:
                         cut = True
                         break
                 await self.source.capture_frame(frame)
+                self._captured(frame)
                 if i == 0:
                     self.stats.ack_after_s.append(time.perf_counter() - ended)
                 while getattr(self.source, "queued_duration", 0.0) > ACK_LEAD_S and not self.closed:
@@ -807,6 +925,7 @@ class Speaker:
                 if self.closed:
                     break
                 await self.source.capture_frame(frame)
+                self._captured(frame)
                 if first:
                     first = False
                     after = time.perf_counter() - ended
@@ -815,6 +934,7 @@ class Speaker:
                                 speech.tts_ms / 1000, len(speech.pcm) / 2 / speech.sample_rate, after)
             if not self.closed:
                 await self.source.wait_for_playout()
+                self._end_sent()
                 await self._send({"type": "reply_audio_done", "id": rid}, rid)   # the page: back to "listening"
         finally:
             self.playing = False
@@ -842,7 +962,7 @@ class Speaker:
             await self._send({"type": "reply_audio", "id": rid, "tts_ms": stream.first_ms, "tts_error": None}, rid)
             await self._play_stream(rid, ended, stream)
         finally:
-            self._open -= 1
+            self._started.discard(stream)
             self._start_streams()
 
     async def _play_stream(self, rid: str, ended: float, stream) -> None:
@@ -867,12 +987,14 @@ class Speaker:
                     if self.closed:
                         break
                     await self.source.capture_frame(frame)
+                    self._captured(frame)
                     if after is None:
                         after = time.perf_counter() - ended
                         self.stats.first_audio_after_s.append(after)
             if rest and not self.closed:
                 for frame in pcm_frames(rest, rate):   # the last frame, padded with silence
                     await self.source.capture_frame(frame)
+                    self._captured(frame)
             if self.closed:
                 return
             await self.source.wait_for_playout()
@@ -885,6 +1007,7 @@ class Speaker:
                         (stream.total_ms or 0) / 1000, stream.audio_bytes / 2 / rate, gaps,
                         " (REST fallback)" if stream.fallback else "",
                         f", broken: {stream.error}" if stream.broken else "", after or 0.0)
+            self._end_sent()
             await self._send({"type": "reply_audio_done", "id": rid, "tts_total_ms": stream.total_ms,
                               **({"tts_error": stream.error} if stream.broken else {})}, rid)
         finally:
@@ -904,8 +1027,12 @@ class Speaker:
         streams = list(self._stream_tasks)
         for task in streams:
             task.cancel()
+        current = self._current
+        if current is not None:
+            current.cancel()
         self._task.cancel()
-        await asyncio.gather(self._task, *streams, return_exceptions=True)
+        await asyncio.gather(self._task, *([current] if current is not None else []), *streams,
+                             return_exceptions=True)
         if self._http is not None:
             http, self._http = self._http, None
             await http.close()
