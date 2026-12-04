@@ -53,6 +53,7 @@ Browsers allow the microphone only on **https** or **localhost**.
 - On `http://localhost:8080` voice works.
 - On a plain `http://<server-ip>:8080` the mic button says "Mic ke liye https chahiye". Put the site behind https (below).
 - Voice uses OpenAI for listening (`OPENAI_API_KEY`) and Sarvam for the spoken reply (`SARVAM_API_KEY`). Both calls go out from the backend container. The language selector (Auto / हिन्दी / English / বাংলা) works the same as outside Docker.
+- **Barge-in (LiveKit voice agent, `backend/livekit_voice/agent.py`):** off by default (`BARGE_IN=0`: speech that starts while the agent speaks is ignored). `BARGE_IN=1` in `backend/.env` lets you talk over a reply: it pauses at 0.3 s of speech and stops for good only when Sarvam hears at least 2 of your words. **Headphones recommended; with speakers keep `BARGE_IN=0` unless browser echo cancellation is verified**, because the agent can hear its own reply and cut itself off. Tuning: `BARGE_IN_PAUSE_S`, `BARGE_IN_COMMIT_S`, `BARGE_IN_MIN_DBFS`, `BARGE_IN_MIN_WORDS`, `BARGE_IN_RESUME_S`, `BARGE_IN_CHECK_WAIT_S` (never resume while a check runs; wait at most this long, default 2.0 s), `BARGE_IN_CHECKS_PER_MIN`. `BARGE_IN_ECHO_MATCH` (own-echo word check) is `off` by default; set a share such as `0.6` to try it.
 
 ### On a live server
 

@@ -1,4 +1,6 @@
-"""Step 7 stage 1: Speaker.interrupt() and BrainTurns.stop_acks(). Offline, no network.
+"""Step 7: Speaker.interrupt() + BrainTurns.stop_acks() (stage 1); pause / resume + the BargeIn rules, the own-words
+check and never resuming while a check runs (stage 2).
+Offline, no network.
 
 Run from backend/livekit_voice with the agent venv:  .venv/Scripts/python test_barge_in.py
 Fakes: an audio source with a real-time playout clock (at most 1 s queued, as rtc.AudioSource), Sarvam streams that
@@ -10,6 +12,8 @@ import logging
 import statistics
 import sys
 import time
+
+import numpy as np
 
 sys.path.insert(0, ".")
 logging.basicConfig(level=logging.WARNING)
@@ -325,6 +329,546 @@ async def t_real_source():
     return statistics.median(stops), max(stops), statistics.median(dones), max(dones)
 
 
+# ---- Stage 2: pause / resume and the BargeIn rules ------------------------------------------------------------
+
+class PlaySrc(Src):
+    """Src that also keeps what really plays: each frame is scheduled [start, end) on the playout clock;
+    clear_queue() discards the frames that haven't started (the one playing now counts as played)."""
+    def __init__(self):
+        super().__init__()
+        self.sched = []   # [start, end, value]
+
+    async def capture_frame(self, f):
+        # As rtc.AudioSource: the frame counts as queued at once (queued_duration), then waits for room; a capture
+        # still waiting when the queue is cleared lands in the empty queue.
+        dur = f.samples_per_channel / f.sample_rate
+        start = max(time.perf_counter(), self.end)
+        self.end = start + dur
+        epoch = self.cleared
+        while start - time.perf_counter() > 1.0 and epoch == self.cleared:
+            await asyncio.sleep(0.005)
+        if epoch != self.cleared:
+            start = max(time.perf_counter(), self.end if self.end > time.perf_counter() else 0)
+            self.end = start + dur
+        value = int.from_bytes(bytes(f.data)[:2], "little", signed=True)
+        self.sched.append([start, start + dur, value])
+        self.captured.append((time.perf_counter(), value))
+
+    def clear_queue(self):
+        t = time.perf_counter()
+        self.sched = [e for e in self.sched if e[0] < t - 0.002]   # not begun (2 ms: one network tick)
+        super().clear_queue()
+
+    def played(self):
+        return [v for _, _, v in self.sched]
+
+
+class RampStream(Stream):
+    """Frame k (20 ms) of the reply has the sample value k + 1, so the played order can be checked frame by frame."""
+    async def run(self):
+        self.started = True
+        t0 = time.perf_counter()
+        try:
+            await asyncio.sleep(self.delay)
+            n = RATE // 50
+            frames = int(round(self.length * 50))
+            for i in range(0, frames, 5):
+                chunk = b"".join((k + 1).to_bytes(2, "little", signed=True) * n for k in range(i, min(frames, i + 5)))
+                if self.first_ms is None:
+                    self.first_ms = int((time.perf_counter() - t0) * 1000)
+                self.audio_bytes += len(chunk)
+                self._q.put_nowait(chunk)
+                if not self._first.done():
+                    self._first.set_result(True)
+                await asyncio.sleep(self.every)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        finally:
+            self.total_ms = int((time.perf_counter() - t0) * 1000)
+            if not self._first.done():
+                self._first.set_result(False)
+            self._q.put_nowait(None)
+
+
+async def ramp_speaker(length):
+    msgs = []
+
+    async def publish(topic, data):
+        msgs.append((time.perf_counter(), topic, json.loads(data)))
+    src = PlaySrc()
+    sp = agent.Speaker(src, publish, agent.SessionStats(), streaming=True,
+                       open_stream=lambda t, l, h: RampStream(t, l, h, length=length))
+    return sp, src, msgs
+
+
+def continuity(seq, frames):
+    """(ok, repeats): the played frame values go 1..frames with steps of +1, or 0 (one frame played again after a
+    pause), never a skip."""
+    steps = [b - a for a, b in zip(seq, seq[1:])]
+    ok = bool(seq) and seq[0] == 1 and seq[-1] == frames and all(s in (0, 1) for s in steps)
+    return ok, steps.count(0)
+
+
+async def t_pause_resume_exact():
+    print("9. pause / resume: playback goes on from the exact played position (2 s reply, 2 pauses)")
+    sp, src, msgs = await ramp_speaker(2.0)
+    sp.say("utt-100", "ramp", "hi-IN", time.perf_counter())
+    await wait_for(lambda: src.captured)
+    t_first = src.captured[0][0]
+    await asyncio.sleep(0.5 - (time.perf_counter() - t_first))
+    p1 = sp.pause()
+    check(p1 is not None and 440 <= p1["played_ms"] <= 520 and p1["queued_ms"] > 0,
+          "pause 1 at ~0.5 s: played_ms from cursor - queued, rounded down to a frame", p1)
+    n_before = len(src.captured)
+    await asyncio.sleep(0.4)
+    check(len(src.captured) == n_before and sp.paused and sp.playing and sp.busy(),
+          "nothing pushed while paused; still 'playing' (busy, guard)")
+    check(not of(msgs, "reply_audio_done"), "no reply_audio_done during the pause")
+    r1 = sp.resume()
+    check(r1 is not None and r1["from_ms"] == p1["played_ms"], "resume from the same position", (r1, p1))
+    await asyncio.sleep(0.6)
+    p2 = sp.pause()
+    await asyncio.sleep(0.3)
+    sp.resume()
+    await asyncio.wait_for(sp.idle(), 6)
+    ok, repeats = continuity(src.played(), 100)
+    check(ok, "played frames 1..100 in order, no frame skipped", src.played()[:5])
+    check(repeats <= 2, f"at most one 20 ms frame played again per pause ({repeats} for 2 pauses)")
+    d = of(msgs, "reply_audio_done", "utt-100")
+    check(len(d) == 1 and "interrupted" not in d[0], "one normal reply_audio_done at the end", d)
+    check(p2 is not None and sp.pauses == 2 and not sp.paused, "2 pauses counted, not paused at the end")
+    await sp.close()
+
+
+async def t_pause_in_drain():
+    print("10. pause while the last audio drains (everything already pushed): resume replays the rest")
+    sp, src, msgs = await ramp_speaker(0.6)
+    sp.say("utt-101", "ramp", "hi-IN", time.perf_counter())
+    await wait_for(lambda: src.captured)
+    t_first = src.captured[0][0]
+    await wait_for(lambda: len(src.captured) >= 30)   # all 30 frames pushed: the item waits for playout
+    await asyncio.sleep(max(0, 0.3 - (time.perf_counter() - t_first)))
+    p = sp.pause()
+    await asyncio.sleep(0.5)
+    check(not of(msgs, "reply_audio_done"), "the wait for playout did not end the reply while paused")
+    sp.resume()
+    t_res = time.perf_counter()
+    await asyncio.wait_for(sp.idle(), 3)
+    done_at = next(t for t, _, m in msgs if m.get("type") == "reply_audio_done")
+    ok, repeats = continuity(src.played(), 30)
+    check(ok and repeats <= 1, "all 30 frames played in order, at most 1 repeated", src.played())
+    check(0.2 <= done_at - t_res <= 0.45, f"done {done_at - t_res:.2f} s after resume (~0.3 s left)", p)
+    await sp.close()
+
+
+async def t_interrupt_while_paused():
+    print("11. interrupt while paused: played_ms = the pause position; nothing more plays")
+    sp, src, msgs = await ramp_speaker(2.0)
+    sp.say("utt-102", "ramp", "hi-IN", time.perf_counter())
+    await wait_for(lambda: src.captured)
+    await asyncio.sleep(0.7)
+    p = sp.pause()
+    await asyncio.sleep(0.2)
+    r = await sp.interrupt()
+    check(r["played_ms"] == p["played_ms"], "played_ms equals the pause position", (r, p))
+    d = of(msgs, "reply_audio_done", "utt-102")
+    check(len(d) == 1 and d[0]["interrupted"] and d[0]["played_ms"] == p["played_ms"], "interrupted message", d)
+    n = len(src.captured)
+    await asyncio.sleep(0.4)
+    check(len(src.captured) == n and not sp.paused and not sp.playing and sp.pending == 0, "nothing more; idle")
+    await sp.close()
+
+
+async def t_pause_edges():
+    print("12. pause / resume edges")
+    sp, src, msgs = await ramp_speaker(0.4)
+    check(sp.pause() is None and sp.resume() is None, "nothing playing: pause() and resume() return None")
+    sp.say("utt-103", "ramp", "hi-IN", time.perf_counter())
+    await wait_for(lambda: src.captured)
+    check(sp.pause() is not None and sp.pause() is None, "a second pause() while paused: None")
+    sp.resume()
+    check(sp.resume() is None, "a second resume(): None")
+    await asyncio.wait_for(sp.idle(), 3)
+    await sp.close()
+    check(sp.pause() is None, "after close(): None")
+
+
+async def t_ack_pause():
+    print("13. pause / resume during the ack")
+    src = PlaySrc()
+
+    async def publish(topic, data):
+        pass
+    sp = agent.Speaker(src, publish, agent.SessionStats(), streaming=True, open_stream=stream_factory())
+    n = RATE // 50
+    pcm = b"".join((k + 1).to_bytes(2, "little", signed=True) * n for k in range(30))   # 0.6 s
+    sp.ack("utt-104", pcm, RATE, time.perf_counter())
+    await wait_for(lambda: src.captured)
+    await asyncio.sleep(0.25)
+    sp.pause()
+    await asyncio.sleep(0.3)
+    sp.resume()
+    await asyncio.wait_for(sp.idle(), 3)
+    ok, repeats = continuity(src.played(), 30)
+    check(ok and repeats <= 1, "ack frames 1..30 in order after a pause", src.played())
+    await sp.close()
+
+
+def loud(seconds, dbfs, rate=16000):
+    """Noise at the given RMS level (dBFS), as 16 kHz PCM pieces of 32 ms (as VAD windows)."""
+    rng = np.random.default_rng(int(seconds * 1000) + int(-dbfs))
+    a = rng.normal(0, 32768 * 10 ** (dbfs / 20), int(seconds * rate))
+    pcm = np.clip(a, -32768, 32767).astype(np.int16).tobytes()
+    step = 512 * 2
+    return [pcm[i:i + step] for i in range(0, len(pcm), step)]
+
+
+class FakeCheck:
+    """Each call takes the next answer: an int n = n words of the user's (none in the reply), a list = those word
+    tokens, None = a Sarvam error. delays: per call (else `delay`); float("inf") = a check that hangs."""
+    def __init__(self, words, delay=0.3, delays=None):
+        self.words, self.delay, self.delays, self.calls, self.pcm_s = list(words), delay, list(delays or []), 0, []
+
+    async def __call__(self, pcm):
+        self.calls += 1
+        self.pcm_s.append(len(pcm) / 2 / 16000)
+        d = self.delays.pop(0) if self.delays else self.delay
+        await asyncio.sleep(3600 if d == float("inf") else d)
+        w = self.words.pop(0) if self.words else 0
+        if w is None:
+            return None, "http_500"
+        return (w if isinstance(w, list) else [f"userword{i}" for i in range(w)]), ""
+
+
+async def drive(barge, seconds, dbfs, pre_s=0.0):
+    """Feeds a candidate's VAD windows in real time: speech_duration grows by 32 ms per window. Returns end()."""
+    pieces = loud(seconds + 0.5, dbfs)
+    buf = pieces[:16]   # ~0.5 s of prefix padding, as the VAD's START frames
+    speech, t = 0.0, time.perf_counter()
+    for p in pieces[16:]:
+        buf.append(p)
+        speech += 0.032
+        barge.progress(speech, buf, 16000)
+        await asyncio.sleep(max(0, t + speech - time.perf_counter()))
+    return await barge.end(speech, buf, 16000)
+
+
+def log_capture(timed=None):
+    got = []
+
+    class H(logging.Handler):
+        def emit(self, r):
+            got.append(r.getMessage())
+            if timed is not None:
+                timed.append((time.perf_counter(), r.getMessage()))
+    h = H()
+    agent.logger.addHandler(h)
+    agent.logger.setLevel(logging.INFO)
+    return got, h
+
+
+async def barge_setup(length=4.0, text="ramp", **kw):
+    sp, src, msgs = await ramp_speaker(length)
+    stopped = []
+    check_fn = kw.pop("check")
+    b = agent.BargeIn(sp, lambda: stopped.append(1) or 1, check=check_fn, **kw)
+    sp.say("utt-200", text, "hi-IN", time.perf_counter())
+    await wait_for(lambda: src.captured)
+    await asyncio.sleep(0.3)
+    return sp, src, msgs, b, stopped
+
+
+async def t_barge_commit():
+    print("14a. BargeIn: loud speech, Sarvam hears 3 words -> pause at 0.3 s, commit at 0.6 s")
+    got, h = log_capture()
+    fc = FakeCheck([3])
+    sp, src, msgs, b, stopped = await barge_setup(check=fc)
+    check(b.start(1.0), "speech while speaking -> a candidate")
+    keep = await drive(b, 1.2, -22)
+    check(keep, "end(): kept (committed) -> goes to STT and the brain")
+    check(fc.calls == 1 and stopped, "one Sarvam check; ack timers stopped")
+    d = of(msgs, "reply_audio_done", "utt-200")
+    check(len(d) == 1 and d[0]["interrupted"], "the reply was interrupted", d)
+    pause = [l for l in got if "barge-in: pause at speech" in l]
+    commit = [l for l in got if "barge-in: COMMIT" in l]
+    checkl = [l for l in got if "Sarvam check 1: 3 words" in l]
+    check(pause and "dBFS" in pause[0] and pause[0].startswith("barge-in: pause at speech 0.3"), "pause logged with dBFS",
+          pause)
+    check(checkl and "checks in the last minute (cap 10)" in checkl[0], "check logged with the count per minute", checkl)
+    check(commit and "dBFS" in commit[0] and "-30.0" in commit[0], "commit logged with level and bar", commit)
+    check(b.counts["commits"] == 1 and b.counts["resumes"] == 0, "counts", b.counts)
+    agent.logger.removeHandler(h)
+    await sp.close()
+
+
+async def t_barge_resume():
+    print("14b. BargeIn: loud speech, 1 word -> no commit; resumes 1.5 s after the pause, from the played position")
+    got, h = log_capture()
+    fc = FakeCheck([1, 1])
+    sp, src, msgs, b, stopped = await barge_setup(length=3.0, check=fc)
+    b.start(1.0)
+    t0 = time.perf_counter()
+    keep = await drive(b, 1.3, -22)
+    check(not keep, "end(): ignored (not committed)")
+    await wait_for(lambda: any("barge-in: resume" in l for l in got), 3)
+    resume_at = time.perf_counter()
+    paused_at = t0 + 0.3
+    check(1.4 <= resume_at - paused_at <= 1.7, f"resumed {resume_at - paused_at:.2f} s after the pause (1.5)")
+    await asyncio.wait_for(sp.idle(), 8)
+    ok, repeats = continuity(src.played(), 150)
+    check(ok and repeats <= 1, "the whole reply played, in order, nothing lost", src.played()[-3:])
+    d = of(msgs, "reply_audio_done", "utt-200")
+    check(len(d) == 1 and "interrupted" not in d[0] and not stopped, "finished normally; ack timers untouched")
+    res = [l for l in got if "barge-in: resume after" in l]
+    ign = [l for l in got if "not committed, speech ignored" in l]
+    check(res and "dBFS" in res[0] and ign and "dBFS" in ign[0], "resume and ignore logged with dBFS", (res, ign))
+    check(fc.calls == 2, f"2 checks (0.6 s, then a re-check 0.5 s later) {fc.calls}")
+    agent.logger.removeHandler(h)
+    await sp.close()
+
+
+async def t_barge_quiet():
+    print("14c. BargeIn: quiet speech (-40 dBFS, bar -30) -> no Sarvam check, resume, ignored")
+    got, h = log_capture()
+    fc = FakeCheck([5])
+    sp, src, msgs, b, stopped = await barge_setup(length=3.0, check=fc, resume_s=0.5)
+    b.start(1.0)
+    keep = await drive(b, 0.9, -40)
+    check(not keep and fc.calls == 0, "ignored, no check (below the bar)")
+    below = [l for l in got if "below the bar -30.0" in l]
+    check(below and "-40." in below[0] or "-39." in below[0], "below-bar decision logged with its level", below)
+    await asyncio.wait_for(sp.idle(), 8)
+    check(continuity(src.played(), 150)[0], "reply resumed and finished")
+    agent.logger.removeHandler(h)
+    await sp.close()
+
+
+async def t_barge_short():
+    print("14d. BargeIn: 0.4 s burst (paused, never reaches 0.6 s) -> ignored, resume")
+    fc = FakeCheck([5])
+    sp, src, msgs, b, stopped = await barge_setup(length=2.0, check=fc, resume_s=0.5)
+    b.start(1.0)
+    keep = await drive(b, 0.4, -20)
+    check(not keep and fc.calls == 0 and sp.paused, "ignored, no check, still paused until the resume time")
+    await asyncio.wait_for(sp.idle(), 6)
+    check(continuity(src.played(), 100)[0] and b.counts["resumes"] == 1, "resumed and finished")
+    await sp.close()
+
+
+async def t_barge_cap():
+    print("14e. BargeIn: Sarvam checks capped per minute (cap 2): the 3rd candidate gets no check")
+    got, h = log_capture()
+    fc = FakeCheck([1, 1, 1, 1], delay=0.05)
+    sp, src, msgs, b, stopped = await barge_setup(length=8.0, check=fc, resume_s=0.2, checks_per_min=2,
+                                                  max_checks=1)
+    for _ in range(3):
+        b.start(1.0)
+        await drive(b, 0.7, -20)
+        await asyncio.sleep(0.25)
+    check(fc.calls == 2 and b.counts["capped"] == 1, f"2 checks, 1 capped {b.counts}")
+    cap = [l for l in got if "cap 2 a minute reached" in l]
+    check(cap and "dBFS" in cap[0], "cap logged with level", cap)
+    agent.logger.removeHandler(h)
+    await sp.close()
+
+
+async def t_barge_recheck_and_wait():
+    print("14f. BargeIn: re-check commits; a check still running at the end of speech is waited for")
+    fc = FakeCheck([1, 2], delay=0.2)
+    sp, src, msgs, b, stopped = await barge_setup(length=4.0, check=fc)
+    b.start(1.0)
+    check(await drive(b, 1.2, -22) and fc.calls == 2, "1 word, then 2 words on the re-check -> committed")
+    await sp.close()
+    fc = FakeCheck([3], delay=0.6)
+    sp, src, msgs, b, stopped = await barge_setup(length=4.0, check=fc)
+    b.start(1.0)
+    check(await drive(b, 0.65, -22), "speech ended at 0.65 s with the check running -> waited, committed")
+    await sp.close()
+    fc = FakeCheck([None], delay=0.05)
+    sp, src, msgs, b, stopped = await barge_setup(length=3.0, check=fc, resume_s=0.3, max_checks=1)
+    b.start(1.0)
+    check(not await drive(b, 0.8, -22), "Sarvam error -> no commit (ignored)")
+    await asyncio.wait_for(sp.idle(), 8)
+    await sp.close()
+
+
+async def t_barge_not_speaking():
+    print("14g. BargeIn: speech while the agent is silent is not a candidate")
+    sp, src, msgs = await ramp_speaker(0.3)
+    b = agent.BargeIn(sp, lambda: 0, check=FakeCheck([]))
+    check(not b.start(0.0), "nothing playing, no tail -> not a candidate")
+    await sp.close()
+
+
+R0 = "Hawa Mahal ko Maharaja Sawai Pratap Singh ne 1799 mein banwaya tha. Yeh Jaipur ke purane shehar mein hai."
+
+
+def t_tokens():
+    print("16. word tokens and the own-words count (memory only)")
+    check(agent.word_tokens("Hawa Mahal, ko 1799 mein!") == ["hawa", "mahal", "ko", "mein"],
+          "lower case, punctuation and bare numbers dropped", agent.word_tokens("Hawa Mahal, ko 1799 mein!"))
+    reply = agent.word_tokens("Hotel Banjara Inn, near the old city.")
+    check(agent.own_words(["banjaara", "inn", "hotel"], reply) == 3, "a close spelling counts (banjaara / banjara)")
+    check(agent.own_words(["ruko", "udaipur", "batao"], reply) == 0, "the user's own words don't")
+    check(agent.word_tokens("मुझे गोवा जाना है।") == ["मुझे", "गोवा", "जाना", "है"], "Devanagari words kept whole",
+          agent.word_tokens("मुझे गोवा जाना है।"))
+    r0 = agent.word_tokens(R0)
+    q = agent.content_words(agent.word_tokens("Jaipur mein ghoomne ke liye best time kya hai"))
+    check(q == ["jaipur", "ghoomne", "liye", "best", "time"] and agent.own_words(q, r0) == 1,
+          "function words (mein, ke, kya, hai) left out of the echo share: 1 of 5, not 4 of 9", q)
+
+
+async def t_echo():
+    print("17. own echo: the check hears the reply's own words -> no commit, resume as a false trigger")
+    got, h = log_capture()
+    echo = agent.word_tokens("Maharaja Sawai Pratap Singh ne banwaya")   # what Sarvam hears of R0
+    fc = FakeCheck([echo, echo[:3]])
+    sp, src, msgs, b, stopped = await barge_setup(length=3.0, text=R0, check=fc, echo_match=0.6)
+    check(sp.current_text() == R0, "current_text() = the reply being played")
+    b.start(1.0)
+    keep = await drive(b, 1.3, -22)
+    check(not keep and b.counts["commits"] == 0 and b.counts["echo"] >= 1, "not committed; counted as own echo",
+          b.counts)
+    line = [l for l in got if "looks like own echo" in l]
+    check(line and "(5 of 5 words)" in line[0], "logged 'looks like own echo (N of M words)'", line)
+    check(not any(w in l.lower() for l in got for w in ("maharaja", "sawai", "pratap", "banwaya")),
+          "no word of the reply or the check in any log line")
+    await asyncio.wait_for(sp.idle(), 8)
+    check(continuity(src.played(), 150)[0] and b.counts["resumes"] == 1 and not stopped,
+          "resumed; the whole reply played; ack timers untouched")
+    agent.logger.removeHandler(h)
+    await sp.close()
+
+
+async def t_echo_then_user():
+    print("18. user speaks while the echo plays: >= 2 words outside the reply -> commit (re-check on recent speech)")
+    got, h = log_capture()
+    echo = agent.word_tokens("Maharaja Sawai Pratap Singh")
+    mixed = agent.word_tokens("Singh ne") + ["ruko", "udaipur", "batao"]   # 2 of 5 in the reply: 40 %
+    fc = FakeCheck([echo, mixed], delay=0.2)
+    sp, src, msgs, b, stopped = await barge_setup(length=4.0, text=R0, check=fc, echo_match=0.6)
+    b.start(1.0)
+    keep = await drive(b, 2.2, -22)
+    check(keep and b.counts["commits"] == 1 and fc.calls == 2, "committed on the second check", (b.counts, fc.calls))
+    check(fc.pcm_s[0] > 1.0 and fc.pcm_s[1] <= agent.BARGE_IN_ECHO_WINDOW_S + 0.01,
+          f"the re-check after an echo uses only the last {agent.BARGE_IN_ECHO_WINDOW_S} s", fc.pcm_s)
+    c2 = [l for l in got if "Sarvam check 2:" in l]
+    check(c2 and "5 words (2 of them in the reply)" in c2[0] and "commit" in c2[0], "logged with counts", c2)
+    agent.logger.removeHandler(h)
+    await sp.close()
+    print("18b. 60 % of the check's words in the reply (3 of 5) -> own echo, even with 2 other words")
+    fc = FakeCheck([agent.word_tokens("Maharaja Sawai Pratap") + ["ruko", "batao"]], delay=0.1)
+    sp, src, msgs, b, stopped = await barge_setup(length=3.0, text=R0, check=fc, max_checks=1, echo_max_checks=1,
+                                                    echo_match=0.6)
+    b.start(1.0)
+    check(not await drive(b, 0.9, -22) and b.counts["echo"] == 1, "no commit at exactly the 60 % bar", b.counts)
+    await asyncio.wait_for(sp.idle(), 8)
+    await sp.close()
+    print("18c. the user's words, no reply text known (nothing to compare) -> commit as before")
+    fc = FakeCheck([["ruko", "udaipur"]], delay=0.1)
+    sp, src, msgs, b, stopped = await barge_setup(length=3.0, text="", check=fc)
+    b.start(1.0)
+    check(await drive(b, 0.9, -22), "committed")
+    await sp.close()
+
+
+async def t_echo_off():
+    print("17z. own-echo check OFF by default; 'off' / 0 / junk never mean 'match everything'")
+    p = agent.parse_echo_match
+    check(agent.BARGE_IN_ECHO_MATCH is None or "BARGE_IN_ECHO_MATCH" in __import__("os").environ,
+          "code default: off (unless this shell sets BARGE_IN_ECHO_MATCH)", agent.BARGE_IN_ECHO_MATCH)
+    src = open("agent.py", encoding="utf-8").read()
+    check('parse_echo_match(os.getenv("BARGE_IN_ECHO_MATCH", "off"))' in src, "the code's default value is 'off'")
+    check(all(p(v) is None for v in (None, "", "off", "OFF", " 0 ", "0.0", "none", "false", "no", "abc", "-0.5",
+                                     "1.5", "nan")),
+          "off / 0 / empty / junk / outside (0, 1] -> None (check off)")
+    check(p("0.6") == 0.6 and p("1") == 1.0 and p(" 0.75 ") == 0.75, "a share in (0, 1] -> that share")
+    # 3 of 5 words are the reply's (60 %, own echo when the check is on: 18b), 2 are outside -> commit when off
+    heard = agent.word_tokens("Maharaja Sawai Pratap") + ["ruko", "batao"]
+    for label, kw in (("default", {}), ("echo_match=0", {"echo_match": 0}), ("echo_match=None", {"echo_match": None})):
+        got, h = log_capture()
+        fc = FakeCheck([heard], delay=0.1)
+        sp, src_, msgs, b, stopped = await barge_setup(length=3.0, text=R0, check=fc, max_checks=1, **kw)
+        b.start(1.0)
+        keep = await drive(b, 0.9, -22)
+        check(b.echo_match is None and keep and b.counts["commits"] == 1 and b.counts["echo"] == 0
+              and not any("own echo" in l for l in got),
+              f"{label}: off -> the 18b case commits on its 2 outside words (no 'own echo' line)", b.counts)
+        agent.logger.removeHandler(h)
+        await sp.close()
+    print("17y. check off, Sarvam hears only the reply's own words -> still no commit (0 words outside the reply)")
+    got, h = log_capture()
+    fc = FakeCheck([agent.word_tokens("Maharaja Sawai Pratap Singh ne banwaya")], delay=0.1)
+    sp, src_, msgs, b, stopped = await barge_setup(length=3.0, text=R0, check=fc, max_checks=1)
+    b.start(1.0)
+    keep = await drive(b, 0.9, -22)
+    line = [l for l in got if "Sarvam check 1:" in l]
+    check(not keep and b.counts["commits"] == 0 and line and "6 words (6 of them in the reply)" in line[0]
+          and "fewer than 2" in line[0], "not committed by the commit rule itself", line)
+    agent.logger.removeHandler(h)
+    await asyncio.wait_for(sp.idle(), 8)
+    await sp.close()
+
+
+async def t_slow_check():
+    print("19. the live log: check 2 takes 1.0 s and is still running when the resume is due -> stay silent, commit")
+    timed = []
+    got, h = log_capture(timed)
+    fc = FakeCheck([1, 3], delays=[0.25, 1.0])
+    sp, src, msgs, b, stopped = await barge_setup(length=5.0, check=fc)
+    b.start(1.0)
+    keep = await drive(b, 2.4, -22)
+    t_pause = next(t for t, l in timed if "barge-in: pause" in l)
+    t_commit = next((t for t, l in timed if "COMMIT" in l), None)
+    check(keep and t_commit is not None, "committed by check 2")
+    check(b.counts["resumes"] == 0, "never resumed (the old code resumed at 1.5 s, then cut 0.3 s later)", b.counts)
+    check(any("still running: waiting" in l for l in got), "logged: resume due, check still running, waiting")
+    pushed = [t for t, _ in src.captured if t_pause + 0.01 < t < t_commit]
+    check(not pushed, f"silent from the pause to the commit ({t_commit - t_pause:.2f} s): no frame pushed", len(pushed))
+    check(1.5 < t_commit - t_pause < 2.2, f"the commit came {t_commit - t_pause:.2f} s after the pause (check 2's end)")
+    agent.logger.removeHandler(h)
+    await sp.close()
+
+
+async def t_hung_check():
+    print("20. a check that hangs: resume after the bound (resume 1.5 s + wait at most 2.0 s)")
+    timed = []
+    got, h = log_capture(timed)
+    fc = FakeCheck([5], delays=[float("inf")])
+    sp, src, msgs, b, stopped = await barge_setup(length=5.0, check=fc, max_checks=1)
+    b.start(1.0)
+    task = asyncio.ensure_future(drive(b, 0.9, -22))
+    await wait_for(lambda: any("resume after" in l for l in got), 6)
+    t_pause = next(t for t, l in timed if "barge-in: pause" in l)
+    t_res = next(t for t, l in timed if "resume after" in l)
+    check(3.4 <= t_res - t_pause <= 3.7, f"resumed {t_res - t_pause:.2f} s after the pause (1.5 + 2.0)")
+    check(any("resuming anyway" in l for l in got), "logged: still running after 2.0 s, resuming anyway")
+    keep = await task
+    check(not keep, "the hung check never commits; the speech is ignored")
+    await asyncio.wait_for(sp.idle(), 10)
+    check(continuity(src.played(), 250)[0], "the whole reply played after the resume")
+    agent.logger.removeHandler(h)
+    for t in list(b.tasks):
+        t.cancel()
+    await sp.close()
+
+
+def t_default_off():
+    print("15. BARGE_IN defaults to 0 in the code (the speak guard path); backend/.env can turn it on")
+    import os
+    import re
+    src = open("agent.py", encoding="utf-8").read()
+    check('BARGE_IN = os.getenv("BARGE_IN", "0") == "1"' in src, "code default: BARGE_IN off unless the value is 1")
+    check("ignore=speaker.guarded" in src and "barge = BargeIn(speaker, turns.stop_acks) if BARGE_IN else None" in src,
+          "wiring: guard when barge is None; BargeIn only with BARGE_IN=1")
+    check("headphones recommended; with speakers keep BARGE_IN=0 \"\n                    \"unless browser echo cancellation is verified" in src,
+          "the barge-in ON startup line says: headphones recommended; with speakers keep BARGE_IN=0 ...")
+    env_line = [l for l in open("../.env", encoding="utf-8").read().splitlines() if re.match(r"\s*BARGE_IN\s*=", l)]         if os.path.exists("../.env") else []
+    print(f"     note: backend/.env {'sets BARGE_IN' if env_line else 'has no BARGE_IN line'}; "
+          f"this run: agent.BARGE_IN = {agent.BARGE_IN}")
+
+
 async def main():
     await t_cut_playing()
     await t_complete_stream_total()
@@ -334,6 +878,25 @@ async def main():
     await t_rest()
     await t_stop_acks()
     await t_real_source()
+    await t_pause_resume_exact()
+    await t_pause_in_drain()
+    await t_interrupt_while_paused()
+    await t_pause_edges()
+    await t_ack_pause()
+    await t_barge_commit()
+    await t_barge_resume()
+    await t_barge_quiet()
+    await t_barge_short()
+    await t_barge_cap()
+    await t_barge_recheck_and_wait()
+    await t_barge_not_speaking()
+    t_tokens()
+    await t_echo()
+    await t_echo_then_user()
+    await t_echo_off()
+    await t_slow_check()
+    await t_hung_check()
+    t_default_off()
     print("ALL PASS" if not fails else f"{fails} FAILED")
     return fails
 

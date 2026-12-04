@@ -93,6 +93,52 @@ ACK_MIN_AFTER_BRAIN_S = 0.5
 ACK_MAX_DELAY_S = 0.15
 ACK_LEAD_S = 0.06
 ACK_FADE_FRAMES = 2
+# Step 7, barge-in (BARGE_IN=1; default 0 = the speak guard above, unchanged). Speech that starts while the agent is
+# speaking (or in the guard tail) is a candidate: after BARGE_IN_PAUSE_S of speech the reply pauses; it stops for good
+# (Speaker.interrupt) only when the speech reaches BARGE_IN_COMMIT_S AND its level is at least BARGE_IN_MIN_DBFS
+# (RMS of the speech so far, dBFS; logged on every decision so the bar can be tuned per mic) AND a Sarvam check of
+# the audio so far hears at least BARGE_IN_MIN_WORDS words. Else it resumes BARGE_IN_RESUME_S after the pause, from
+# the exact played position, and the candidate's speech is ignored (as the guard does). The extra Sarvam checks are
+# capped at BARGE_IN_CHECKS_PER_MIN per session (over the cap: no check, so no commit); at most
+# BARGE_IN_MAX_CHECKS per candidate (a re-check after BARGE_IN_RECHECK_S more speech).
+BARGE_IN = os.getenv("BARGE_IN", "0") == "1"
+BARGE_IN_PAUSE_S = float(os.getenv("BARGE_IN_PAUSE_S", "0.3"))
+BARGE_IN_COMMIT_S = float(os.getenv("BARGE_IN_COMMIT_S", "0.6"))
+BARGE_IN_MIN_DBFS = float(os.getenv("BARGE_IN_MIN_DBFS", "-30"))
+BARGE_IN_MIN_WORDS = int(os.getenv("BARGE_IN_MIN_WORDS", "2"))
+BARGE_IN_RESUME_S = float(os.getenv("BARGE_IN_RESUME_S", "1.5"))
+BARGE_IN_CHECKS_PER_MIN = int(os.getenv("BARGE_IN_CHECKS_PER_MIN", "10"))
+BARGE_IN_MAX_CHECKS = 2
+BARGE_IN_RECHECK_S = 0.5
+BARGE_IN_END_WAIT_S = 2.0    # speech ended with a check still running: wait this long for it
+# Never resume while a Sarvam check is still running: wait for it, at most this long, then resume.
+BARGE_IN_CHECK_WAIT_S = float(os.getenv("BARGE_IN_CHECK_WAIT_S", "2.0"))
+# "Not Cruiser's own words": when at least this share of a check's words are words of the reply being played (or
+# paused), it is the agent hearing itself: no commit; it resumes as for a false trigger. Further checks then use
+# only the last BARGE_IN_ECHO_WINDOW_S of speech, BARGE_IN_ECHO_RECHECK_S apart, at most BARGE_IN_ECHO_MAX_CHECKS in
+# all (the user may start speaking over the echo). Words are compared in memory only, never logged.
+# OFF by default: on real Sarvam output it did not stop speaker echo (the first second of echo is mis-heard as other
+# words). "off", "0", "" or anything that is not a share in (0, 1] means off, never "match everything".
+def parse_echo_match(raw: Optional[str]) -> Optional[float]:
+    """BARGE_IN_ECHO_MATCH -> the share (0 < x <= 1) or None (the check is off)."""
+    s = (raw or "").strip().lower()
+    if s in ("", "off", "0", "none", "false", "no"):
+        return None
+    try:
+        x = float(s)
+    except ValueError:
+        logging.getLogger("cruiser-agent").warning("BARGE_IN_ECHO_MATCH is not a number: own-echo check off")
+        return None
+    if not 0 < x <= 1:
+        logging.getLogger("cruiser-agent").warning("BARGE_IN_ECHO_MATCH outside (0, 1]: own-echo check off")
+        return None
+    return x
+
+
+BARGE_IN_ECHO_MATCH = parse_echo_match(os.getenv("BARGE_IN_ECHO_MATCH", "off"))
+BARGE_IN_ECHO_WINDOW_S = 1.5
+BARGE_IN_ECHO_RECHECK_S = 1.0
+BARGE_IN_ECHO_MAX_CHECKS = 4
 # -----------------------------------------------------------------------------
 
 logger = logging.getLogger("cruiser-agent")
@@ -209,10 +255,13 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
                   stats: SessionStats, saver: UtteranceSaver,
                   on_utterance: Optional[OnUtterance] = None,
                   ignore: Optional[Callable[[], bool]] = None,
-                  activity: Optional[Callable[[], None]] = None) -> None:
+                  activity: Optional[Callable[[], None]] = None,
+                  barge: Optional["BargeIn"] = None) -> None:
     """Push mic frames through one VAD stream and act on its events.
     ignore(): True while the agent is speaking (Speaker.guarded); speech that starts then is ignored entirely.
-    activity(): called when the user's (not ignored) speech starts and ends (the idle timer)."""
+    activity(): called when the user's (not ignored) speech starts and ends (the idle timer).
+    barge (BARGE_IN=1, used instead of ignore): speech that starts while the agent speaks is a candidate; barge
+    decides (pause / commit / resume) as it goes, and at its end whether it is kept (committed) or ignored."""
     stream = vad.stream()
 
     async def pump() -> None:
@@ -230,6 +279,7 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
     rate = SAMPLE_RATE
     in_speech = False
     ignoring = False  # inside an utterance that started while the agent was speaking
+    candidate = False  # barge-in: inside an utterance that started while the agent was speaking
     offset = 0.0  # plugin speech_duration already given to earlier pieces of this utterance
 
     async def close_piece(duration: float, t: float, why: str = "", continues: bool = False) -> None:
@@ -266,10 +316,19 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
                     activity()
                 rate = ev.frames[0].sample_rate
                 buf = [f.data.tobytes() for f in ev.frames]
-                logger.info("t=%.2fs speech started", ev.timestamp)
+                candidate = barge is not None and barge.start(ev.timestamp)
+                logger.info("t=%.2fs speech started%s", ev.timestamp, " (agent speaking: barge-in candidate)"
+                            if candidate else "")
 
             elif ev.type == VADEventType.INFERENCE_DONE and ev.speaking and in_speech:
                 buf.extend(f.data.tobytes() for f in ev.frames)
+                if candidate:
+                    # speech_duration keeps growing through a trailing silence (until min_silence ends the turn);
+                    # the rules use the speech itself.
+                    silence = getattr(ev, "raw_accumulated_silence", 0.0) or 0.0
+                    barge.progress(max(0.0, ev.speech_duration - silence), buf, rate, silence)
+                    if not barge.committed():
+                        continue   # an undecided candidate is never split into pieces
                 if ev.speech_duration - offset >= MAX_SPEECH_S:
                     await close_piece(ev.speech_duration - offset, ev.timestamp, " (max length)", continues=True)
                     offset, buf = ev.speech_duration, []
@@ -279,6 +338,14 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
                 in_speech = stats.speaking = False
                 if activity:
                     activity()
+                if candidate:
+                    candidate = False
+                    if not await barge.end(ev.speech_duration, buf, rate, ev.silence_duration):
+                        stats.ignored += 1
+                        logger.info("t=%.2fs ignored speech ended (%.2f s, barge-in not committed)", ev.timestamp,
+                                    ev.speech_duration)
+                        buf = []
+                        continue
                 # Filter on the whole spoken stretch, so the tail of a split utterance is kept.
                 if ev.speech_duration < MIN_UTTERANCE_S:
                     stats.dropped += 1
@@ -600,6 +667,7 @@ class _Ack:
     """A cached acknowledgement in the Speaker's queue: ready PCM, no TTS call."""
     pcm: bytes
     rate: int
+    text: Optional[str] = None   # what it says (barge-in's own-words check)
 
 
 def _faded(frame: rtc.AudioFrame, index: int, count: int) -> rtc.AudioFrame:
@@ -652,6 +720,8 @@ class Speaker:
                  guard: bool = SPEAK_GUARD, tail_s: float = SPEAK_GUARD_TAIL_S,
                  streaming: Optional[bool] = None, open_stream: Optional[Callable] = None):
         self.source, self.publish, self.stats, self.synth = source, publish, stats, synth
+        self._texts: Dict[int, str] = {}   # id(queue item) -> the reply text (own-words check; memory only)
+        self._last_text: Optional[str] = None
         self.guard, self.tail_s = guard, tail_s
         self.streaming = tts_live.stream_enabled() if streaming is None else streaming
         self.open_stream = open_stream or tts_live.SpeechStream   # (text, language, http session) -> stream
@@ -665,7 +735,11 @@ class Speaker:
         self._started: set = set()      # streams started and not yet finished playing (or dropped)
         self._stream_tasks: set = set()
         self._current: Optional[asyncio.Task] = None   # the item being played (interrupt() cancels it)
-        self._now: Optional[Dict] = None               # its rid, kind, samples captured, sample rate, end sent
+        self._now: Optional[Dict] = None               # its rid, kind, PCM, cursor, sample rate, end sent
+        self.paused = False                            # barge-in: playback held (pause() / resume())
+        self._resumed = asyncio.Event()                # set = not paused
+        self._resumed.set()
+        self.pauses = 0                                # pause() calls that held something
         self._reply_ready: Optional[Callable[[], bool]] = None   # the newest reply: is its first audio ready?
         self._task = asyncio.create_task(self._run())
 
@@ -709,23 +783,31 @@ class Speaker:
             self._waiting.append(stream)
             self._reply_ready = lambda: (getattr(stream, "first_ms", None) is not None
                                          or getattr(stream, "total_ms", None) is not None)
+            self._texts[id(stream)] = text
             self._queue.put_nowait((rid, ended, stream))
             self._start_streams()
             return
         tts = asyncio.ensure_future(asyncio.to_thread(self.synth, text, language))
         self.pending += 1
         self._reply_ready = tts.done
+        self._texts[id(tts)] = text
         self._queue.put_nowait((rid, ended, tts))
 
-    def ack(self, rid: str, pcm: bytes, rate: int, ended: float) -> bool:
+    def ack(self, rid: str, pcm: bytes, rate: int, ended: float, text: Optional[str] = None) -> bool:
         """Queues a cached acknowledgement (bytes, no TTS) if nothing is playing or queued. The reply queued after it
         plays only once it ends (never mixed); see _play_ack for how short that wait is kept."""
         if self.closed or not pcm or self.busy():
             return False
         self._reply_ready = None
         self.pending += 1
-        self._queue.put_nowait((rid, ended, _Ack(pcm, rate)))
+        self._queue.put_nowait((rid, ended, _Ack(pcm, rate, text)))
         return True
+
+    def current_text(self) -> Optional[str]:
+        """The text of what is playing (or paused) now; in the guard tail, of what just played. Memory only."""
+        if self._now is not None:
+            return self._now.get("text")
+        return self._last_text if time.perf_counter() < self.guard_until else None
 
     async def idle(self) -> None:
         """Waits until every queued reply has been spoken (tests, shutdown)."""
@@ -748,8 +830,9 @@ class Speaker:
     async def _run(self) -> None:
         while True:
             rid, ended, tts = await self._queue.get()
-            self._now = {"rid": rid, "item": tts, "ack": isinstance(tts, _Ack), "samples": 0, "rate": 0,
-                         "end_sent": False}
+            text = tts.text if isinstance(tts, _Ack) else self._texts.pop(id(tts), None)
+            self._now = {"rid": rid, "item": tts, "ack": isinstance(tts, _Ack), "pcm": bytearray(), "cursor": 0,
+                         "frame": 0, "rate": 0, "end_sent": False, "text": text}
             sub = asyncio.create_task(self._play_item(rid, ended, tts))
             self._current = sub
             try:
@@ -760,15 +843,99 @@ class Speaker:
                 sub.cancel()
                 raise
             finally:
+                self._last_text = text
                 self._current, self._now = None, None
                 self.pending -= 1
                 self._queue.task_done()
 
-    def _captured(self, frame) -> None:
-        """Counts the samples of the item playing now pushed to the track (interrupt() derives played_ms)."""
-        if self._now is not None:
-            self._now["samples"] += frame.samples_per_channel
-            self._now["rate"] = frame.sample_rate
+    async def _push(self, frame) -> None:
+        """Every frame of the item playing goes through here: kept in its PCM (so a resume can push again from the
+        exact played position), then pushed by _flush (which holds while paused)."""
+        now = self._now
+        if now is None:   # not an item of the queue (never happens in the agent); push as is
+            await self.source.capture_frame(frame)
+            return
+        now["pcm"] += bytes(frame.data)
+        now["rate"], now["frame"] = frame.sample_rate, frame.samples_per_channel
+        await self._flush()
+
+    async def _flush(self) -> None:
+        """Pushes the item's PCM from the cursor to its end, frame by frame; waits while paused. The cursor moves
+        before each capture (as the source's own queued_duration does), so played = cursor - queued."""
+        now = self._now
+        while True:
+            await self._resumed.wait()
+            if now is None or self.closed:
+                return
+            n = now["frame"]
+            start = now["cursor"] * 2
+            if start >= len(now["pcm"]) or not n:
+                return
+            chunk = bytes(now["pcm"][start:start + n * 2])
+            if len(chunk) < n * 2:
+                chunk += b"\0" * (n * 2 - len(chunk))
+            now["cursor"] += n
+            pauses = self.pauses
+            await self.source.capture_frame(rtc.AudioFrame(chunk, now["rate"], 1, n))
+            if self.pauses != pauses and self.paused:
+                # This capture was waiting for room in the queue when pause() emptied it, so it went into the empty
+                # queue: drop it (it is not counted as played; the resume pushes it again in its place).
+                try:
+                    self.source.clear_queue()
+                except Exception:
+                    pass
+
+    async def _drain(self) -> None:
+        """wait_for_playout(), but a pause in between (clear_queue releases the wait) waits for resume() and pushes
+        the unplayed part again, so the item only ends once all of it has really played."""
+        while True:
+            await self._flush()
+            await self.source.wait_for_playout()
+            now = self._now
+            if self.closed or not self.paused and (now is None or now["cursor"] * 2 >= len(now["pcm"])):
+                return
+
+    def _played_samples(self, queued: float) -> Optional[int]:
+        now = self._now
+        if now is None or not now["rate"]:
+            return None
+        return max(0, now["cursor"] - int(round(queued * now["rate"])))
+
+    def pause(self) -> Optional[Dict]:
+        """Barge-in, step 1: hold playback now (the track's queue is emptied) and move the cursor back to what has
+        really played (rounded down to a 20 ms frame: a resume may repeat up to 20 ms, never skips). Returns
+        {rid, played_ms, queued_ms}, or None when nothing is playing (or already paused)."""
+        if self.closed or self.paused or not self.playing or self._now is None:
+            return None
+        now = self._now
+        queued = getattr(self.source, "queued_duration", 0.0)
+        played = self._played_samples(queued)
+        self.paused = True
+        self._resumed.clear()
+        try:
+            self.source.clear_queue()
+        except Exception:
+            pass
+        if played is not None and now["frame"]:
+            now["cursor"] = played - played % now["frame"]
+        self.pauses += 1
+        return {"rid": now["rid"], "ack": now["ack"],
+                "played_ms": int(now["cursor"] * 1000 / now["rate"]) if now["rate"] else 0,
+                "queued_ms": int(queued * 1000)}
+
+    def resume(self) -> Optional[Dict]:
+        """Barge-in, not committed: play on from the cursor (the exact played position). None if not paused."""
+        if not self.paused:
+            return None
+        self.paused = False
+        self._resumed.set()
+        now = self._now
+        return {"rid": now["rid"] if now else None,
+                "from_ms": int(now["cursor"] * 1000 / now["rate"]) if now and now["rate"] else 0}
+
+    def speaking_or_tail(self) -> bool:
+        """Playing (or paused), or within tail_s after playout: a barge-in candidate starts here (guard flag aside)."""
+        return self.playing or time.perf_counter() < self.guard_until
 
     def _end_sent(self) -> None:
         if self._now is not None:
@@ -803,8 +970,9 @@ class Speaker:
             pass
         stop_ms = (time.perf_counter() - t0) * 1000
         played_ms = total_ms = None
-        if now is not None and now["rate"]:
-            played_ms = max(0, int(now["samples"] * 1000 / now["rate"] - queued * 1000))
+        played = self._played_samples(queued)
+        if played is not None:
+            played_ms = int(played * 1000 / now["rate"])
         if now is not None:
             total = self._total_samples(now["item"])
             rate = now["rate"] or getattr(now["item"], "sample_rate", 0)
@@ -821,6 +989,7 @@ class Speaker:
             except asyncio.QueueEmpty:
                 break
             self._started.discard(item)
+            self._texts.pop(id(item), None)
             if isinstance(item, asyncio.Future):
                 item.cancel()
             if not isinstance(item, _Ack):
@@ -830,6 +999,8 @@ class Speaker:
         live = cur is not None and not cur.done()
         if live:
             cur.cancel()
+        self.paused = False
+        self._resumed.set()
         self._reply_ready = None
         self.playing = False
         await asyncio.gather(*([cur] if live else []), *tasks, return_exceptions=True)
@@ -837,8 +1008,9 @@ class Speaker:
         self.guard_until = 0.0   # after the cut item's own finally (which sets a tail): the user is speaking
         cut = now is not None and live and not now["ack"] and not now["end_sent"]
         for rid, played in ([(now["rid"], played_ms)] if cut else []) + [(r, 0) for r in dropped]:
+            mine = rid == (now or {}).get("rid") and cut
             await self._send({"type": "reply_audio_done", "id": rid, "interrupted": True, "played_ms": played or 0,
-                              "total_ms": total_ms if rid == (now or {}).get("rid") else None}, rid)
+                              "total_ms": total_ms if mine else None}, rid)
         if not live and not dropped and not tasks:
             return None
         result = {"rid": now["rid"] if now else None, "ack": bool(now and now["ack"]), "played_ms": played_ms,
@@ -873,13 +1045,12 @@ class Speaker:
                     left = (len(frames) - i) * frame_s + getattr(self.source, "queued_duration", 0.0)
                     if left > ACK_MAX_DELAY_S:
                         for j, tail in enumerate(frames[i:i + ACK_FADE_FRAMES]):
-                            await self.source.capture_frame(_faded(tail, j, ACK_FADE_FRAMES))
+                            await self._push(_faded(tail, j, ACK_FADE_FRAMES))
                         if i == 0:
                             self.stats.ack_after_s.append(time.perf_counter() - ended)
                         cut = True
                         break
-                await self.source.capture_frame(frame)
-                self._captured(frame)
+                await self._push(frame)
                 if i == 0:
                     self.stats.ack_after_s.append(time.perf_counter() - ended)
                 while getattr(self.source, "queued_duration", 0.0) > ACK_LEAD_S and not self.closed:
@@ -890,7 +1061,7 @@ class Speaker:
                 check_ready()
             if self.closed:
                 return
-            await self.source.wait_for_playout()
+            await self._drain()
             done = time.perf_counter()
             check_ready()
             delay_ms = int(max(0.0, done - ready_at) * 1000) if ready_at is not None else 0
@@ -924,8 +1095,7 @@ class Speaker:
             for frame in pcm_frames(speech.pcm, speech.sample_rate):
                 if self.closed:
                     break
-                await self.source.capture_frame(frame)
-                self._captured(frame)
+                await self._push(frame)
                 if first:
                     first = False
                     after = time.perf_counter() - ended
@@ -933,7 +1103,7 @@ class Speaker:
                     logger.info("%s tts %.2f s (%.2f s of audio) | speech ended -> first audio %.2f s", rid,
                                 speech.tts_ms / 1000, len(speech.pcm) / 2 / speech.sample_rate, after)
             if not self.closed:
-                await self.source.wait_for_playout()
+                await self._drain()
                 self._end_sent()
                 await self._send({"type": "reply_audio_done", "id": rid}, rid)   # the page: back to "listening"
         finally:
@@ -974,11 +1144,13 @@ class Speaker:
             chunks = stream.chunks().__aiter__()
             while not self.closed:
                 queued, waited_from = getattr(self.source, "queued_duration", 0.0), time.perf_counter()
+                pauses = self.pauses
                 try:
                     chunk = await chunks.__anext__()
                 except StopAsyncIteration:
                     break
-                if after is not None and time.perf_counter() - waited_from > queued + self.GAP_SLACK_S:
+                if (after is not None and pauses == self.pauses and not self.paused
+                        and time.perf_counter() - waited_from > queued + self.GAP_SLACK_S):
                     gaps += 1   # the track ran dry before this chunk came
                 data = rest + chunk
                 full = len(data) - len(data) % step
@@ -986,18 +1158,16 @@ class Speaker:
                 for frame in pcm_frames(data[:full], rate):
                     if self.closed:
                         break
-                    await self.source.capture_frame(frame)
-                    self._captured(frame)
+                    await self._push(frame)
                     if after is None:
                         after = time.perf_counter() - ended
                         self.stats.first_audio_after_s.append(after)
             if rest and not self.closed:
                 for frame in pcm_frames(rest, rate):   # the last frame, padded with silence
-                    await self.source.capture_frame(frame)
-                    self._captured(frame)
+                    await self._push(frame)
             if self.closed:
                 return
-            await self.source.wait_for_playout()
+            await self._drain()
             self.stats.tts_total_s.append((stream.total_ms or 0) / 1000)
             self.stats.tts_gaps += gaps
             if stream.broken:   # played what arrived; never replayed
@@ -1019,6 +1189,8 @@ class Speaker:
         start a queued one, close the HTTP session. Safe to call twice."""
         self.closed = True
         self.playing = False
+        self.paused = False
+        self._resumed.set()
         try:
             self.source.clear_queue()
         except Exception:
@@ -1036,6 +1208,290 @@ class Speaker:
         if self._http is not None:
             http, self._http = self._http, None
             await http.close()
+
+
+def speech_dbfs(pcm: bytes, rate: int, seconds: float, skip_end_s: float = 0.0) -> float:
+    """RMS level, in dBFS, of the `seconds` of 16-bit mono PCM that end skip_end_s before its end (the speech: not
+    the VAD's prefix padding before it, nor a trailing silence after it)."""
+    import numpy as np
+    a = np.frombuffer(pcm, dtype=np.int16)
+    end = len(a) - int(skip_end_s * rate)
+    a = a[max(0, end - max(1, int(seconds * rate))):max(0, end)].astype(np.float64)
+    if not len(a):
+        return -120.0
+    rms = float(np.sqrt(np.mean(a * a)))
+    return 20 * np.log10(rms / 32768) if rms > 0 else -120.0
+
+
+def count_words(text: str) -> int:
+    return sum(1 for w in (text or "").split() if any(c.isalpha() for c in w))
+
+
+def word_tokens(text: str) -> List[str]:
+    """Lower-case words (letters / digits of any script; punctuation dropped), only those with a letter."""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", text or "").lower()
+    words, cur = [], []
+    for ch in t + " ":
+        if unicodedata.category(ch)[0] in "LMN":   # letters, marks (Devanagari / Bengali vowel signs), digits
+            cur.append(ch)
+        elif cur:
+            words.append("".join(cur))
+            cur = []
+    return [w for w in words if any(ch.isalpha() for ch in w)]
+
+
+# Function words left out of the own-echo share: a user's real request about the reply ("jaipur mein ke ...", "hawa
+# mahal tha") shares these with any Hinglish reply, which made real interruptions look like echo.
+ECHO_STOPWORDS = frozenset("""
+a an the is are was were be been am to of in on at for from by with and or but if so it this that these those
+i you he she we they me my your our his her its their do does did not no yes ok okay
+ka ke ki ko ne se me mein main par pe hai hain tha thi the ho hoga hogi hua hui aur ya bhi to toh hi
+yeh ye woh wo vo is us in un jo kya kaise kab kahan kyun kaun nahi nahin na haan han ji hum aap tum
+""".split())
+
+
+def content_words(tokens: List[str]) -> List[str]:
+    return [w for w in tokens if w not in ECHO_STOPWORDS]
+
+
+def own_words(heard: List[str], reply: List[str]) -> int:
+    """How many of the heard words are words of the reply: equal, or (4+ letters) a close spelling of one (STT
+    spells names differently: "banjaara" / "banjara")."""
+    from difflib import SequenceMatcher
+    vocab = set(reply)
+    n = 0
+    for w in heard:
+        if w in vocab or (len(w) >= 4 and any(len(r) >= 4 and SequenceMatcher(None, w, r).ratio() >= 0.8
+                                              for r in vocab)):
+            n += 1
+    return n
+
+
+async def sarvam_word_check(pcm: bytes) -> Tuple[Optional[List[str]], str]:
+    """The barge-in check: Sarvam STT (the same call as an utterance's) on the speech so far -> (its word tokens,
+    "") or (None, error code). The tokens stay in memory (counted and compared, never logged)."""
+    try:
+        out = await asyncio.to_thread(stt_compare.sarvam_stt, pcm)
+        return word_tokens(out.get("text") or ""), ""
+    except Exception as err:
+        return None, (getattr(err, "code", None) or str(err) or type(err).__name__)[:40]
+
+
+class BargeIn:
+    """Step 7, BARGE_IN=1: decides about speech that starts while the agent speaks (run_vad calls start / progress /
+    end). One candidate at a time (the VAD has one utterance at a time). Logs every decision with its level (dBFS)
+    and the Sarvam checks with their count in the last minute. Never logs words."""
+
+    def __init__(self, speaker: "Speaker", stop_acks: Callable[[], int],
+                 check: Callable[[bytes], Awaitable[Tuple[Optional[List[str]], str]]] = sarvam_word_check,
+                 pause_s: float = BARGE_IN_PAUSE_S, commit_s: float = BARGE_IN_COMMIT_S,
+                 min_dbfs: float = BARGE_IN_MIN_DBFS, min_words: int = BARGE_IN_MIN_WORDS,
+                 resume_s: float = BARGE_IN_RESUME_S, checks_per_min: int = BARGE_IN_CHECKS_PER_MIN,
+                 max_checks: int = BARGE_IN_MAX_CHECKS, recheck_s: float = BARGE_IN_RECHECK_S,
+                 check_wait_s: float = BARGE_IN_CHECK_WAIT_S, echo_match: Optional[float] = BARGE_IN_ECHO_MATCH,
+                 echo_window_s: float = BARGE_IN_ECHO_WINDOW_S, echo_recheck_s: float = BARGE_IN_ECHO_RECHECK_S,
+                 echo_max_checks: int = BARGE_IN_ECHO_MAX_CHECKS,
+                 now: Callable[[], float] = time.perf_counter):
+        self.speaker, self.stop_acks, self.check = speaker, stop_acks, check
+        self.pause_s, self.commit_s, self.min_dbfs, self.min_words = pause_s, commit_s, min_dbfs, min_words
+        self.resume_s, self.checks_per_min, self.max_checks, self.recheck_s = resume_s, checks_per_min, max_checks, recheck_s
+        # None, 0 or a share outside (0, 1] = the own-echo check is off (never "everything is echo")
+        echo_match = echo_match if echo_match is not None and 0 < echo_match <= 1 else None
+        self.check_wait_s, self.echo_match, self.echo_window_s = check_wait_s, echo_match, echo_window_s
+        self.echo_recheck_s, self.echo_max_checks = echo_recheck_s, echo_max_checks
+        self.now = now
+        self.check_times: deque = deque()   # when each Sarvam check started (the per-minute cap)
+        self.c: Optional[Dict] = None        # the current candidate
+        self.tasks: set = set()
+        self.counts = {"candidates": 0, "pauses": 0, "commits": 0, "resumes": 0, "ignored": 0, "checks": 0,
+                       "capped": 0, "below_bar": 0, "echo": 0, "resume_waits": 0}
+
+    def _spawn(self, coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return task
+
+    def committed(self) -> bool:
+        return bool(self.c and self.c["committed"])
+
+    def start(self, t: float) -> bool:
+        """Speech started (VAD time t). True = a candidate (the agent is speaking or just stopped)."""
+        if not self.speaker.speaking_or_tail():
+            self.c = None
+            return False
+        self.counts["candidates"] += 1
+        self.c = {"t": t, "paused": False, "committed": False, "checks": 0, "last_check_s": 0.0, "task": None,
+                  "level": None, "words": None, "pause_info": None, "playing": self.speaker.playing, "echo": 0}
+        return True
+
+    def _checks_last_min(self) -> int:
+        cutoff = self.now() - 60.0
+        while self.check_times and self.check_times[0] < cutoff:
+            self.check_times.popleft()
+        return len(self.check_times)
+
+    def progress(self, speech_s: float, buf: List[bytes], rate: int, silence_s: float = 0.0) -> None:
+        """Each VAD window while the candidate speaks: speech_s = speech so far (without a trailing silence of
+        silence_s). Never blocks (checks and resumes are tasks)."""
+        c = self.c
+        if c is None or c["committed"]:
+            return
+        if not c["paused"] and speech_s >= self.pause_s:
+            c["paused"] = True
+            pcm = b"".join(buf)
+            level = speech_dbfs(pcm, rate, speech_s, silence_s)
+            info = self.speaker.pause()
+            if info is not None:
+                self.counts["pauses"] += 1
+                c["pause_info"] = info
+                logger.info("barge-in: pause at speech %.2f s, level %.1f dBFS (bar %.1f) | %s%s played %d ms",
+                            speech_s, level, self.min_dbfs, info["rid"], " (ack)" if info["ack"] else "",
+                            info["played_ms"])
+                self._spawn(self._resume_later(c))
+            else:
+                logger.info("barge-in: speech %.2f s, level %.1f dBFS: nothing playing to pause", speech_s, level)
+        if c["echo"]:   # the last check heard the agent itself: slower re-checks on the latest speech only
+            due = c["checks"] < self.echo_max_checks and speech_s >= c["last_check_s"] + self.echo_recheck_s
+        else:
+            due = (c["checks"] == 0 and speech_s >= self.commit_s) or (
+                0 < c["checks"] < self.max_checks and speech_s >= c["last_check_s"] + self.recheck_s)
+        if not due or c["task"] is not None:
+            return
+        pcm = b"".join(buf)
+        level = speech_dbfs(pcm, rate, speech_s, silence_s)
+        c["level"] = level
+        if level < self.min_dbfs:
+            if c["checks"] == 0 and not c.get("below_logged"):
+                c["below_logged"] = True
+                self.counts["below_bar"] += 1
+                logger.info("barge-in: speech %.2f s, level %.1f dBFS below the bar %.1f: no check", speech_s, level,
+                            self.min_dbfs)
+            return
+        if self._checks_last_min() >= self.checks_per_min:
+            c["checks"] = max(self.max_checks, self.echo_max_checks)   # no more tries for this candidate
+            self.counts["capped"] += 1
+            logger.info("barge-in: speech %.2f s, level %.1f dBFS: Sarvam check skipped (cap %d a minute reached)",
+                        speech_s, level, self.checks_per_min)
+            return
+        if c["echo"]:
+            end = len(pcm) - int(silence_s * rate) * 2
+            pcm = pcm[max(0, end - int(self.echo_window_s * rate) * 2):max(0, end)]
+        c["checks"] += 1
+        c["last_check_s"] = speech_s
+        self.check_times.append(self.now())
+        self.counts["checks"] += 1
+        c["task"] = self._spawn(self._check(c, pcm, speech_s, level))
+
+    async def _check(self, c: Dict, pcm: bytes, speech_s: float, level: float) -> None:
+        started = self.now()
+        try:
+            tokens, error = await self.check(pcm)
+        finally:
+            c["task"] = None
+        ms = int((self.now() - started) * 1000)
+        n = self._checks_last_min()
+        if tokens is None:
+            logger.info("barge-in: Sarvam check %d failed (%s) after %d ms | %d checks in the last minute (cap %d)",
+                        c["checks"], error, ms, n, self.checks_per_min)
+            return
+        words = len(tokens)
+        reply = self.speaker.current_text()
+        reply_tokens = word_tokens(reply) if reply else []
+        mine = own_words(tokens, reply_tokens) if reply_tokens and tokens else 0
+        outside = words - mine
+        c["words"] = words
+        # The echo share counts content words only (ECHO_STOPWORDS left out of both sides). Off: echo_match is None.
+        heard_c = content_words(tokens) if self.echo_match is not None else []
+        mine_c = own_words(heard_c, reply_tokens) if reply_tokens and heard_c else 0
+        if heard_c and mine_c / len(heard_c) >= self.echo_match:
+            c["echo"] += 1
+            self.counts["echo"] += 1
+            logger.info("barge-in: Sarvam check %d: looks like own echo (%d of %d words) in %d ms (speech %.2f s, "
+                        "level %.1f dBFS) -> no commit | %d checks in the last minute (cap %d)", c["checks"], mine_c,
+                        len(heard_c), ms, speech_s, level, n, self.checks_per_min)
+            return
+        c["echo"] = 0
+        ok = outside >= self.min_words
+        logger.info("barge-in: Sarvam check %d: %d words (%d of them in the reply) in %d ms (speech %.2f s, level "
+                    "%.1f dBFS) -> %s | %d checks in the last minute (cap %d)", c["checks"], words, mine, ms, speech_s,
+                    level, "commit" if ok else f"fewer than {self.min_words} of the user's", n, self.checks_per_min)
+        if ok and not c["committed"] and self.c is c:
+            await self._commit(c, speech_s, level, outside)
+
+    async def _commit(self, c: Dict, speech_s: float, level: float, words: int) -> None:
+        c["committed"] = True
+        self.counts["commits"] += 1
+        acks = self.stop_acks()
+        result = await self.speaker.interrupt()
+        logger.info("barge-in: COMMIT (speech %.2f s, level %.1f dBFS, bar %.1f, %d words) | %s | ack timers stopped "
+                    "%d", speech_s, level, self.min_dbfs, words,
+                    (f"{result['rid']}{' (ack)' if result['ack'] else ''} stopped: played {result['played_ms']} of "
+                     f"{result['total_ms']} ms, {len(result['dropped'])} queued dropped, stopped in "
+                     f"{result['done_ms']:.1f} ms") if result else "nothing was playing", acks)
+
+    async def _resume_later(self, c: Dict) -> None:
+        await asyncio.sleep(self.resume_s)
+        # Never resume while a check is running (it may commit a moment later): wait for it, at most check_wait_s
+        # in all (a hung check), then resume.
+        deadline = self.now() + self.check_wait_s
+        waited = False
+        while not c["committed"] and c["task"] is not None and not c["task"].done() and self.now() < deadline:
+            if not waited:
+                waited = True
+                self.counts["resume_waits"] += 1
+                logger.info("barge-in: resume due, Sarvam check %d still running: waiting (at most %.1f s)",
+                            c["checks"], self.check_wait_s)
+            try:
+                await asyncio.wait_for(asyncio.shield(c["task"]), max(0.0, deadline - self.now()))
+            except (asyncio.TimeoutError, Exception):
+                pass
+        if c["committed"]:
+            return
+        if waited and c["task"] is not None and not c["task"].done():
+            logger.info("barge-in: Sarvam check %d still running after %.1f s: resuming anyway", c["checks"],
+                        self.check_wait_s)
+        info = self.speaker.resume()
+        if info is not None:
+            self.counts["resumes"] += 1
+            level = "-" if c["level"] is None else f"{c['level']:.1f} dBFS"
+            logger.info("barge-in: resume after %.1f s (not committed: level %s, bar %.1f, words %s, checks %d) | %s "
+                        "from %d ms", self.resume_s, level, self.min_dbfs,
+                        "-" if c["words"] is None else c["words"], c["checks"], info["rid"], info["from_ms"])
+
+    async def end(self, speech_s: float, buf: List[bytes], rate: int, silence_s: float = 0.0) -> bool:
+        """The candidate's speech ended: True = keep it (committed; it goes to STT and the brain as usual)."""
+        c = self.c
+        if c is None:
+            return True
+        task = c["task"]
+        if task is not None and not c["committed"]:
+            try:
+                await asyncio.wait_for(asyncio.shield(task), BARGE_IN_END_WAIT_S)
+            except (asyncio.TimeoutError, Exception):
+                pass
+        self.c = None
+        if c["committed"]:
+            return True
+        self.counts["ignored"] += 1
+        level = speech_dbfs(b"".join(buf), rate, speech_s, silence_s) if buf else -120.0
+        logger.info("barge-in: not committed, speech ignored (speech %.2f s, level %.1f dBFS, bar %.1f, words %s, "
+                    "checks %d)%s", speech_s, level, self.min_dbfs, "-" if c["words"] is None else c["words"],
+                    c["checks"], "" if c["paused"] else " | never paused")
+        return False
+
+    def summary(self) -> str:
+        k = self.counts
+        return (f"barge-in: {k['candidates']} candidates, {k['pauses']} paused, {k['commits']} committed, "
+                f"{k['resumes']} resumed ({k['resume_waits']} waited for a check), {k['ignored']} ignored | Sarvam "
+                f"checks {k['checks']} ({k['echo']} own echo, {k['capped']} capped, {k['below_bar']} below the bar "
+                f"{self.min_dbfs:.1f} dBFS)")
+
+    async def close(self) -> None:
+        for task in list(self.tasks):
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
 
 
 class SessionLimits:
@@ -1178,16 +1634,27 @@ async def entrypoint(ctx: JobContext):
 
     # Cached acknowledgements (acks.py): files only, read once per session; a missing one = no ack in that language.
     ack_audio = acks.load(source.sample_rate) if ACK_AFTER_S > 0 else {}
+    ack_texts = acks.texts()   # what each ack says (barge-in's own-words check)
 
     def play_ack(rid: str, lang: str, ended: float) -> bool:
         pcm = ack_audio.get(lang) or ack_audio.get("hi")
-        return bool(pcm) and speaker.ack(rid, pcm, source.sample_rate, ended)
+        text = (ack_texts.get(lang if lang in ack_audio else "hi") or ("", ""))[1]
+        return bool(pcm) and speaker.ack(rid, pcm, source.sample_rate, ended, text)
 
     turns = BrainTurns(call_brain, publish, stats, user_id, trip_id, conversation_id=room_name, speak=speaker.say,
                        context=page.snapshot, on_error=on_brain_error, ack=play_ack if ack_audio else None)
     logger.info("ack after %.1f s from end of speech (default %.1f; min %.1f s after the brain call starts): %s | "
                 "VAD min silence %.2f s", ACK_AFTER_S, ACK_AFTER_DEFAULT_S, ACK_MIN_AFTER_BRAIN_S,
                 ", ".join(sorted(ack_audio)) or "off", MIN_SILENCE_S)
+    barge = BargeIn(speaker, turns.stop_acks) if BARGE_IN else None
+    if barge is not None:
+        logger.info("barge-in ON: pause at %.2f s of speech; commit at %.2f s if level >= %.1f dBFS and Sarvam hears "
+                    ">= %d words; else resume after %.1f s (waits at most %.1f s for a running check) | checks capped "
+                    "at %d a minute | own-echo check %s | headphones recommended; with speakers keep BARGE_IN=0 "
+                    "unless browser echo cancellation is verified", BARGE_IN_PAUSE_S, BARGE_IN_COMMIT_S,
+                    BARGE_IN_MIN_DBFS, BARGE_IN_MIN_WORDS, BARGE_IN_RESUME_S, BARGE_IN_CHECK_WAIT_S,
+                    BARGE_IN_CHECKS_PER_MIN,
+                    f"at {BARGE_IN_ECHO_MATCH:.0%}" if BARGE_IN_ECHO_MATCH is not None else "off")
     controls: set[asyncio.Task] = set()
     limits = SessionLimits(busy=lambda: stats.speaking or turns.busy() or speaker.busy() or bool(controls))
     data_rate = DataRate()
@@ -1252,8 +1719,11 @@ async def entrypoint(ctx: JobContext):
             return
         started.add(track.sid)
         logger.info("listening to a mic track (debug wav %s)", "on" if DEBUG_WAV else "off")
-        spawn(run_vad(mic_frames(track), vad, stats, saver, on_utterance, ignore=speaker.guarded,
-                      activity=limits.touch))
+        if barge is not None:   # BARGE_IN=1: speech while speaking is decided by the barge-in rules
+            spawn(run_vad(mic_frames(track), vad, stats, saver, on_utterance, activity=limits.touch, barge=barge))
+        else:                   # default: the speak guard, unchanged
+            spawn(run_vad(mic_frames(track), vad, stats, saver, on_utterance, ignore=speaker.guarded,
+                          activity=limits.touch))
 
     def on_participant_left(_p: rtc.RemoteParticipant) -> None:
         if not ctx.room.remote_participants:
@@ -1265,6 +1735,8 @@ async def entrypoint(ctx: JobContext):
         # does when its socket closes. LiveKit allows ~10 s for all of this.
         turns.closed = True
         ending["reason"] = ending["reason"] or "user left"   # stops watch_limits
+        if barge is not None:
+            await barge.close()
         await speaker.close()  # nobody is listening any more: stop now, before waiting (open TTS streams cancelled)
         pending = set(stt_tasks) | set(turns.tasks) | set(controls)
         if pending:  # transcriptions still in flight finish, so they count (and their .txt is saved)
@@ -1280,6 +1752,8 @@ async def entrypoint(ctx: JobContext):
         logger.info("session %s stt: %s", room_name, stats.stt_summary())
         logger.info("session %s brain: %s", room_name, stats.brain_summary())
         logger.info("session %s chain: %s", room_name, stats.chain_summary())
+        if barge is not None:
+            logger.info("session %s %s", room_name, barge.summary())
 
     ctx.add_shutdown_callback(log_summary)
     spawn(speaker.warm())   # streaming: the Sarvam connection opens while the room connects (nothing billed)
