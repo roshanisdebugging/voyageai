@@ -17,8 +17,9 @@ import { planCardOf } from './planCard';
 import { BookingOfferCard } from '../../features/booking/BookingOfferCard';
 import { useAppSelector } from '../../store/hooks';
 import { selectTripDetail } from '../../store/reducers/tripDetailsSlice';
-import { DESKTOP_QUERY, WIDE_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
-import { ItinerarySkeleton } from './ItinerarySkeleton';
+import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
+import { ItineraryDesktop } from './desktop/ItineraryDesktop';
+import { NoTrip } from './desktop/ItineraryStates';
 
 const aiActionClassName =
   'flex min-h-11 items-center gap-1.5 rounded-full border border-[#355F58]/30 bg-[#E8F0EE] px-3 py-1.5 text-xs font-bold text-(--color-primary) press-scale hover:bg-[#D4E4E0] max-sm:px-3.5 dark:border-emerald-800 dark:bg-[#12332B] dark:hover:bg-[#194437]';
@@ -30,7 +31,6 @@ export const ItineraryView: React.FC = () => {
   const detail = useAppSelector(s => selectTripDetail(s, currentTrip?.id));
   const loadError = detail?.loadError;
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
-  const isWide = useMediaQuery(WIDE_QUERY);
   // "Not now" on the booking card: kept here because the card changes column when the window is resized.
   const [bookingDismissedFor, setBookingDismissedFor] = useState<string | null>(null);
   const [isRetrying, setIsRetrying] = useState(false);
@@ -275,6 +275,7 @@ export const ItineraryView: React.FC = () => {
 
   // No ongoing or upcoming trip: past trips never open by themselves.
   if (!currentTrip) {
+    if (isDesktop) return <NoTrip loading={isTripsLoading} pastCount={trips.filter(t => isPastTrip(t)).length} />;
     if (isTripsLoading) {
       return (
         <div className="max-w-xl mx-auto py-16 flex items-center justify-center text-[var(--color-text-secondary)] text-sm font-medium gap-2">
@@ -322,7 +323,7 @@ export const ItineraryView: React.FC = () => {
   );
   const tripBanner = (
     <div key="banner" className="bg-[var(--color-surface)] border border-[var(--color-border)] dark:border-zinc-700 rounded-3xl p-5 space-y-2 shadow-xs">
-      <div className="flex items-center justify-between gap-2 min-[90rem]:flex-wrap">
+      <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 truncate px-3 py-1 rounded-full bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] font-extrabold text-xs border border-[#355F58]/30 dark:border-emerald-800">
           {/* The starting city only when the trip has one (booking step 1) */}
           {currentTrip?.origin?.name ? `${currentTrip.origin.name} → ${destName}` : destName}
@@ -370,18 +371,13 @@ export const ItineraryView: React.FC = () => {
         </div>
   );
 
-  // Phone: one column in the original order. Desktop: the same pieces, placed so reading and Tab order match.
   const details = (
-    <div key="details" className={isWide
-      ? 'col-start-2 row-start-2 min-w-0 space-y-4 self-start sticky top-0 max-h-[calc(100dvh-6.5rem)] overflow-y-auto overscroll-contain p-0.5'
-      : 'space-y-5'}>
-      {isWide
-        ? [tripBanner, budgetStrip, bookingCard, gettingThere]
-        : isDesktop ? [budgetStrip, tripBanner] : [budgetStrip, bookingCard, tripBanner, gettingThere]}
+    <div key="details" className="space-y-5">
+      {[budgetStrip, bookingCard, tripBanner, gettingThere]}
     </div>
   );
   const plan = (
-    <div key="plan" className={`min-w-0 space-y-5 ${isWide ? 'col-start-1 row-start-2' : ''}`}>
+    <div key="plan" className="min-w-0 space-y-5">
         {optStatusMessage && (
           <div className="p-3.5 rounded-2xl bg-(--itinerary-accent-surface) border border-(--itinerary-border) text-xs font-bold text-(--itinerary-accent) flex items-center gap-2 animate-fadeIn shadow-xs">
             <RefreshCw className="w-4 h-4 animate-spin shrink-0 text-(--itinerary-accent)" />
@@ -405,8 +401,6 @@ export const ItineraryView: React.FC = () => {
               Retry
             </button>
           </div>
-        ) : isFetching ? (
-          <ItinerarySkeleton />
         ) : (!days || days.length === 0) ? (
           <div className="bg-(--color-surface) border border-(--itinerary-border) rounded-3xl p-8 text-center space-y-3 shadow-xs">
             <RefreshCw className="w-8 h-8 text-(--itinerary-accent) animate-spin mx-auto" />
@@ -424,9 +418,7 @@ export const ItineraryView: React.FC = () => {
             <div
               role="group"
               aria-label="Days"
-              className={`flex gap-2 overflow-x-auto no-scrollbar pb-1 lg:flex-wrap lg:overflow-visible ${
-                days.length <= (isWide ? 14 : 12) ? 'lg:sticky lg:-top-6 lg:z-10 lg:-mx-1 lg:bg-[#F6F7F5] lg:px-1 lg:py-2 lg:dark:bg-zinc-950' : ''
-              }`}
+              className="flex gap-2 overflow-x-auto no-scrollbar pb-1"
             >
               {days.map(day => (
                 <button
@@ -588,126 +580,115 @@ export const ItineraryView: React.FC = () => {
         )}
     </div>
   );
-  const afterPlan = isDesktop && !isWide && <div key="after" className="space-y-5">{[bookingCard, gettingThere]}</div>;
+  const actions = (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
+      {/* Export Itinerary Dropdown */}
+      <div
+        ref={exportControl}
+        className="sm:relative"
+        onBlur={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+            setShowExportDropdown(false);
+          }
+        }}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && showExportDropdown) {
+            event.stopPropagation();
+            exportButton.current?.focus();
+            setShowExportDropdown(false);
+          }
+        }}
+      >
+        <button
+          ref={exportButton}
+          type="button"
+          onClick={() => setShowExportDropdown(open => !open)}
+          disabled={isExportingJson}
+          className="flex min-h-11 items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-surface) px-3 py-1.5 text-xs font-bold text-(--color-text-primary) shadow-xs press-scale hover:bg-(--color-surface-elevated) max-sm:px-3.5 dark:border-zinc-700"
+          title="Export Itinerary"
+          aria-expanded={showExportDropdown}
+          aria-controls={showExportDropdown ? exportId : undefined}
+        >
+          <Download className="size-3.5 shrink-0 text-(--color-primary)" aria-hidden="true" />
+          <span>Export</span>
+        </button>
 
-  return (
-    <div className={`[&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--color-primary)] w-full mx-auto animate-fadeIn pb-28 lg:pb-6 ${
-      isWide ? 'grid max-w-[69.25rem] grid-cols-[minmax(0,1fr)_20.5rem] items-start gap-5' : 'space-y-5 max-w-xl lg:max-w-[47.5rem]'
-    }`}>
-      {/* Top Header Bar */}
-      <div className="col-span-full relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--color-border)] dark:border-zinc-700 pb-3">
-        <p className="min-w-0 wrap-anywhere text-sm font-bold text-[var(--color-text-primary)]">
-          {destName}<span className="font-normal text-[var(--color-text-secondary)]"> · Itinerary</span>
-        </p>
-
-        <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
-          {/* Export Itinerary Dropdown */}
+        {showExportDropdown && (
           <div
-            ref={exportControl}
-            className="sm:relative"
-            onBlur={event => {
-              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-                setShowExportDropdown(false);
-              }
-            }}
-            onKeyDown={event => {
-              if (event.key === 'Escape' && showExportDropdown) {
-                event.stopPropagation();
-                exportButton.current?.focus();
-                setShowExportDropdown(false);
-              }
-            }}
+            id={exportId}
+            className="absolute left-0 top-full z-50 mt-2 max-h-[max(5rem,calc(100dvh-13rem))] w-64 max-w-full space-y-1 overflow-y-auto overscroll-contain rounded-2xl border border-(--color-border) bg-(--color-surface) p-2 text-left shadow-xl animate-fadeIn sm:max-w-none min-[480px]:max-sm:[@media(max-height:420px)]:inset-[0_0_auto_auto] min-[480px]:max-sm:[@media(max-height:420px)]:mt-0 min-[480px]:max-sm:[@media(max-height:420px)]:max-h-[max(5rem,calc(100dvh-9.25rem))] [@media(max-height:420px)]:space-y-0 [@media(max-height:420px)]:py-1 [@media(max-height:420px)]:[&>button]:min-h-11 [@media(max-height:420px)]:[&>button]:py-1 dark:border-zinc-700 [&_button:focus-visible]:-outline-offset-2"
           >
+            <div className="px-3 py-1.5 text-[10px] font-extrabold text-[var(--color-text-secondary)] uppercase tracking-wider border-b border-[var(--color-border)]">
+              Export Itinerary
+            </div>
+
             <button
-              ref={exportButton}
               type="button"
-              onClick={() => setShowExportDropdown(open => !open)}
-              disabled={isExportingJson}
-              className="flex min-h-11 items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-surface) px-3 py-1.5 text-xs font-bold text-(--color-text-primary) shadow-xs press-scale hover:bg-(--color-surface-elevated) max-sm:px-3.5 dark:border-zinc-700"
-              title="Export Itinerary"
-              aria-expanded={showExportDropdown}
-              aria-controls={showExportDropdown ? exportId : undefined}
+              onClick={handleDownloadPdfOrPrint}
+              className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] text-xs font-bold flex items-center gap-2.5 transition-colors text-left"
             >
-              <Download className="size-3.5 shrink-0 text-(--color-primary)" aria-hidden="true" />
-              <span>Export</span>
+              <div className="w-7 h-7 rounded-lg bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] flex items-center justify-center shrink-0">
+                <Printer className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 wrap-anywhere">
+                <div className="font-extrabold">Download PDF / Print</div>
+                <div className="text-[10px] text-[var(--color-text-secondary)] font-normal">Print-optimized layout</div>
+              </div>
             </button>
 
-            {showExportDropdown && (
-              <div
-                id={exportId}
-                className="absolute left-0 top-full z-50 mt-2 max-h-[max(5rem,calc(100dvh-13rem))] w-64 max-w-full space-y-1 overflow-y-auto overscroll-contain rounded-2xl border border-(--color-border) bg-(--color-surface) p-2 text-left shadow-xl animate-fadeIn sm:max-w-none min-[480px]:max-sm:[@media(max-height:420px)]:inset-[0_0_auto_auto] min-[480px]:max-sm:[@media(max-height:420px)]:mt-0 min-[480px]:max-sm:[@media(max-height:420px)]:max-h-[max(5rem,calc(100dvh-9.25rem))] [@media(max-height:420px)]:space-y-0 [@media(max-height:420px)]:py-1 [@media(max-height:420px)]:[&>button]:min-h-11 [@media(max-height:420px)]:[&>button]:py-1 dark:border-zinc-700 [&_button:focus-visible]:-outline-offset-2"
-              >
-                <div className="px-3 py-1.5 text-[10px] font-extrabold text-[var(--color-text-secondary)] uppercase tracking-wider border-b border-[var(--color-border)]">
-                  Export Itinerary
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleDownloadPdfOrPrint}
-                  className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] text-xs font-bold flex items-center gap-2.5 transition-colors text-left"
-                >
-                  <div className="w-7 h-7 rounded-lg bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] flex items-center justify-center shrink-0">
-                    <Printer className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 wrap-anywhere">
-                    <div className="font-extrabold">Download PDF / Print</div>
-                    <div className="text-[10px] text-[var(--color-text-secondary)] font-normal">Print-optimized layout</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyShareableSummary}
-                  className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] text-xs font-bold flex items-center gap-2.5 transition-colors text-left"
-                >
-                  <div className="w-7 h-7 rounded-lg bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] flex items-center justify-center shrink-0">
-                    <Copy className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 wrap-anywhere">
-                    <div className="font-extrabold">Copy Shareable Summary</div>
-                    <div className="text-[10px] text-[var(--color-text-secondary)] font-normal">Formatted text to clipboard</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExportJson}
-                  className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] text-xs font-bold flex items-center gap-2.5 transition-colors text-left"
-                >
-                  <div className="w-7 h-7 rounded-lg bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] flex items-center justify-center shrink-0">
-                    <Download className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 wrap-anywhere">
-                    <div className="font-extrabold">Export JSON</div>
-                    <div className="text-[10px] text-[var(--color-text-secondary)] font-normal">Raw itinerary data</div>
-                  </div>
-                </button>
+            <button
+              type="button"
+              onClick={handleCopyShareableSummary}
+              className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] text-xs font-bold flex items-center gap-2.5 transition-colors text-left"
+            >
+              <div className="w-7 h-7 rounded-lg bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] flex items-center justify-center shrink-0">
+                <Copy className="w-4 h-4" />
               </div>
-            )}
-          </div>
+              <div className="min-w-0 wrap-anywhere">
+                <div className="font-extrabold">Copy Shareable Summary</div>
+                <div className="text-[10px] text-[var(--color-text-secondary)] font-normal">Formatted text to clipboard</div>
+              </div>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleRunBudgetOptimization}
-            disabled={isOptimizing}
-            className={aiActionClassName}
-          >
-            <Wallet className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Budget AI</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleRunWeatherReplan}
-            disabled={isOptimizing}
-            className={aiActionClassName}
-          >
-            <CloudRain className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Weather AI</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="w-full px-3 py-2.5 rounded-xl hover:bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] text-xs font-bold flex items-center gap-2.5 transition-colors text-left"
+            >
+              <div className="w-7 h-7 rounded-lg bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] flex items-center justify-center shrink-0">
+                <Download className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 wrap-anywhere">
+                <div className="font-extrabold">Export JSON</div>
+                <div className="text-[10px] text-[var(--color-text-secondary)] font-normal">Raw itinerary data</div>
+              </div>
+            </button>
+          </div>
+        )}
       </div>
 
-      {isWide ? [plan, details] : [details, plan, afterPlan]}
+      <button
+        type="button"
+        onClick={handleRunBudgetOptimization}
+        disabled={isOptimizing}
+        className={aiActionClassName}
+      >
+        <Wallet className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>Budget AI</span>
+      </button>
+      <button
+        type="button"
+        onClick={handleRunWeatherReplan}
+        disabled={isOptimizing}
+        className={aiActionClassName}
+      >
+        <CloudRain className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>Weather AI</span>
+      </button>
+    </div>
+  );
+  const overlays = (
+    <>
 
       {budgetAnalysisModal.isOpen && budgetAnalysisModal.data && (
         <ItineraryAiDialog
@@ -836,6 +817,49 @@ export const ItineraryView: React.FC = () => {
           <span>Itinerary copied to clipboard!</span>
         </div>
       )}
+    </>
+  );
+
+  if (isDesktop) {
+    return (
+      <ItineraryDesktop
+        trip={currentTrip}
+        days={days}
+        selectedDay={selectedDay}
+        onSelectDay={setExpandedDayNumber}
+        loadFailed={loadFailed}
+        isFetching={isFetching}
+        isRetrying={isRetrying}
+        onRetry={handleRetryLoad}
+        planCard={planCard}
+        statusMessage={optStatusMessage}
+        isOptimizing={isOptimizing}
+        onOptimize={handleOptimizeCurrentDay}
+        doneBusyId={doneBusyId}
+        onToggleDone={handleToggleDone}
+        transports={recommendedTransport}
+        travellers={travellerCount}
+        booking={bookingCard}
+        actions={actions}
+        overlays={overlays}
+      />
+    );
+  }
+
+  return (
+    <div className="[&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--color-primary)] w-full mx-auto animate-fadeIn pb-28 lg:pb-6 space-y-5 max-w-xl">
+      {/* Top Header Bar */}
+      <div className="col-span-full relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--color-border)] dark:border-zinc-700 pb-3">
+        <p className="min-w-0 wrap-anywhere text-sm font-bold text-[var(--color-text-primary)]">
+          {destName}<span className="font-normal text-[var(--color-text-secondary)]"> · Itinerary</span>
+        </p>
+
+        {actions}
+      </div>
+
+      {[details, plan]}
+
+      {overlays}
 
     </div>
   );

@@ -1,0 +1,188 @@
+/* The desktop itinerary (components/itinerary/desktop). Nothing here applies below 1024px. */
+@media (min-width: 64rem) {
+  .d-btn-primary { background: var(--color-primary); color: #fff; }
+  .dark .d-btn-primary { color: #052e22; }
+  .d-btn-primary:hover:not(:disabled) { filter: brightness(1.12); }
+  .d-btn-faint { min-height: 32px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--color-text-secondary); opacity: 0.72; }
+  .d-btn-faint:hover:not(:disabled) { background: var(--d-soft); opacity: 1; }
+
+  /* Export, Budget AI, Weather AI: quiet, same height and corners as every other button. */
+  .d-actions > div > div > button,
+  .d-actions > div > button {
+    min-height: 40px;
+    border-color: transparent;
+    border-radius: 12px;
+    background: var(--d-card);
+    box-shadow: var(--d-shadow);
+    color: var(--color-primary);
+  }
+
+  .d-actions > div > div > button:hover:not(:disabled),
+  .d-actions > div > button:hover:not(:disabled) { background: var(--d-soft); }
+
+  /* ---- days ---- */
+  .d-days { position: sticky; top: -24px; z-index: 10; margin: 0 -4px; background: var(--d-page); padding: 8px 4px; container-type: inline-size; }
+  .d-days-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* Ten to a row: a month reads as three tidy rows. */
+  .d-days-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; }
+
+  /* Wide enough for fifteen: a month is two rows, so the pinned picker stays small. */
+  @container (min-width: 500px) {
+    .d-days-grid { grid-template-columns: repeat(15, minmax(0, 1fr)); }
+  }
+
+  .d-day {
+    position: relative;
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 12px;
+    background: var(--d-card);
+    box-shadow: var(--d-shadow);
+    padding: 0 16px;
+    font-size: 12px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-primary);
+    transition: background-color 160ms ease-out, color 160ms ease-out, transform 160ms ease-out;
+  }
+
+  .d-days-grid .d-day { min-height: 34px; border-radius: 10px; padding: 0; }
+  .d-day:hover { background: var(--d-soft); color: var(--color-primary); }
+  .d-day:active { transform: scale(0.96); }
+  .d-day[aria-pressed='true'] { background: var(--color-primary); color: #fff; }
+  .dark .d-day[aria-pressed='true'] { color: #052e22; }
+
+  /* Today: a ring that stays visible whether or not the day is selected. */
+  .d-day[data-today] { box-shadow: 0 0 0 2px var(--d-page), 0 0 0 4px var(--color-primary); }
+  .d-day-tag { border-radius: 999px; background: var(--d-soft); padding: 2px 6px; font-size: 10px; color: var(--color-primary); }
+  .d-day[aria-pressed='true'] .d-day-tag { background: rgba(255, 255, 255, 0.22); color: inherit; }
+  .d-days-grid .d-day[data-today]::after { content: ''; position: absolute; bottom: 4px; width: 4px; height: 4px; border-radius: 999px; background: currentColor; }
+
+  .d-itin .d-skeleton { box-shadow: var(--d-shadow); }
+
+  /* ---- timeline ---- */
+  .d-timeline { display: flex; flex-direction: column; list-style: none; }
+
+  .d-stop {
+    display: grid;
+    grid-template-columns: 4rem 1.25rem minmax(0, 1fr);
+    column-gap: 8px;
+    padding-bottom: 16px;
+  }
+
+  .d-stop-time { padding-top: 21px; text-align: right; font-size: 12px; font-weight: 800; line-height: 16px; color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
+
+  /* The line runs the whole row (and the gap below it); it starts at the first dot and ends at the last. */
+  .d-stop-rail { position: relative; display: flex; justify-content: center; }
+  .d-stop-rail::before { content: ''; position: absolute; top: 0; bottom: -16px; width: 2px; background: color-mix(in srgb, var(--color-primary) 22%, transparent); }
+  .d-stop:first-child .d-stop-rail::before { top: 29px; }
+  .d-stop:last-child .d-stop-rail::before { bottom: auto; height: 29px; }
+  .d-stop:only-child .d-stop-rail::before { display: none; }
+
+  .d-stop-dot {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    width: 14px;
+    height: 14px;
+    margin-top: 22px;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid var(--color-primary);
+    border-radius: 999px;
+    background: var(--d-page);
+  }
+
+  .d-stop[data-state='done'] .d-stop-dot { background: var(--color-primary); color: var(--d-page); }
+  .d-stop[data-state='next'] .d-stop-dot { background: var(--color-primary); box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-primary) 22%, transparent); }
+  .d-stop[data-state='next'] .d-stop-time { color: var(--color-primary); }
+  .d-stop[data-state='done'] .d-stop-time { color: var(--color-text-secondary); font-weight: 600; }
+
+  .d-stop-card {
+    min-width: 0;
+    border-radius: 20px;
+    background: var(--d-card);
+    box-shadow: var(--d-shadow);
+    padding: 20px;
+    transition: box-shadow 160ms ease-out, transform 160ms ease-out;
+  }
+
+  .d-stop-card:hover { transform: translateY(-2px); box-shadow: var(--d-shadow-hover); }
+  .d-stop-card .d-btn { gap: 6px; }
+  .d-stop-card .d-btn-plain { padding: 0 8px; }
+  .d-stop-card .d-btn-faint { padding: 0 6px; }
+
+  /* The one accent on the screen. */
+  .d-stop[data-state='next'] .d-stop-card,
+  .d-stop[data-state='next'] .d-stop-card:hover {
+    box-shadow: 0 0 0 2px var(--color-primary), 0 14px 40px color-mix(in srgb, var(--color-primary) 24%, transparent);
+  }
+
+  .d-stop[data-state='done'] .d-stop-card { background: color-mix(in srgb, var(--d-card) 45%, transparent); box-shadow: none; }
+  .d-stop[data-state='done'] .d-stop-card:hover { transform: none; background: var(--d-card); }
+  .d-stop-title { font-size: 16px; font-weight: 800; line-height: 22px; color: var(--color-text-primary); overflow-wrap: anywhere; }
+  .d-stop[data-state='done'] .d-stop-title { font-weight: 700; color: var(--color-text-secondary); text-decoration: line-through; }
+
+  .d-pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; background: var(--d-line); padding: 2px 10px; font-size: 11px; font-weight: 800; color: var(--color-text-secondary); }
+  .d-pill-next { background: var(--color-primary); color: #fff; }
+  .dark .d-pill-next { color: #052e22; }
+  .d-pill-ok { background: var(--d-soft); color: var(--color-primary); }
+
+  /* "Found on Google" and friends as plain text; a warning keeps its colour. */
+  .d-quiet-labels > span { border: 0; background: transparent; padding: 0; font-weight: 600; color: var(--color-text-secondary); }
+
+  /* ---- right column ---- */
+  .d-side { position: sticky; top: 0; display: flex; max-height: calc(100dvh - 9.5rem); flex-direction: column; gap: 16px; overflow-y: auto; overscroll-behavior: contain; padding: 2px; margin: -2px; }
+
+  /* The budget strip and the booking card, flattened into the stack. */
+  .d-stack > section {
+    border: 0;
+    border-top: 1px solid var(--d-line);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 16px 20px;
+  }
+
+  .d-stack > section button { border-color: transparent; border-radius: 12px; }
+  .d-stack > section button:not([type='submit']) { background: var(--d-soft); color: var(--color-primary); }
+  /* "Not now" is a quiet link, not a fourth button. */
+  .d-stack > section[aria-label='Booking'] > div:last-child { margin-top: 4px; margin-bottom: -8px; }
+  .d-stack > section[aria-label='Booking'] > div:last-child > button:not([type='submit']) { min-height: 32px; background: transparent; color: var(--color-text-secondary); }
+
+  /* One column: tighter, so the days start on the first screen. */
+  .d-stack[data-compact] > section { padding: 8px 20px; }
+  .d-stack[data-compact] > section[aria-label='Booking'] { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  .d-stack[data-compact] > section[aria-label='Booking'] > * { margin: 0; }
+  .d-stack[data-compact] > section[aria-label='Booking'] > div:last-child { margin-left: auto; }
+  .d-stack[data-compact] > section[aria-label='Booking'] > div:not(:last-child) button { min-height: 36px; flex: none; padding: 0 12px; font-size: 13px; }
+  .d-stack > section input { background: var(--d-page); }
+
+  .d-flat-card > section { border: 0; border-radius: 20px; background: var(--d-card); box-shadow: var(--d-shadow); }
+
+  .d-transport summary { display: flex; cursor: pointer; list-style: none; align-items: center; gap: 12px; border-radius: 14px; padding: 12px; transition: background-color 160ms ease-out; }
+  .d-transport summary::-webkit-details-marker { display: none; }
+  .d-transport summary:hover { background: var(--d-soft); }
+  .d-transport-icon { display: flex; width: 32px; height: 32px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 10px; background: var(--d-soft); color: var(--color-primary); }
+  .d-transport-route { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 700; color: var(--color-text-primary); }
+  .d-transport[open] .d-transport-route { white-space: normal; overflow-wrap: anywhere; }
+  .d-transport-chevron { color: var(--color-text-secondary); transition: rotate 160ms ease-out; }
+  .d-transport[open] .d-transport-chevron { rotate: 180deg; }
+
+  /* ---- states ---- */
+  .d-state-icon { display: flex; width: 52px; height: 52px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 16px; background: var(--d-soft); color: var(--color-primary); }
+  .d-breathe { animation: d-breathe 2.4s ease-in-out infinite; }
+  @keyframes d-breathe { 50% { transform: scale(1.08); opacity: 0.75; } }
+
+  .d-empty-day { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 2px dashed var(--d-line); border-radius: 20px; padding: 48px 24px; text-align: center; }
+  .d-empty-day .d-state-icon { margin-bottom: 8px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .d-breathe { animation: none; }
+    .d-day, .d-stop-card, .d-transport-chevron { transition: none; }
+    .d-stop-card:hover { transform: none; }
+  }
+}
