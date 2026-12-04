@@ -32,6 +32,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useCanAddToTrip } from '../../features/trip/useCanAddToTrip';
 import { selectTripDetail } from '../../store/reducers/tripDetailsSlice';
 import { useToast } from '../common/UndoToast';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 export interface ActionCardData {
   id: string;
@@ -78,7 +79,7 @@ export interface ChatMsg {
 const MAX_CHARS = 1000;
 const WARNING_THRESHOLD = 900;
 
-export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement> }> = ({ micSlotRef }) => {
+export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; docked?: boolean }> = ({ micSlotRef, docked = false }) => {
   const dispatch = useDispatch();
   const location = useLocation();
   const { userLocation, userLocationName, activeContextMode, setActiveContextMode, retryGPS } = useApp();
@@ -99,6 +100,8 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement> }>
   const [addedSuccessId, setAddedSuccessId] = useState<string | null>(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
+  const upgradeDialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(showUpgradeModal, () => setShowUpgradeModal(false), upgradeDialogRef);
   const remaining = MAX_CHARS - input.length;
   const isExceeded = remaining < 0;
   const isNearLimit = input.length >= WARNING_THRESHOLD && !isExceeded;
@@ -194,6 +197,12 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement> }>
       setSelectedTripId(currentTrip.id);
     }
   }, [location.state, currentTrip, selectedTripId]);
+
+  // Docked next to the pages (desktop) the chat stays mounted, so it follows the trip you switch to.
+  useEffect(() => {
+    if (docked && currentTrip?.id && !(location.state as { tripId?: string } | null)?.tripId) setSelectedTripId(currentTrip.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docked, currentTrip?.id]);
 
   // Auto-scroll chat to bottom while the reader is at the bottom (a send resets that), so a growing
   // streamed answer follows along but never yanks someone who scrolled up to read.
@@ -810,6 +819,7 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement> }>
       {showUpgradeModal && (
         <Portal>
           <div
+          ref={upgradeDialogRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="upgrade-modal-title"

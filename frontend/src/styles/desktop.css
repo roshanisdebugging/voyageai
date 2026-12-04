@@ -1,0 +1,35 @@
+/* Desktop only (Tailwind's lg and up). Nothing here applies below 1024px. */
+@media (min-width: 64rem) {
+  /* A visible ring for keyboard users on every control. */
+  :is(button, a[href], [role='button'], summary):focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  /* Voice messages sit under the docked mic instead of over the header or the page's corner. */
+  body:has([data-voice-dock]) {
+    --voice-dock-x: calc(max(0px, (100vw - 100rem) / 2) + 5.25rem);
+  }
+
+  body:has(.map-app-frame) {
+    --voice-dock-x: 5.25rem;
+  }
+
+  body:has([data-voice-dock]) :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note], [data-confirm-card]) {
+    left: var(--voice-dock-x) !important;
+    right: auto !important;
+    bottom: auto !important;
+    translate: none;
+  }
+
+  /* The mic's state covers the dock's label while something is happening, not the chat. */
+  body:has([data-voice-dock]) [data-mic-status] {
+    left: calc(var(--voice-dock-x) + 4rem) !important;
+    top: 5.375rem !important;
+    max-width: 13rem;
+  }
+  body:has([data-voice-dock]) [data-voice-heard] { top: 8.75rem !important; }
+  body:has([data-voice-dock]) [data-tap-to-talk] { top: 8.75rem !important; }
+  body:has([data-voice-dock]) [data-voice-note] { top: 11.5rem !important; }
+  body:has([data-voice-dock]) [data-confirm-card] { top: 11.25rem !important; height: max-content; }
+}

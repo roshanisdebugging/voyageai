@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, useLocation, useParams, useNavigate } from 'react-router-dom';
 import { AppProvider, useApp } from './context/AppContext';
 import { AuthProvider } from './auth/AuthContext';
@@ -34,7 +34,10 @@ import { MorePage } from './components/more/MorePage';
 import { FoodPage } from './components/food/FoodPage';
 import { RidesPage } from './components/rides/RidesPage';
 import { ExpensesPage } from './components/expenses/ExpensesPage';
-import { TourGuidePage } from './components/tour-guide/TourGuidePage';
+import { AssistantPanel, GuideDockProvider, GuideInstance, GuideSlot } from './components/tour-guide/guideDock';
+import { useGuideDock } from './components/tour-guide/guideDockContext';
+import { DESKTOP_QUERY, useMediaQuery } from './hooks/useMediaQuery';
+import './styles/desktop.css';
 import { ItineraryView } from './components/itinerary/ItineraryView';
 import { BookingFlowPage } from './features/booking/BookingFlowPage';
 import { SavedPlacesPage } from './components/places/SavedPlacesPage';
@@ -97,7 +100,7 @@ const LocaleRedirect: React.FC = () => {
   return null;
 };
 
-const MainContent: React.FC<{ guideMicSlotRef: React.Ref<HTMLDivElement>; mapTools: React.ReactNode }> = ({ guideMicSlotRef, mapTools }) => {
+const MainContent: React.FC<{ mapTools: React.ReactNode; guide: React.ReactNode }> = ({ mapTools, guide }) => {
   const { appUIState, setAppUIState, navigationTarget, setNavigationTarget, tripView, setTripView } = useApp();
   const location = useLocation();
 
@@ -193,8 +196,8 @@ const MainContent: React.FC<{ guideMicSlotRef: React.Ref<HTMLDivElement>; mapToo
       <Route path="/trips" element={<MyTripsPage />} />
       <Route path="/trips/*" element={<MyTripsPage />} />
       <Route path="/explore" element={<ExplorePage />} />
-      <Route path="/tour-guide" element={<TourGuidePage micSlotRef={guideMicSlotRef} />} />
-      <Route path="/guide" element={<TourGuidePage micSlotRef={guideMicSlotRef} />} />
+      <Route path="/tour-guide" element={guide} />
+      <Route path="/guide" element={guide} />
       <Route path="/more" element={<MorePage />} />
       <Route path="/saved-places" element={<SavedPlacesPage />} />
       <Route path="*" element={<HomePage />} />
@@ -203,17 +206,28 @@ const MainContent: React.FC<{ guideMicSlotRef: React.Ref<HTMLDivElement>; mapToo
 };
 const AppShell: React.FC = () => {
   const location = useLocation();
-  const { navigationTarget, tripView } = useApp();
+  const { appUIState, navigationTarget, tripView } = useApp();
   const isGuideView = /^\/(?:guide|tour-guide)\/?$/i.test(location.pathname);
   const isMapView = /^\/(?:trip\/)?map\/?$/i.test(location.pathname)
     || (location.pathname === '/' && (Boolean(navigationTarget) || tripView === 'map'));
   const shellRef = useRef<HTMLDivElement>(null);
-  const [guideMicSlot, setGuideMicSlot] = useState<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const { composerMicSlot, markShellSeen } = useGuideDock();
+  const [dockMicSlot, setDockMicSlot] = useState<HTMLDivElement | null>(null);
   const [mapMicSlot, setMapMicSlot] = useState<HTMLDivElement | null>(null);
   // Voice: the mic button itself is mounted above the routes (it must survive the jump to /trips/new).
   // Raised: the Undo toast and the itinerary notices use the strip between the mic and the bottom nav.
   // On the map it sits inside the map view (mapTools).
-  useMicLayout(!isGuideView, isMapView ? mapMicSlot : guideMicSlot);
+  // On desktop it is always docked at the top of the assistant panel.
+  useMicLayout(!isGuideView, isDesktop ? dockMicSlot : isMapView ? mapMicSlot : composerMicSlot);
+  useLayoutEffect(() => { markShellSeen(); }, [markShellSeen]);
+  // Desktop: the content column scrolls on its own, so a new page starts at its top.
+  useLayoutEffect(() => {
+    if (isDesktop && mainRef.current) mainRef.current.scrollTop = 0;
+  }, [isDesktop, location.pathname]);
+  // Desktop Guide screen: the assistant panel takes the whole width.
+  const panelFills = isDesktop && isGuideView && appUIState === 'ready' && !['food', 'rides', 'expenses'].includes(tripView);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -250,19 +264,20 @@ const AppShell: React.FC = () => {
   return (
     <div
       ref={shellRef}
-      className={`${isGuideView ? 'guide-app-shell' : isMapView ? 'map-app-shell' : 'min-h-dvh'} bg-[#F6F7F5] dark:bg-zinc-950 text-[#1F2522] dark:text-zinc-100 flex flex-col antialiased overflow-x-hidden w-full max-w-full transition-colors`}
+      className={`${isGuideView ? 'guide-app-shell' : isMapView ? 'map-app-shell' : 'min-h-dvh'} bg-[#F6F7F5] dark:bg-zinc-950 text-[#1F2522] dark:text-zinc-100 flex flex-col lg:h-dvh lg:overflow-hidden antialiased overflow-x-hidden w-full max-w-full transition-colors`}
     >
       {/* Mobile Lightweight Header */}
       <MobileHeader />
 
       {/* Main Layout Area */}
-      <div className={`${isGuideView ? 'guide-app-frame min-h-0' : isMapView ? 'map-app-frame min-h-0' : ''} flex-1 flex max-w-7xl w-full mx-auto overflow-hidden`}>
+      <div className={`${isGuideView ? 'guide-app-frame min-h-0' : isMapView ? 'map-app-frame min-h-0' : ''} flex-1 flex max-w-7xl w-full mx-auto overflow-hidden lg:min-h-0 lg:max-w-[100rem]`}>
         <DesktopSidebar />
+        {isDesktop && <AssistantPanel fill={panelFills} micSlotRef={setDockMicSlot} />}
 
-        <main className={`flex-1 min-w-0 flex flex-col max-w-full overflow-x-hidden ${isGuideView ? 'px-0 sm:px-4 py-0 sm:py-2 overflow-hidden' : isMapView ? 'min-h-0 overflow-hidden' : 'px-4 lg:px-8 py-4 lg:py-6 overflow-y-auto'}`}>
+        <main ref={mainRef} className={`${panelFills ? 'hidden ' : ''}flex-1 lg:min-h-0 min-w-0 flex flex-col max-w-full overflow-x-hidden ${isGuideView ? 'px-0 sm:px-4 py-0 sm:py-2 overflow-hidden' : isMapView ? 'min-h-0 overflow-hidden' : 'px-4 lg:px-8 py-4 lg:py-6 overflow-y-auto'}`}>
           <MainContent
-            guideMicSlotRef={setGuideMicSlot}
-            mapTools={<div ref={setMapMicSlot} />}
+            mapTools={isDesktop ? null : <div ref={setMapMicSlot} />}
+            guide={isDesktop ? null : <GuideSlot />}
           />
         </main>
       </div>
@@ -293,6 +308,7 @@ export default function App() {
                 <AppProvider>
                   <ToastProvider>
                   <MicLayoutProvider>
+                  <GuideDockProvider>
                   <Routes>
                     {MapLab && (
                       <Route path="/dev/map-lab" element={<React.Suspense fallback={null}><MapLab /></React.Suspense>} />
@@ -333,6 +349,9 @@ export default function App() {
                       }
                     />
                   </Routes>
+                  {/* The one Jarvis chat, above the routes so resizing and page changes keep the conversation */}
+                  <GuideInstance />
+                  </GuideDockProvider>
                   {/* Voice: one floating mic for every logged-in page, kept mounted across page changes */}
                   <GlobalMicButton />
                   </MicLayoutProvider>
