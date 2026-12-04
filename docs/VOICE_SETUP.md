@@ -40,7 +40,10 @@ npm install
 - [ ] `AGENT_INTERNAL_SECRET`: a new long random string per machine, e.g.
       `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Never reuse the laptop's on a server.
 - [ ] `LIVEKIT_VOICE_ALLOWED_USERS`: the user ids allowed to start a LiveKit session (empty = nobody).
-- [ ] `frontend/.env`: `VITE_VOICE_ENGINE=livekit` to make the app's mic button use LiveKit (default: push-to-talk).
+- [ ] `MIC_OPTION=livekit` in `backend/.env` to give the allowed users the LiveKit mic (unset or `normal` = everyone gets
+      the push-to-talk mic; restart uvicorn after changing it). See "The mic switch" below.
+- [ ] `frontend/.env`: `VITE_VOICE_ENGINE` is no longer needed (used only with an older backend without
+      `/api/voice/engine`).
 
 ## 4. The pre-made spoken lines (once per machine and voice)
 
@@ -98,7 +101,8 @@ The agent does not reload itself: restart it (Ctrl+C, then `.\run_livekit_agent.
 | `BACKEND_INTERNAL_URL` | default | the backend's internal address (never the public URL) |
 | `DATABASE_URL`, Redis | local | the server's |
 | `ALLOWED_ORIGINS`, `TRUSTED_PROXY_HOPS`, `ENVIRONMENT`, `COOKIE_DOMAIN` | localhost values | the server's |
-| `VITE_VOICE_ENGINE` (frontend) | as you test | as decided |
+| `MIC_OPTION` | `livekit` | `normal` until decided; `livekit` only with the agent worker running there |
+| `VITE_VOICE_ENGINE` (frontend / Netlify build env) | unset (or as you test) | unset |
 
 On a server also:
 - the proxy in front of the backend returns 404 for `/internal/` (`deploy/nginx/proxy.conf`);
@@ -108,3 +112,23 @@ On a server also:
 - the agent prints `privacy: debug wav off, stt compare off, barge-in off, transcripts in log off, debug store off`
   at start and at every session: all must say `off`;
 - `recordings/`, `ack_cache/`, `logs/`, `keys/` and every `.env` stay out of images (`backend/.dockerignore`).
+
+## The mic switch (`MIC_OPTION`)
+
+Which mic a user gets, decided by the backend (`GET /api/voice/engine`, asked once after login):
+
+| `MIC_OPTION` | user in `LIVEKIT_VOICE_ALLOWED_USERS` | LiveKit configured (`LIVEKIT_URL`, `_API_KEY`, `_API_SECRET`, `AGENT_INTERNAL_SECRET`) | mic |
+|---|---|---|---|
+| `livekit` | yes | yes | LiveKit |
+| `livekit` | no, or the list is empty | any | normal |
+| `livekit` | yes | something missing | normal |
+| `normal`, unset, anything else | any | any | normal (the token route refuses LiveKit too) |
+
+- Turn LiveKit off for everyone: `MIC_OPTION=normal` (or remove it), then restart uvicorn. Pages already open switch
+  at their next LiveKit start (the token is refused and they fall back to the normal mic).
+- On the page the order is: the per-browser override `localStorage.setItem('cruiser_voice_engine', 'livekit')` (or
+  `'normal'`), then the backend's answer, then `VITE_VOICE_ENGINE` (only if the backend has no such route), then normal.
+  The override cannot get around the backend: with `MIC_OPTION=normal` or a user not on the list, the token is refused
+  and the page falls back to the normal mic with "Live voice isn't available, using tap-to-talk."
+- `MIC_OPTION=livekit` needs the agent worker running; without it the page offers "Use tap-to-talk" after 10 s.
+- The normal mic is unchanged: `venv\Scripts\python -m scripts.check_ws_voice_unchanged` checks its files.

@@ -22,7 +22,8 @@ import { wsClient } from '../services/wsClient';
 import { getScreenPlace, SAVED_PLACES_CHANGED } from './screenPlace';
 import { VoiceLanguageChip } from './VoiceLanguageSelect';
 import { liveStatusFor, MIC_MSG, micStatusFor, startErrorMessage, type LivePhase, type MicStatus } from './micStatus';
-import { currentVoiceEngine, subscribeVoiceEngine, switchToTapToTalk } from './voiceEngine';
+import { currentVoiceEngine, loadVoiceEngine, resetVoiceEngine, subscribeVoiceEngine, switchToTapToTalk, takeFallbackNotice } from './voiceEngine';
+import { askVoiceEngine } from './voiceEngineApi';
 import { liveKitVoice } from './livekit/liveKitVoice';
 import { useLiveKitVoice } from './livekit/useLiveKitVoice';
 import { TAP_TO_TALK_LABEL } from './livekit/liveKitMessages';
@@ -112,6 +113,19 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     setMicError(message);
     micErrorTimerRef.current = setTimeout(() => setMicError(null), MIC_ERROR_MS);
   }, []);
+
+  // Step 10: a LiveKit start failed and the page fell back to this mic: say so once, in the pill, for a few seconds.
+  const [fallbackNote, setFallbackNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (LIVE) return;
+    const text = takeFallbackNotice();
+    if (text) setFallbackNote(text);
+  }, [LIVE]);
+  useEffect(() => {
+    if (!fallbackNote) return;
+    const id = setTimeout(() => setFallbackNote(null), MIC_ERROR_MS);
+    return () => clearTimeout(id);
+  }, [fallbackNote]);
 
   const recorder = useVoiceRecorder({
     onChunk: (chunk) => {
@@ -411,7 +425,8 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   // A live session's pill shows for the whole session ("Mic on · ..."), then why it ended for a few seconds.
   const status: MicStatus | null = LIVE
     ? liveStatusFor(live.phase) ?? (live.notice ? { tone: live.notice.tone, text: live.notice.text } : null)
-    : micStatusFor(phase, remaining) ?? (micError ? { tone: 'error', text: micError } : null);
+    : micStatusFor(phase, remaining) ?? (micError ? { tone: 'error', text: micError } : null)
+      ?? (fallbackNote ? { tone: 'info', text: fallbackNote } : null);
   const look: Phase = LIVE ? LIVE_LOOK[live.phase] : phase;
   const liveOn = LIVE && live.phase !== 'idle';
 
@@ -599,9 +614,19 @@ export const MicButton: React.FC<{ raised?: boolean; inlineTarget?: HTMLElement 
   inlineTarget = null,
   place = 'shell',
 }) => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, authUser } = useAuth();
   const engineKind = useSyncExternalStore(subscribeVoiceEngine, currentVoiceEngine);
-  return isAuthenticated
+  const userId = authUser?.id ?? null;
+  // Step 10: which mic this user gets (voiceEngine.ts), asked once after login; forgotten on logout.
+  useEffect(() => {
+    if (!isAuthenticated || !userId) {
+      resetVoiceEngine();
+      return;
+    }
+    void loadVoiceEngine(userId, askVoiceEngine);
+  }, [isAuthenticated, userId]);
+  // engineKind null = still asking (at most 4 s): no mic yet, so it never switches in the middle of a recording.
+  return isAuthenticated && engineKind
     ? <MicButtonInner key={engineKind} live={engineKind === 'livekit'} raised={raised} inlineTarget={inlineTarget} place={place} />
     : null;
 };

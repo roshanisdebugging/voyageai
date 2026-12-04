@@ -11,9 +11,16 @@ The checked trip id and the user id go to the agent in the dispatch metadata, wh
 can set; the browser can't change it. Later trip changes come from the page only as a hint that the backend
 ownership-checks again on every turn (brain_route.py).
 
-Who may use it: only the user ids in LIVEKIT_VOICE_ALLOWED_USERS (comma-separated, backend/.env). Fails closed:
-unset or empty -> everyone gets 403. Then at most TOKENS_PER_MINUTE tokens a minute per user (each token starts a
-paid LiveKit + agent session); Redis down -> 503 (fails closed).
+Who may use it: only with MIC_OPTION=livekit (step 10: the kill switch; any other value -> everyone gets 403), and
+only the user ids in LIVEKIT_VOICE_ALLOWED_USERS (comma-separated, backend/.env). Fails closed: unset or empty ->
+everyone gets 403. Then at most TOKENS_PER_MINUTE tokens a minute per user (each token starts a paid LiveKit + agent
+session); Redis down -> 503 (fails closed).
+
+GET /api/voice/engine (step 10): which mic the page uses for the logged-in user: {"engine": "livekit"} only when
+MIC_OPTION=livekit AND the user is allowed AND LiveKit is configured (LIVEKIT_URL / _API_KEY / _API_SECRET and
+AGENT_INTERNAL_SECRET); else {"engine": "normal"} (the push-to-talk mic over /ws/voice). It never says which
+condition failed. Same login and rate-limit style (ENGINE_PER_MINUTE a minute per user; Redis down -> 503, the page
+then uses normal).
 """
 
 import json
@@ -33,6 +40,7 @@ from ownership import find_owned_trip
 # Must match @server.rtc_session(agent_name=...) in livekit_voice/agent.py.
 AGENT_NAME = "cruiser-agent"
 TOKENS_PER_MINUTE = 10
+ENGINE_PER_MINUTE = 30
 
 
 def allowed_users() -> set:
@@ -40,14 +48,34 @@ def allowed_users() -> set:
     return {u.strip() for u in (os.getenv("LIVEKIT_VOICE_ALLOWED_USERS") or "").split(",") if u.strip()}
 
 
-def _token_rate_limited(user_id: str) -> Optional[int]:
+def mic_option() -> str:
+    """MIC_OPTION: "livekit" only when set to exactly that (case and spaces ignored); anything else is "normal"."""
+    return "livekit" if (os.getenv("MIC_OPTION") or "").strip().lower() == "livekit" else "normal"
+
+
+def livekit_configured() -> bool:
+    """Everything a LiveKit session needs from this backend: the LiveKit keys and the agent secret (without it every
+    brain call fails)."""
+    return all((os.getenv(name) or "").strip() for name in
+               ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "AGENT_INTERNAL_SECRET"))
+
+
+def engine_for(user_id: str) -> str:
+    return "livekit" if (mic_option() == "livekit" and user_id in allowed_users() and livekit_configured()) else "normal"
+
+
+def _rate_limited(kind: str, user_id: str, per_minute: int) -> Optional[int]:
     """None if allowed; else the HTTP status (429 over the limit, 503 Redis unavailable: fails closed)."""
     from rate_limiter import check_ws_rate_limit_sync
     from redis_client import redis_conn
     try:
-        return None if check_ws_rate_limit_sync(redis_conn, "livekit_token", user_id, TOKENS_PER_MINUTE, 60) is None else 429
+        return None if check_ws_rate_limit_sync(redis_conn, kind, user_id, per_minute, 60) is None else 429
     except Exception:
         return 503
+
+
+def _token_rate_limited(user_id: str) -> Optional[int]:
+    return _rate_limited("livekit_token", user_id, TOKENS_PER_MINUTE)
 
 
 class TokenIn(BaseModel):
@@ -57,9 +85,20 @@ class TokenIn(BaseModel):
 def build_token_router(get_current_user: Callable[..., AuthUser]) -> APIRouter:
     router = APIRouter()
 
+    @router.get("/api/voice/engine")
+    def voice_engine(user: AuthUser = Depends(get_current_user)) -> dict:
+        limited = _rate_limited("voice_engine", user.id, ENGINE_PER_MINUTE)
+        if limited == 429:
+            raise HTTPException(status_code=429, detail="Too many requests. Try again in a minute.")
+        if limited:
+            raise HTTPException(status_code=503, detail="Voice isn't available right now")
+        return {"engine": engine_for(user.id)}
+
     @router.post("/api/voice/token")
     def voice_token(body: Optional[TokenIn] = Body(default=None),
                     user: AuthUser = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+        if mic_option() != "livekit":       # the kill switch: MIC_OPTION=normal (or unset) -> no LiveKit for anyone
+            raise HTTPException(status_code=403, detail="This voice mode isn't enabled for your account")
         if user.id not in allowed_users():   # fail closed: unset / empty list -> nobody
             raise HTTPException(status_code=403, detail="This voice mode isn't enabled for your account")
         limited = _token_rate_limited(user.id)

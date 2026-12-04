@@ -258,18 +258,27 @@ reply is queued after it (never mixed); if the reply's first audio is ready whil
 the ack fades out (40 ms) and stops. Each ack logs `ack_delay_ms` (how long the ready reply waited for it). The
 speak guard and the idle timer treat it as agent speech.
 
-## The real mic button (feature flag)
+## The real mic button: the mic switch (step 10)
 
-`VITE_VOICE_ENGINE=livekit` (frontend/.env), or per browser `localStorage.setItem('cruiser_voice_engine', 'livekit')`
-and reload, makes the app's own mic button use LiveKit. Default `websocket`: push-to-talk over `/ws/voice`, unchanged.
+**`MIC_OPTION=livekit | normal`** in backend/.env (unset or anything else = normal; restart uvicorn after changing it).
+After login the page asks `GET /api/voice/engine`, which answers `{"engine": "livekit"}` only when `MIC_OPTION=livekit`
+AND the user is in `LIVEKIT_VOICE_ALLOWED_USERS` AND LiveKit is configured (`LIVEKIT_URL` / `_API_KEY` / `_API_SECRET`
+and `AGENT_INTERNAL_SECRET`), else `{"engine": "normal"}` (nothing else is revealed; login; 30 a minute per user, Redis
+down -> 503). The token route obeys `MIC_OPTION` too (403 when it isn't `livekit`): `MIC_OPTION=normal` is a real
+kill switch. Order on the page (`src/voice/voiceEngine.ts`): the per-browser override
+`localStorage.setItem('cruiser_voice_engine', 'livekit' | 'websocket' | 'normal')`, then the route, then
+`VITE_VOICE_ENGINE` (only when the route doesn't exist: 404), then normal; any route failure = normal. No mic is drawn
+while asking (at most 4 s). If LiveKit can't start (token 403 / 503 / network, or the room connect) the page switches
+to the normal mic for this page load and says "Live voice isn't available, using tap-to-talk." The normal mic is
+push-to-talk over `/ws/voice`, unchanged (`python -m scripts.check_ws_voice_unchanged` proves its files are untouched).
 One tap starts a session and the mic stays on; the next tap ends it. The pill says "Mic on · Listening / Thinking /
 Speaking" for the whole session, the button has a red dot, and "Heard: <words>" shows for about 3 s after each sentence.
 Frontend: `src/voice/voiceEngine.ts`, `src/voice/livekit/liveKitVoice.ts` (session), `useLiveKitVoice.ts` (hook),
 `liveKitMessages.ts` (agent messages -> `/ws/voice`'s, so MicButton's own handler runs ui_actions, the note, the
 Confirm card and errors). `livekit-client` is its own chunk, downloaded only in livekit mode.
 
-**Who:** the token route serves only the user ids in `LIVEKIT_VOICE_ALLOWED_USERS` (backend/.env, comma-separated).
-Unset or empty = nobody (403), so the dev test page needs it too. Then 10 tokens a minute per user (Redis down -> 503).
+**Who:** the token route serves only with `MIC_OPTION=livekit`, and only the user ids in `LIVEKIT_VOICE_ALLOWED_USERS`
+(backend/.env, comma-separated). Unset or empty = nobody (403), so the dev test page needs both too. Then 10 tokens a minute per user (Redis down -> 503).
 
 **Context (`voice_context`, page -> agent):** screen, open trip, location (only if the browser has granted it), the
 place page on screen, the voice language; sent after joining and whenever one changes. The agent keeps the latest and

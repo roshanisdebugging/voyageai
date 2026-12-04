@@ -175,7 +175,7 @@ check('push-to-talk pill unchanged', S.micStatusFor('recording', 24)?.text === '
   // "Use tap-to-talk": switches the engine for this page load (memory only) and tells MicButton (it remounts).
   let calls = 0;
   const off = E.subscribeVoiceEngine(() => { calls++; });
-  check('engine before: the configured one', E.currentVoiceEngine() === E.VOICE_ENGINE);
+  check('engine before: pending (null) until loadVoiceEngine answers (step 10)', E.currentVoiceEngine() === null);
   E.switchToTapToTalk();
   E.switchToTapToTalk();
   check('after Use tap-to-talk: websocket, listeners told once', E.currentVoiceEngine() === 'websocket' && calls === 1, calls);

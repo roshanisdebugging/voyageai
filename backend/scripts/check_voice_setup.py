@@ -45,7 +45,8 @@ def settings() -> dict:
     except Exception as err:
         say("FAIL", f"backend/.env not readable ({type(err).__name__}): create it (see livekit_voice/voice.env.example)")
     values.update({k: v for k, v in os.environ.items() if k in REQUIRED or k.startswith(("LIVEKIT_", "VOICE_",
-                                                                                      "BARGE_IN", "BACKEND_"))})
+                                                                                      "BARGE_IN", "BACKEND_",
+                                                                                      "MIC_OPTION"))})
     return values
 
 
@@ -142,6 +143,9 @@ def check_settings(values: dict) -> None:
     on = [name for name, value in SWITCHES if (values.get(name) or "").strip().lower() == value]
     print(f"INFO privacy / barge-in switches on: {', '.join(on) if on else 'none'} "
           f"(on a server all of these must be off)")
+    mic = "livekit" if (values.get("MIC_OPTION") or "").strip().lower() == "livekit" else "normal"
+    print(f"INFO MIC_OPTION: {mic}" + ("" if mic == "livekit" else " (everyone gets the push-to-talk mic; set "
+                                                                  "MIC_OPTION=livekit for the LiveKit mic)"))
     custom = bool((values.get("BACKEND_INTERNAL_URL") or "").strip())
     print(f"INFO BACKEND_INTERNAL_URL: {'set' if custom else 'default http://127.0.0.1:8000'}")
 

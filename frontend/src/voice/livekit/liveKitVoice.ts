@@ -22,6 +22,7 @@ import type { LocalAudioTrack, Participant, RemoteParticipant, RemoteTrack, Room
 import { getApiBaseUrl, getAuthHeaders, getDefaultFetchOptions } from '../../config/apiConfig';
 import type { VoiceServerMessage } from '../voiceSocket';
 import { MIC_MSG } from '../micStatus';
+import { fallBackToNormal, shouldFallBack } from '../voiceEngine';
 import {
   AGENT_GONE_TEXT, AGENT_MISSING_TEXT, AgentWatch, contextMessage, mapAgentMessage, PhaseTracker, SESSION_END_INFO, sessionEndText,
   TtsFallback, type LiveEvent, type LivePhase, type VoiceContext,
@@ -175,7 +176,7 @@ class LiveKitVoice {
     try {
       lk = await loadLiveKit();
     } catch {
-      return this.fail(my, MIC_MSG.connect);
+      return this.fallBack(my);   // the LiveKit code didn't download (network)
     }
     if (my !== this.session) return;
 
@@ -197,10 +198,13 @@ class LiveKitVoice {
       const tripId = this.contextSource?.().trip_id ?? null;
       let res = await this.requestToken(tripId);
       if (res.status === 404 && tripId) res = await this.requestToken(null);   // that trip isn't the user's: none
+      // Step 10: refused (403: MIC_OPTION / not allowed) or unavailable (503): the normal mic for this page load.
+      // 401 (login expired) and 429 (too many sessions, for a minute) keep their own message.
+      if (shouldFallBack(res.status)) return this.fallBack(my);
       if (!res.ok) return this.fail(my, tokenErrorText(res.status));
       token = await res.json();
     } catch {
-      return this.fail(my, MIC_MSG.connect);
+      return this.fallBack(my);   // network
     }
     if (my !== this.session) return;
 
@@ -211,7 +215,7 @@ class LiveKitVoice {
     try {
       await withTimeout(room.connect(token.url, token.token), CONNECT_TIMEOUT_MS);
     } catch {
-      return this.fail(my, MIC_MSG.connect);
+      return this.fallBack(my);   // LiveKit itself unreachable: the normal mic for this page load
     }
     if (my !== this.session) return;
     void room.startAudio().catch(() => {});   // the agent's voice (unlocked by this tap)
@@ -408,6 +412,14 @@ class LiveKitVoice {
 
   private fail(my: number, text: string) {
     if (my === this.session) this.stop(text, 'error');
+  }
+
+  /** Step 10: LiveKit can't start (token 403 / 503 / network, or the room connect): end this attempt quietly and
+   *  switch the page to the normal mic, which shows LIVE_FALLBACK_TEXT once. */
+  private fallBack(my: number) {
+    if (my !== this.session) return;
+    this.stop();
+    fallBackToNormal();
   }
 
   /** Ends the session: the mic stops, the room is left (the agent then clears the call's memory). */
