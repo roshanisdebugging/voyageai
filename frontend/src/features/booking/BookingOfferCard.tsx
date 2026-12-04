@@ -15,7 +15,7 @@ const POLL_MAX = 36;   // about 3 minutes: the email takes seconds, or ~1 minute
  * (that service already ticked); voice "book karwana hai" starts the same flow. "Not now" hides the card until the
  * page opens again (no stored flag), and ends a half-done flow. Nothing is booked, saved or sent.
  */
-export const BookingOfferCard: React.FC<{ trip: Trip }> = ({ trip }) => {
+export const BookingOfferCard: React.FC<{ trip: Trip; onDismiss?: () => void }> = ({ trip, onDismiss }) => {
   const navigate = useNavigate();
   const [dismissed, setDismissed] = useState(false);
   const [flow, setFlow] = useState<BookingView | null>(null);
@@ -54,6 +54,7 @@ export const BookingOfferCard: React.FC<{ trip: Trip }> = ({ trip }) => {
   const open = (services?: string[]) => navigate('/trip/booking', { state: { services } });
   const notNow = () => {
     setDismissed(true);
+    onDismiss?.();
     if (inProgress) bookingApi.cancel(trip.id).catch(() => {});
   };
 

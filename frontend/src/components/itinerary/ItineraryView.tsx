@@ -17,6 +17,8 @@ import { planCardOf } from './planCard';
 import { BookingOfferCard } from '../../features/booking/BookingOfferCard';
 import { useAppSelector } from '../../store/hooks';
 import { selectTripDetail } from '../../store/reducers/tripDetailsSlice';
+import { DESKTOP_QUERY, WIDE_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
+import { ItinerarySkeleton } from './ItinerarySkeleton';
 
 const aiActionClassName =
   'flex min-h-11 items-center gap-1.5 rounded-full border border-[#355F58]/30 bg-[#E8F0EE] px-3 py-1.5 text-xs font-bold text-(--color-primary) press-scale hover:bg-[#D4E4E0] max-sm:px-3.5 dark:border-emerald-800 dark:bg-[#12332B] dark:hover:bg-[#194437]';
@@ -25,7 +27,12 @@ export const ItineraryView: React.FC = () => {
   const navigate = useNavigate();
   const { openCabModal, openInAppNavigation, openSwapAssistant } = useApp();
   const { currentTrip, currentItinerary, optimizeDayItinerary, optimizeBudget, weatherReplan, setActivityDone, refetchItinerary, transports, trips, isLoading: isTripsLoading } = useTrip();
-  const loadError = useAppSelector(s => selectTripDetail(s, currentTrip?.id)?.loadError);
+  const detail = useAppSelector(s => selectTripDetail(s, currentTrip?.id));
+  const loadError = detail?.loadError;
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const isWide = useMediaQuery(WIDE_QUERY);
+  // "Not now" on the booking card: kept here because the card changes column when the window is resized.
+  const [bookingDismissedFor, setBookingDismissedFor] = useState<string | null>(null);
   const [isRetrying, setIsRetrying] = useState(false);
   const { showToast } = useToast();
   const [doneBusyId, setDoneBusyId] = useState<string | null>(null);
@@ -92,6 +99,9 @@ export const ItineraryView: React.FC = () => {
   // Nothing to show and the fetch failed. "No itinerary yet" while the trip is still generating is not a failure.
   const loadFailed = days.length === 0 && Boolean(loadError)
     && !(loadError === 'Empty itinerary' && currentTrip?.itineraryStatus === 'GENERATING');
+
+  // Desktop: while the first fetch is still on its way, show the page's shape rather than "Generating".
+  const isFetching = isDesktop && days.length === 0 && !loadError && !detail?.fetchedAt && currentTrip?.itineraryStatus !== 'GENERATING';
 
   const handleRetryLoad = async () => {
     if (!currentTrip?.id) return;
@@ -305,10 +315,287 @@ export const ItineraryView: React.FC = () => {
     );
   }
 
+  const budgetStrip = <TripBudgetStrip key="budget" />;
+  // Booking stage 2: "Train, flight ya hotel book karwana hai?" once the plan is ready (questions only)
+  const bookingCard = bookingDismissedFor === currentTrip.id ? null : (
+    <BookingOfferCard key={`booking-${currentTrip.id}`} trip={currentTrip} onDismiss={() => setBookingDismissedFor(currentTrip.id)} />
+  );
+  const tripBanner = (
+    <div key="banner" className="bg-[var(--color-surface)] border border-[var(--color-border)] dark:border-zinc-700 rounded-3xl p-5 space-y-2 shadow-xs">
+      <div className="flex items-center justify-between gap-2 min-[90rem]:flex-wrap">
+        <span className="min-w-0 truncate px-3 py-1 rounded-full bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] font-extrabold text-xs border border-[#355F58]/30 dark:border-emerald-800">
+          {/* The starting city only when the trip has one (booking step 1) */}
+          {currentTrip?.origin?.name ? `${currentTrip.origin.name} → ${destName}` : destName}
+        </span>
+        <span className="shrink-0 text-xs text-[var(--color-text-secondary)] font-bold flex items-center gap-1">
+          <Calendar className="w-3.5 h-3.5 text-[var(--color-primary)]" />
+          {currentTrip?.startDate} to {currentTrip?.endDate}
+        </span>
+      </div>
+      <h1 className="text-xl sm:text-2xl font-black text-[var(--color-text-primary)]">
+        {currentTrip?.title || `${destName} Tour Package`}
+      </h1>
+      {!loadFailed && !isFetching && (
+        <p className="text-xs text-[var(--color-text-secondary)] font-medium">
+          {days.length} Days Detailed AI Itinerary{travellerCount > 0 ? ` · ${travellerCount} Travelers` : ''}
+        </p>
+      )}
+      {/* Optional, VITE_MAP_3D=true only */}
+      <Trip3DFlyoverButton />
+    </div>
+  );
+  const gettingThere = recommendedTransport.length > 0 && (
+        <div key="transport" className="bg-[var(--color-surface)] border border-[var(--color-border)] dark:border-zinc-700 rounded-3xl p-4 space-y-2.5 shadow-xs">
+          <h2 className="text-xs font-extrabold uppercase tracking-wider text-[var(--color-primary)]">
+            Getting there{currentTrip?.origin?.name ? ` from ${currentTrip.origin.name}` : ''}
+          </h2>
+          {recommendedTransport.map(t => (
+            <div key={t.id} className="flex items-start gap-3 p-3 rounded-2xl bg-[var(--color-surface-elevated)] border border-[var(--color-border)] dark:border-zinc-700">
+              <div className="w-8 h-8 rounded-xl bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] flex items-center justify-center shrink-0">
+                {transportIcon(t.transportType)}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-extrabold text-[var(--color-text-primary)]">{t.providerName}</div>
+                <div className="text-[11px] text-[var(--color-text-secondary)]">{t.pickupLocation} → {t.dropoffLocation}</div>
+                {t.bookingReference && <div className="text-[11px] text-[var(--color-text-secondary)]">{t.bookingReference}</div>}
+              </div>
+              {t.estimatedFare > 0 && (
+                <span className="text-xs font-bold text-[var(--color-primary)] shrink-0" title="Estimated one-way fare for the whole group">
+                  ~₹{t.estimatedFare.toLocaleString('en-IN')}
+                </span>
+              )}
+            </div>
+          ))}
+          <p className="text-[10px] text-[var(--color-text-secondary)]">Suggested by AI to fit your budget. Fares are estimates for the whole group, one way.</p>
+        </div>
+  );
+
+  // Phone: one column in the original order. Desktop: the same pieces, placed so reading and Tab order match.
+  const details = (
+    <div key="details" className={isWide
+      ? 'col-start-2 row-start-2 min-w-0 space-y-4 self-start sticky top-0 max-h-[calc(100dvh-6.5rem)] overflow-y-auto overscroll-contain p-0.5'
+      : 'space-y-5'}>
+      {isWide
+        ? [tripBanner, budgetStrip, bookingCard, gettingThere]
+        : isDesktop ? [budgetStrip, tripBanner] : [budgetStrip, bookingCard, tripBanner, gettingThere]}
+    </div>
+  );
+  const plan = (
+    <div key="plan" className={`min-w-0 space-y-5 ${isWide ? 'col-start-1 row-start-2' : ''}`}>
+        {optStatusMessage && (
+          <div className="p-3.5 rounded-2xl bg-(--itinerary-accent-surface) border border-(--itinerary-border) text-xs font-bold text-(--itinerary-accent) flex items-center gap-2 animate-fadeIn shadow-xs">
+            <RefreshCw className="w-4 h-4 animate-spin shrink-0 text-(--itinerary-accent)" />
+            <span>{optStatusMessage}</span>
+          </div>
+        )}
+
+        {/* If Failed, Generating or Empty */}
+        {loadFailed ? (
+          <div role="alert" className="bg-(--color-surface) border border-(--itinerary-border) rounded-3xl p-8 text-center space-y-3 shadow-xs">
+            <AlertTriangle className="w-8 h-8 text-(--itinerary-error) mx-auto" aria-hidden="true" />
+            <h2 className="text-lg font-extrabold text-[var(--color-text-primary)]">Couldn't load your itinerary</h2>
+            <p className="text-xs text-[var(--color-text-secondary)] font-medium">Check your connection and try again.</p>
+            <button
+              type="button"
+              onClick={handleRetryLoad}
+              disabled={isRetrying}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-[var(--color-primary)] px-6 text-sm font-extrabold text-white dark:text-zinc-950 press-scale disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${isRetrying ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
+              Retry
+            </button>
+          </div>
+        ) : isFetching ? (
+          <ItinerarySkeleton />
+        ) : (!days || days.length === 0) ? (
+          <div className="bg-(--color-surface) border border-(--itinerary-border) rounded-3xl p-8 text-center space-y-3 shadow-xs">
+            <RefreshCw className="w-8 h-8 text-(--itinerary-accent) animate-spin mx-auto" />
+            <h2 className="text-lg font-extrabold text-[var(--color-text-primary)]">Generating AI Itinerary...</h2>
+            <p className="text-xs text-[var(--color-text-secondary)] font-medium">
+              Building day-by-day activities, places, and recommendations for {destName}. This usually takes a few seconds.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Made from a checked plan: verification and booking notes */}
+            {planCard && <PlanCardInfo meta={planCard} />}
+
+            {/* Day Pills Selector */}
+            <div
+              role="group"
+              aria-label="Days"
+              className={`flex gap-2 overflow-x-auto no-scrollbar pb-1 lg:flex-wrap lg:overflow-visible ${
+                days.length <= (isWide ? 14 : 12) ? 'lg:sticky lg:-top-6 lg:z-10 lg:-mx-1 lg:bg-[#F6F7F5] lg:px-1 lg:py-2 lg:dark:bg-zinc-950' : ''
+              }`}
+            >
+              {days.map(day => (
+                <button
+                  key={day.id || day.dayNumber}
+                  type="button"
+                  onClick={() => setExpandedDayNumber(day.dayNumber)}
+                  aria-pressed={selectedDay?.dayNumber === day.dayNumber}
+                  className={`press-scale shrink-0 px-4 py-2.5 rounded-2xl text-xs font-extrabold transition-all border ${
+                    selectedDay?.dayNumber === day.dayNumber
+                      ? 'bg-[var(--color-primary)] text-white dark:text-zinc-950 border-[var(--color-primary)] shadow-xs'
+                      : 'bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] border-[var(--color-border)] dark:border-zinc-700 hover:border-[var(--color-primary)]'
+                  }`}
+                >
+                  Day {day.dayNumber}
+                </button>
+              ))}
+            </div>
+
+            {/* Connected Day Timeline */}
+            {selectedDay && (
+              <div key={selectedDay.id || selectedDay.dayNumber} className="space-y-4">
+                <div className="p-4 rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)] dark:border-zinc-700 flex items-center justify-between shadow-xs">
+                  <div>
+                    <h2 className="text-base font-extrabold text-[var(--color-text-primary)]">{selectedDay.title}</h2>
+                    <p className="text-xs text-[var(--color-text-secondary)] font-medium mt-0.5">{selectedDay.date || `Day ${selectedDay.dayNumber}`}</p>
+                    {planCard && <div className="mt-1.5"><PlanDayLabel meta={planCard} dayNumber={selectedDay.dayNumber} /></div>}
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] font-bold text-xs border border-[#355F58]/30 dark:border-emerald-800">
+                    {selectedDay.activities.length} Activities
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  <TravelOriginBar />
+                  {selectedDay.activities.map((act, idx) => {
+                    const isDone = Boolean(act.isDone);
+                    // Google route only for the first MAX_LEGS_PER_DAY activities with coordinates; the rest straight-line
+                    const coordRank = selectedDay.activities.slice(0, idx).filter((a) => a.latitude != null && a.longitude != null).length;
+                    return (
+                      <React.Fragment key={act.id}>
+                      <div
+                        className="bg-[var(--color-surface)] border border-[var(--color-border)] dark:border-zinc-700 rounded-2xl p-4 space-y-3 shadow-xs hover:border-[var(--color-primary)] transition-all"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[10px] uppercase font-bold text-[var(--color-primary)] tracking-wider px-2 py-0.5 rounded-md bg-[#E8F0EE] dark:bg-[#12332B] border border-[#355F58]/20 dark:border-emerald-800">
+                                Activity {idx + 1} · {act?.timeSlot ?? 'Flexible'}
+                              </span>
+                              {act.isConfirmed && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950 border border-emerald-200/80 dark:border-emerald-800 px-2 py-0.5 rounded-md">
+                                  <Check className="w-3 h-3 stroke-[2.5]" /> Confirmed
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className={`text-base font-extrabold leading-snug break-words ${isDone ? 'text-[var(--color-text-secondary)] line-through' : 'text-[var(--color-text-primary)]'}`}>
+                              {act.title}
+                            </h3>
+
+                            <p className="text-xs text-[var(--color-text-secondary)] flex items-center gap-1 font-medium pt-0.5">
+                              <MapPin className="w-3.5 h-3.5 text-[var(--color-primary)] shrink-0" />
+                              <span className="truncate">{act.locationName || destName}</span>
+                            </p>
+                            <UnresolvedStopNote meta={planCard} activityId={act.id} />
+                            <PlaceVerifyLabel status={act.verifyStatus} hasBaseArea={Boolean(currentTrip?.baseArea)} />
+                            {/* Travel time from the device's current location (never from the previous activity) */}
+                            <TravelFromHere dest={act} routeAllowed={coordRank < MAX_LEGS_PER_DAY} />
+                          </div>
+
+                          {act.estimatedCostInr != null && (
+                            <span className="text-xs font-bold text-[var(--color-primary)] bg-[#E8F0EE] dark:bg-[#12332B] px-2.5 py-1 rounded-full border border-[var(--color-border)] dark:border-zinc-700 shrink-0 self-start">
+                              ₹{act.estimatedCostInr}
+                            </span>
+                          )}
+                        </div>
+
+                        {act.description && (
+                          <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed font-medium">{act.description}</p>
+                        )}
+
+                        {/* Action Buttons */}
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--color-border)] dark:border-zinc-700">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleDone(act.id, act.title, isDone)}
+                            disabled={doneBusyId === act.id}
+                            aria-pressed={isDone}
+                            aria-label={isDone ? `Mark ${act.title} as not done` : `Mark ${act.title} as done`}
+                            className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 press-scale transition-all min-h-[40px] disabled:opacity-50 ${
+                              isDone ? 'bg-emerald-50 dark:bg-emerald-950 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300' : 'bg-[var(--color-surface)] border-[var(--color-border)] dark:border-zinc-700 text-[var(--color-text-primary)] hover:bg-[var(--color-surface-elevated)]'
+                            }`}
+                          >
+                            {isDone ? <CheckCircle2 className="w-4 h-4" /> : <Circle className="w-4 h-4 text-[var(--color-primary)]" />}
+                            <span>{isDone ? 'Done' : 'Mark done'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!act.latitude || !act.longitude}
+                            onClick={() => {
+                              if (act.latitude && act.longitude) {
+                                openInAppNavigation({
+                                  title: act.title,
+                                  locationName: act.locationName || destName,
+                                  coordinates: [act.latitude, act.longitude],
+                                  dayNumber: selectedDay.dayNumber
+                                });
+                              }
+                            }}
+                            className="flex-1 py-2 px-3 rounded-xl bg-[var(--color-primary)] hover:bg-[#2C504A] dark:hover:bg-[var(--color-primary-light)] disabled:opacity-50 disabled:cursor-not-allowed text-white dark:text-zinc-950 text-xs font-bold flex items-center justify-center gap-1.5 press-scale transition-all min-h-[40px]"
+                          >
+                            <Navigation className="w-3.5 h-3.5" />
+                            <span>Directions</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openCabModal(act.locationName || act.title)}
+                            className="flex-1 py-2 px-3 rounded-xl bg-[var(--color-surface-elevated)] hover:bg-[#E4E8E4] dark:hover:bg-zinc-700 border border-[var(--color-border)] dark:border-zinc-700 text-[var(--color-text-primary)] text-xs font-bold flex items-center justify-center gap-1.5 press-scale transition-all min-h-[40px]"
+                          >
+                            <Car className="w-3.5 h-3.5 text-[var(--color-primary)]" />
+                            <span>Book Ride</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openSwapAssistant({
+                              tripId: currentTrip?.id || '',
+                              activityId: act.id,
+                              activityName: act.title,
+                              selectedDay: selectedDay.dayNumber,
+                              destination: destName
+                            })}
+                            className="py-2 px-3 rounded-xl bg-[#E8F0EE] dark:bg-[#12332B] hover:bg-[#D4E4E0] dark:hover:bg-[#194437] border border-[#355F58]/30 dark:border-emerald-800 text-[var(--color-primary)] text-xs font-extrabold flex items-center justify-center gap-1 press-scale transition-all min-h-[40px]"
+                            title="Swap with AI alternative"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>Swap</span>
+                          </button>
+                        </div>
+                      </div>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleOptimizeCurrentDay}
+                  disabled={isOptimizing}
+                  className="w-full py-3.5 press-scale flex items-center justify-center gap-2 rounded-2xl bg-[#E8F0EE] dark:bg-[#12332B] hover:bg-[#D4E4E0] dark:hover:bg-[#194437] border border-[#355F58]/30 dark:border-emerald-800 text-[var(--color-primary)] font-extrabold text-xs transition-all disabled:opacity-50 shadow-xs"
+                >
+                  <Sparkles className="w-4 h-4 text-[var(--color-primary)]" />
+                  <span>{isOptimizing ? 'Optimizing Day Route...' : `Optimize Day ${selectedDay.dayNumber} Route Flow`}</span>
+                </button>
+              </div>
+            )}
+          </>
+        )}
+    </div>
+  );
+  const afterPlan = isDesktop && !isWide && <div key="after" className="space-y-5">{[bookingCard, gettingThere]}</div>;
+
   return (
-    <div className="[&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--color-primary)] space-y-5 pb-28 w-full max-w-xl mx-auto animate-fadeIn">
+    <div className={`[&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--color-primary)] w-full mx-auto animate-fadeIn pb-28 lg:pb-6 ${
+      isWide ? 'grid max-w-[69.25rem] grid-cols-[minmax(0,1fr)_20.5rem] items-start gap-5' : 'space-y-5 max-w-xl lg:max-w-[47.5rem]'
+    }`}>
       {/* Top Header Bar */}
-      <div className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--color-border)] dark:border-zinc-700 pb-3">
+      <div className="col-span-full relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--color-border)] dark:border-zinc-700 pb-3">
         <p className="min-w-0 wrap-anywhere text-sm font-bold text-[var(--color-text-primary)]">
           {destName}<span className="font-normal text-[var(--color-text-secondary)]"> · Itinerary</span>
         </p>
@@ -420,258 +707,7 @@ export const ItineraryView: React.FC = () => {
         </div>
       </div>
 
-      {/* Budget · Planned · Spent (voice changes refresh it) */}
-      <TripBudgetStrip />
-
-      {/* Booking stage 2: "Train, flight ya hotel book karwana hai?" once the plan is ready (questions only) */}
-      {currentTrip && <BookingOfferCard key={currentTrip.id} trip={currentTrip} />}
-
-      {/* Main Trip Banner */}
-      <div className="bg-[var(--color-surface)] border border-[var(--color-border)] dark:border-zinc-700 rounded-3xl p-5 space-y-2 shadow-xs">
-        <div className="flex items-center justify-between gap-2">
-          <span className="min-w-0 truncate px-3 py-1 rounded-full bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] font-extrabold text-xs border border-[#355F58]/30 dark:border-emerald-800">
-            {/* The starting city only when the trip has one (booking step 1) */}
-            {currentTrip?.origin?.name ? `${currentTrip.origin.name} → ${destName}` : destName}
-          </span>
-          <span className="shrink-0 text-xs text-[var(--color-text-secondary)] font-bold flex items-center gap-1">
-            <Calendar className="w-3.5 h-3.5 text-[var(--color-primary)]" />
-            {currentTrip?.startDate} to {currentTrip?.endDate}
-          </span>
-        </div>
-        <h1 className="text-xl sm:text-2xl font-black text-[var(--color-text-primary)]">
-          {currentTrip?.title || `${destName} Tour Package`}
-        </h1>
-        {!loadFailed && (
-          <p className="text-xs text-[var(--color-text-secondary)] font-medium">
-            {days.length} Days Detailed AI Itinerary{travellerCount > 0 ? ` · ${travellerCount} Travelers` : ''}
-          </p>
-        )}
-        {/* Optional, VITE_MAP_3D=true only */}
-        <Trip3DFlyoverButton />
-      </div>
-
-      {recommendedTransport.length > 0 && (
-        <div className="bg-[var(--color-surface)] border border-[var(--color-border)] dark:border-zinc-700 rounded-3xl p-4 space-y-2.5 shadow-xs">
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-[var(--color-primary)]">
-            Getting there{currentTrip?.origin?.name ? ` from ${currentTrip.origin.name}` : ''}
-          </h2>
-          {recommendedTransport.map(t => (
-            <div key={t.id} className="flex items-start gap-3 p-3 rounded-2xl bg-[var(--color-surface-elevated)] border border-[var(--color-border)] dark:border-zinc-700">
-              <div className="w-8 h-8 rounded-xl bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] flex items-center justify-center shrink-0">
-                {transportIcon(t.transportType)}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-extrabold text-[var(--color-text-primary)]">{t.providerName}</div>
-                <div className="text-[11px] text-[var(--color-text-secondary)]">{t.pickupLocation} → {t.dropoffLocation}</div>
-                {t.bookingReference && <div className="text-[11px] text-[var(--color-text-secondary)]">{t.bookingReference}</div>}
-              </div>
-              {t.estimatedFare > 0 && (
-                <span className="text-xs font-bold text-[var(--color-primary)] shrink-0" title="Estimated one-way fare for the whole group">
-                  ~₹{t.estimatedFare.toLocaleString('en-IN')}
-                </span>
-              )}
-            </div>
-          ))}
-          <p className="text-[10px] text-[var(--color-text-secondary)]">Suggested by AI to fit your budget. Fares are estimates for the whole group, one way.</p>
-        </div>
-      )}
-
-      {optStatusMessage && (
-        <div className="p-3.5 rounded-2xl bg-(--itinerary-accent-surface) border border-(--itinerary-border) text-xs font-bold text-(--itinerary-accent) flex items-center gap-2 animate-fadeIn shadow-xs">
-          <RefreshCw className="w-4 h-4 animate-spin shrink-0 text-(--itinerary-accent)" />
-          <span>{optStatusMessage}</span>
-        </div>
-      )}
-
-      {/* If Failed, Generating or Empty */}
-      {loadFailed ? (
-        <div role="alert" className="bg-(--color-surface) border border-(--itinerary-border) rounded-3xl p-8 text-center space-y-3 shadow-xs">
-          <AlertTriangle className="w-8 h-8 text-(--itinerary-error) mx-auto" aria-hidden="true" />
-          <h2 className="text-lg font-extrabold text-[var(--color-text-primary)]">Couldn't load your itinerary</h2>
-          <p className="text-xs text-[var(--color-text-secondary)] font-medium">Check your connection and try again.</p>
-          <button
-            type="button"
-            onClick={handleRetryLoad}
-            disabled={isRetrying}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-[var(--color-primary)] px-6 text-sm font-extrabold text-white dark:text-zinc-950 press-scale disabled:opacity-60"
-          >
-            <RefreshCw className={`w-4 h-4 ${isRetrying ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
-            Retry
-          </button>
-        </div>
-      ) : (!days || days.length === 0) ? (
-        <div className="bg-(--color-surface) border border-(--itinerary-border) rounded-3xl p-8 text-center space-y-3 shadow-xs">
-          <RefreshCw className="w-8 h-8 text-(--itinerary-accent) animate-spin mx-auto" />
-          <h2 className="text-lg font-extrabold text-[var(--color-text-primary)]">Generating AI Itinerary...</h2>
-          <p className="text-xs text-[var(--color-text-secondary)] font-medium">
-            Building day-by-day activities, places, and recommendations for {destName}. This usually takes a few seconds.
-          </p>
-        </div>
-      ) : (
-        <>
-          {/* Made from a checked plan: verification and booking notes */}
-          {planCard && <PlanCardInfo meta={planCard} />}
-
-          {/* Day Pills Selector */}
-          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-            {days.map(day => (
-              <button
-                key={day.id || day.dayNumber}
-                type="button"
-                onClick={() => setExpandedDayNumber(day.dayNumber)}
-                aria-pressed={selectedDay?.dayNumber === day.dayNumber}
-                className={`press-scale shrink-0 px-4 py-2.5 rounded-2xl text-xs font-extrabold transition-all border ${
-                  selectedDay?.dayNumber === day.dayNumber
-                    ? 'bg-[var(--color-primary)] text-white dark:text-zinc-950 border-[var(--color-primary)] shadow-xs'
-                    : 'bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] border-[var(--color-border)] dark:border-zinc-700 hover:border-[var(--color-primary)]'
-                }`}
-              >
-                Day {day.dayNumber}
-              </button>
-            ))}
-          </div>
-
-          {/* Connected Day Timeline */}
-          {selectedDay && (
-            <div key={selectedDay.id || selectedDay.dayNumber} className="space-y-4">
-              <div className="p-4 rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)] dark:border-zinc-700 flex items-center justify-between shadow-xs">
-                <div>
-                  <h2 className="text-base font-extrabold text-[var(--color-text-primary)]">{selectedDay.title}</h2>
-                  <p className="text-xs text-[var(--color-text-secondary)] font-medium mt-0.5">{selectedDay.date || `Day ${selectedDay.dayNumber}`}</p>
-                  {planCard && <div className="mt-1.5"><PlanDayLabel meta={planCard} dayNumber={selectedDay.dayNumber} /></div>}
-                </div>
-                <span className="px-3 py-1 rounded-full bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] font-bold text-xs border border-[#355F58]/30 dark:border-emerald-800">
-                  {selectedDay.activities.length} Activities
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                <TravelOriginBar />
-                {selectedDay.activities.map((act, idx) => {
-                  const isDone = Boolean(act.isDone);
-                  // Google route only for the first MAX_LEGS_PER_DAY activities with coordinates; the rest straight-line
-                  const coordRank = selectedDay.activities.slice(0, idx).filter((a) => a.latitude != null && a.longitude != null).length;
-                  return (
-                    <React.Fragment key={act.id}>
-                    <div
-                      className="bg-[var(--color-surface)] border border-[var(--color-border)] dark:border-zinc-700 rounded-2xl p-4 space-y-3 shadow-xs hover:border-[var(--color-primary)] transition-all"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[10px] uppercase font-bold text-[var(--color-primary)] tracking-wider px-2 py-0.5 rounded-md bg-[#E8F0EE] dark:bg-[#12332B] border border-[#355F58]/20 dark:border-emerald-800">
-                              Activity {idx + 1} · {act?.timeSlot ?? 'Flexible'}
-                            </span>
-                            {act.isConfirmed && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950 border border-emerald-200/80 dark:border-emerald-800 px-2 py-0.5 rounded-md">
-                                <Check className="w-3 h-3 stroke-[2.5]" /> Confirmed
-                              </span>
-                            )}
-                          </div>
-
-                          <h3 className={`text-base font-extrabold leading-snug break-words ${isDone ? 'text-[var(--color-text-secondary)] line-through' : 'text-[var(--color-text-primary)]'}`}>
-                            {act.title}
-                          </h3>
-
-                          <p className="text-xs text-[var(--color-text-secondary)] flex items-center gap-1 font-medium pt-0.5">
-                            <MapPin className="w-3.5 h-3.5 text-[var(--color-primary)] shrink-0" />
-                            <span className="truncate">{act.locationName || destName}</span>
-                          </p>
-                          <UnresolvedStopNote meta={planCard} activityId={act.id} />
-                          <PlaceVerifyLabel status={act.verifyStatus} hasBaseArea={Boolean(currentTrip?.baseArea)} />
-                          {/* Travel time from the device's current location (never from the previous activity) */}
-                          <TravelFromHere dest={act} routeAllowed={coordRank < MAX_LEGS_PER_DAY} />
-                        </div>
-
-                        {act.estimatedCostInr != null && (
-                          <span className="text-xs font-bold text-[var(--color-primary)] bg-[#E8F0EE] dark:bg-[#12332B] px-2.5 py-1 rounded-full border border-[var(--color-border)] dark:border-zinc-700 shrink-0 self-start">
-                            ₹{act.estimatedCostInr}
-                          </span>
-                        )}
-                      </div>
-
-                      {act.description && (
-                        <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed font-medium">{act.description}</p>
-                      )}
-
-                      {/* Action Buttons */}
-                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--color-border)] dark:border-zinc-700">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleDone(act.id, act.title, isDone)}
-                          disabled={doneBusyId === act.id}
-                          aria-pressed={isDone}
-                          aria-label={isDone ? `Mark ${act.title} as not done` : `Mark ${act.title} as done`}
-                          className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 press-scale transition-all min-h-[40px] disabled:opacity-50 ${
-                            isDone ? 'bg-emerald-50 dark:bg-emerald-950 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300' : 'bg-[var(--color-surface)] border-[var(--color-border)] dark:border-zinc-700 text-[var(--color-text-primary)] hover:bg-[var(--color-surface-elevated)]'
-                          }`}
-                        >
-                          {isDone ? <CheckCircle2 className="w-4 h-4" /> : <Circle className="w-4 h-4 text-[var(--color-primary)]" />}
-                          <span>{isDone ? 'Done' : 'Mark done'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!act.latitude || !act.longitude}
-                          onClick={() => {
-                            if (act.latitude && act.longitude) {
-                              openInAppNavigation({
-                                title: act.title,
-                                locationName: act.locationName || destName,
-                                coordinates: [act.latitude, act.longitude],
-                                dayNumber: selectedDay.dayNumber
-                              });
-                            }
-                          }}
-                          className="flex-1 py-2 px-3 rounded-xl bg-[var(--color-primary)] hover:bg-[#2C504A] dark:hover:bg-[var(--color-primary-light)] disabled:opacity-50 disabled:cursor-not-allowed text-white dark:text-zinc-950 text-xs font-bold flex items-center justify-center gap-1.5 press-scale transition-all min-h-[40px]"
-                        >
-                          <Navigation className="w-3.5 h-3.5" />
-                          <span>Directions</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => openCabModal(act.locationName || act.title)}
-                          className="flex-1 py-2 px-3 rounded-xl bg-[var(--color-surface-elevated)] hover:bg-[#E4E8E4] dark:hover:bg-zinc-700 border border-[var(--color-border)] dark:border-zinc-700 text-[var(--color-text-primary)] text-xs font-bold flex items-center justify-center gap-1.5 press-scale transition-all min-h-[40px]"
-                        >
-                          <Car className="w-3.5 h-3.5 text-[var(--color-primary)]" />
-                          <span>Book Ride</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => openSwapAssistant({
-                            tripId: currentTrip?.id || '',
-                            activityId: act.id,
-                            activityName: act.title,
-                            selectedDay: selectedDay.dayNumber,
-                            destination: destName
-                          })}
-                          className="py-2 px-3 rounded-xl bg-[#E8F0EE] dark:bg-[#12332B] hover:bg-[#D4E4E0] dark:hover:bg-[#194437] border border-[#355F58]/30 dark:border-emerald-800 text-[var(--color-primary)] text-xs font-extrabold flex items-center justify-center gap-1 press-scale transition-all min-h-[40px]"
-                          title="Swap with AI alternative"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span>Swap</span>
-                        </button>
-                      </div>
-                    </div>
-                    </React.Fragment>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleOptimizeCurrentDay}
-                disabled={isOptimizing}
-                className="w-full py-3.5 press-scale flex items-center justify-center gap-2 rounded-2xl bg-[#E8F0EE] dark:bg-[#12332B] hover:bg-[#D4E4E0] dark:hover:bg-[#194437] border border-[#355F58]/30 dark:border-emerald-800 text-[var(--color-primary)] font-extrabold text-xs transition-all disabled:opacity-50 shadow-xs"
-              >
-                <Sparkles className="w-4 h-4 text-[var(--color-primary)]" />
-                <span>{isOptimizing ? 'Optimizing Day Route...' : `Optimize Day ${selectedDay.dayNumber} Route Flow`}</span>
-              </button>
-            </div>
-          )}
-        </>
-      )}
+      {isWide ? [plan, details] : [details, plan, afterPlan]}
 
       {budgetAnalysisModal.isOpen && budgetAnalysisModal.data && (
         <ItineraryAiDialog
