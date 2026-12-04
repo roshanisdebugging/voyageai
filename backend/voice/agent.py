@@ -699,21 +699,131 @@ def load_memory(redis_conn, user_id: str, conversation_id: str) -> List[Dict[str
         if not raw:
             return []
         data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
-        return [m for m in data if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
+        # role + content only: the LiveKit route tags assistant entries (utt / interrupted, see tag_last_reply),
+        # and the model is never sent those fields.
+        return [{"role": m["role"], "content": m.get("content") or ""} for m in data
+                if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
     except Exception as err:
         # The turn continues without memory; say why instead of silently dropping context.
         logger.warning("[VOICE AGENT] memory load failed: %s: %s", type(err).__name__, str(err)[:200])
         return []
 
 
+def _load_raw(redis_conn, user_id: str, conversation_id: str) -> List[Dict[str, Any]]:
+    """The stored entries as they are (LiveKit's utt / interrupted tags kept), for save_turn. A failed read: []
+    (as load_memory, so a save goes on exactly as before)."""
+    try:
+        raw = redis_conn.get(_mem_key(user_id, conversation_id))
+        if not raw:
+            return []
+        data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+        return [m for m in data if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
+    except Exception as err:
+        logger.warning("[VOICE AGENT] memory load failed: %s: %s", type(err).__name__, str(err)[:200])
+        return []
+
+
 def save_turn(redis_conn, user_id: str, conversation_id: str, user_text: str, reply_text: str) -> None:
     try:
-        history = load_memory(redis_conn, user_id, conversation_id)
+        history = _load_raw(redis_conn, user_id, conversation_id)
         history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": reply_text}]
         history = history[-MEMORY_TURNS * 2:]
         redis_conn.setex(_mem_key(user_id, conversation_id), MEMORY_TTL_SECONDS, json.dumps(history))
     except Exception as err:
         logger.warning("[VOICE AGENT] memory save failed: %s: %s", type(err).__name__, str(err)[:200])
+
+
+# ---- LiveKit barge-in (step 7 stage 3): an interrupted reply is kept as roughly the part heard. /ws/voice never
+# calls these, so its memory is unchanged.
+INTERRUPTED_MARK = "[interrupted]"
+TTS_MS_PER_CHAR = 55   # Sarvam bulbul speaks ~43-69 ms a character (measured on 8 replies): a stream cut while
+                       # still arriving has no known length, so it is estimated from the text
+
+
+def _update_memory(redis_conn, user_id: str, conversation_id: str, change) -> Any:
+    """Atomic read-change-write of the raw memory list (WATCH / MULTI, 3 tries): a turn saving at the same moment is
+    never lost. change(list) -> (new list or None = leave as is, result)."""
+    import redis as redis_lib
+    key = _mem_key(user_id, conversation_id)
+    with redis_conn.pipeline() as pipe:
+        for _ in range(3):
+            try:
+                pipe.watch(key)
+                raw = pipe.get(key)
+                data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw) if raw else []
+                new, result = change(data if isinstance(data, list) else [])
+                if new is None:
+                    pipe.unwatch()
+                    return result
+                pipe.multi()
+                pipe.setex(key, MEMORY_TTL_SECONDS, json.dumps(new))
+                pipe.execute()
+                return result
+            except redis_lib.WatchError:
+                continue
+    return None
+
+
+def tag_last_reply(redis_conn, user_id: str, conversation_id: str, utterance_id: str, reply_text: str) -> bool:
+    """After a LiveKit turn: the assistant entry this turn just saved (the last one, with exactly this reply text)
+    gets utt = the utterance id, so a barge-in can find it. False if the reply wasn't saved (acks, bookings...)."""
+    def change(data):
+        last = data[-1] if data else None
+        if (not isinstance(last, dict) or last.get("role") != "assistant" or last.get("content") != reply_text
+                or last.get("utt")):
+            return None, False
+        last["utt"] = utterance_id
+        return data, True
+    try:
+        return bool(_update_memory(redis_conn, user_id, conversation_id, change))
+    except Exception as err:
+        logger.warning("[VOICE AGENT] memory tag failed: %s", type(err).__name__)
+        return False
+
+
+def heard_part(reply_text: str, played_ms: int, total_ms: Optional[int], received_ms: Optional[int] = None) -> str:
+    """Roughly what the user heard of a reply cut after played_ms: the spoken text (as TTS trims it) cut at the
+    same share of its characters, back to a whole word, + " [interrupted]". total_ms unknown: estimated from the
+    text (never less than what had arrived or played)."""
+    from tts_service import VOICE_REPLY_MAX_CHARS, trim_for_tts
+    spoken = trim_for_tts(reply_text or "", VOICE_REPLY_MAX_CHARS)
+    total = total_ms or max(len(spoken) * TTS_MS_PER_CHAR, received_ms or 0, played_ms, 1)
+    share = min(1.0, max(0.0, played_ms / total)) if total else 0.0
+    if share >= 0.98:
+        heard = spoken
+    else:
+        n = int(len(spoken) * share)
+        heard = spoken[:n]
+        if n < len(spoken) and spoken[n:n + 1].strip():   # mid-word: back to the last whole word
+            heard = heard[:heard.rfind(" ") + 1] if " " in heard else ""
+        heard = heard.rstrip(" ,;:-")
+    return f"{heard} {INTERRUPTED_MARK}" if heard else INTERRUPTED_MARK
+
+
+def mark_reply_interrupted(redis_conn, user_id: str, conversation_id: str, utterance_id: str, played_ms: int,
+                           total_ms: Optional[int], received_ms: Optional[int] = None) -> Dict[str, Any]:
+    """Barge-in cut (or dropped) the reply of utterance_id: its memory entry becomes heard_part(...). Once only.
+    Returns {found, kept_chars, total_chars} (counts only: logs never get the words)."""
+    out: Dict[str, Any] = {"found": False, "kept_chars": 0, "total_chars": 0}
+
+    def change(data):
+        for entry in reversed(data):
+            if isinstance(entry, dict) and entry.get("role") == "assistant" and entry.get("utt") == utterance_id:
+                if entry.get("interrupted"):
+                    out["found"] = True
+                    return None, out
+                full = entry.get("content") or ""
+                entry["content"] = heard_part(full, played_ms, total_ms, received_ms)
+                entry["interrupted"] = True
+                kept = entry["content"][:-len(INTERRUPTED_MARK)].rstrip()
+                out.update(found=True, kept_chars=len(kept), total_chars=len(full))
+                return data, out
+        return None, out
+    try:
+        _update_memory(redis_conn, user_id, conversation_id, change)
+    except Exception as err:
+        logger.warning("[VOICE AGENT] memory interrupt failed: %s", type(err).__name__)
+    return out
 
 
 def clear_memory(redis_conn, user_id: str, conversation_id: Optional[str] = None) -> None:

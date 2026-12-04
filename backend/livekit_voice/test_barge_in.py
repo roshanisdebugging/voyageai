@@ -1,5 +1,5 @@
 """Step 7: Speaker.interrupt() + BrainTurns.stop_acks() (stage 1); pause / resume + the BargeIn rules, the own-words
-check and never resuming while a check runs (stage 2).
+check and never resuming while a check runs (stage 2); the interrupted-reply report (stage 3).
 Offline, no network.
 
 Run from backend/livekit_voice with the agent venv:  .venv/Scripts/python test_barge_in.py
@@ -854,6 +854,46 @@ async def t_hung_check():
     await sp.close()
 
 
+async def t_on_interrupted():
+    print("21. stage 3: interrupt() reports each cut / dropped reply (rid, played_ms, total_ms, received_ms)")
+    got = []
+    sp, src, msgs = await ramp_speaker(3.0)
+    sp.on_interrupted = lambda *a: got.append(a)
+    sp.say("utt-300", "first reply", "hi-IN", time.perf_counter())
+    sp.say("utt-301", "second reply", "hi-IN", time.perf_counter())
+    await wait_for(lambda: src.captured)
+    await asyncio.sleep(0.8)
+    check(sp.current_text() == "first reply", "current_text() while playing")
+    r = await sp.interrupt()
+    check(len(got) == 2 and got[0][0] == "utt-300" and got[0][1] == r["played_ms"] and got[1] == ("utt-301", 0, None, None),
+          "cut reply: its played_ms; dropped reply: 0", got)
+    check(got[0][3] is not None and got[0][3] >= got[0][1], "received_ms (audio arrived) >= played_ms", got[0])
+    await sp.close()
+    print("21b. an ack cut by interrupt() is not reported (not in memory)")
+    got.clear()
+    src2 = PlaySrc()
+
+    async def pub(topic, data):
+        pass
+    sp = agent.Speaker(src2, pub, agent.SessionStats(), streaming=True, open_stream=stream_factory(),
+                       on_interrupted=lambda *a: got.append(a))
+    sp.ack("utt-302", (1000).to_bytes(2, "little", signed=True) * 14400, RATE, time.perf_counter(), "Ek second.")
+    await wait_for(lambda: src2.captured)
+    check(sp.current_text() == "Ek second.", "current_text() = the ack's text while it plays")
+    await sp.interrupt()
+    check(not got, "no report for an ack", got)
+    await sp.close()
+    print("21c. a reply that played to the end is not reported (stays in memory in full)")
+    got.clear()
+    sp, src, msgs = await ramp_speaker(0.4)
+    sp.on_interrupted = lambda *a: got.append(a)
+    sp.say("utt-303", "short", "hi-IN", time.perf_counter())
+    await asyncio.wait_for(sp.idle(), 4)
+    check(not got and of(msgs, "reply_audio_done", "utt-303") and await sp.interrupt() is None,
+          "played out: no report; interrupt() afterwards does nothing")
+    await sp.close()
+
+
 def t_default_off():
     print("15. BARGE_IN defaults to 0 in the code (the speak guard path); backend/.env can turn it on")
     import os
@@ -896,6 +936,7 @@ async def main():
     await t_echo_off()
     await t_slow_check()
     await t_hung_check()
+    await t_on_interrupted()
     t_default_off()
     print("ALL PASS" if not fails else f"{fails} FAILED")
     return fails

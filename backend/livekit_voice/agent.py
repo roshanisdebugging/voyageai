@@ -718,8 +718,12 @@ class Speaker:
     def __init__(self, source, publish: Publish, stats: SessionStats,
                  synth: Callable[[str, Optional[str]], "tts_live.Speech"] = tts_live.synthesize,
                  guard: bool = SPEAK_GUARD, tail_s: float = SPEAK_GUARD_TAIL_S,
-                 streaming: Optional[bool] = None, open_stream: Optional[Callable] = None):
+                 streaming: Optional[bool] = None, open_stream: Optional[Callable] = None,
+                 on_interrupted: Optional[Callable[[str, int, Optional[int], Optional[int]], None]] = None):
         self.source, self.publish, self.stats, self.synth = source, publish, stats, synth
+        # Step 7 stage 3: (rid, played_ms, total_ms or None, received_ms or None) for each reply cut or dropped by
+        # interrupt(); the agent tells the backend, which shortens that reply in the conversation memory.
+        self.on_interrupted = on_interrupted
         self._texts: Dict[int, str] = {}   # id(queue item) -> the reply text (own-words check; memory only)
         self._last_text: Optional[str] = None
         self.guard, self.tail_s = guard, tail_s
@@ -973,10 +977,13 @@ class Speaker:
         played = self._played_samples(queued)
         if played is not None:
             played_ms = int(played * 1000 / now["rate"])
+        received_ms = None
         if now is not None:
             total = self._total_samples(now["item"])
             rate = now["rate"] or getattr(now["item"], "sample_rate", 0)
             total_ms = int(total * 1000 / rate) if total is not None and rate else None
+            if hasattr(now["item"], "audio_bytes") and rate:   # a stream cut while still arriving: a lower bound
+                received_ms = int(now["item"].audio_bytes / 2 * 1000 / rate)
         # Nothing more is fetched or billed; the replies waiting to be spoken are dropped.
         tasks = list(self._stream_tasks)
         for task in tasks:
@@ -1011,6 +1018,11 @@ class Speaker:
             mine = rid == (now or {}).get("rid") and cut
             await self._send({"type": "reply_audio_done", "id": rid, "interrupted": True, "played_ms": played or 0,
                               "total_ms": total_ms if mine else None}, rid)
+            if self.on_interrupted is not None:
+                try:
+                    self.on_interrupted(rid, played or 0, total_ms if mine else None, received_ms if mine else None)
+                except Exception as err:
+                    logger.warning("%s interrupted-reply report failed (%s)", rid, type(err).__name__)
         if not live and not dropped and not tasks:
             return None
         result = {"rid": now["rid"] if now else None, "ack": bool(now and now["ack"]), "played_ms": played_ms,
@@ -1623,7 +1635,23 @@ async def entrypoint(ctx: JobContext):
 
     # Step 5: the agent's voice. The source and track are made once per session (published after connect).
     source = rtc.AudioSource(tts_live.sample_rate(), 1)
-    speaker = Speaker(source, publish, stats)
+    def report_interrupted(rid: str, played_ms: int, total_ms: Optional[int], received_ms: Optional[int]) -> None:
+        """Stage 3: the backend shortens this reply in the conversation memory to roughly the part heard."""
+        if not user_id:
+            return
+        payload = {"user_id": user_id, "conversation_id": room_name, "utterance_id": rid, "played_ms": played_ms,
+                   "total_ms": total_ms, "received_ms": received_ms}
+
+        async def send() -> None:
+            try:
+                res = await asyncio.to_thread(brain_client.reply_interrupted, payload)
+                logger.info("%s memory: %s", rid, "shortened to the part heard" if res.get("found")
+                            else "reply not in memory (nothing to shorten)")
+            except Exception as err:
+                logger.warning("%s memory not shortened (%s)", rid, getattr(err, "code", type(err).__name__))
+        spawn(send())
+
+    speaker = Speaker(source, publish, stats, on_interrupted=report_interrupted)
     logger.info("tts: %s", "HTTP stream (24000 Hz)" if speaker.streaming else "REST")
     page = PageContext(trip_id)   # the page's voice_context (hints); until the first one, the token's trip
     ending: Dict[str, Optional[str]] = {"reason": None}

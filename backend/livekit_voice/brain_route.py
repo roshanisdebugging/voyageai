@@ -127,6 +127,16 @@ class ControlIn(BaseModel):
     voice_language: Optional[str] = Field(default=None, max_length=16)
 
 
+class InterruptedIn(BaseModel):
+    """Step 7 stage 3: barge-in cut (or dropped) the reply of utterance_id after played_ms of its audio."""
+    user_id: str = Field(min_length=1, max_length=80)
+    conversation_id: str = Field(min_length=1, max_length=100)
+    utterance_id: str = Field(min_length=1, max_length=40)
+    played_ms: int = Field(ge=0, le=600_000)
+    total_ms: Optional[int] = Field(default=None, ge=1, le=600_000)      # None: the stream was still arriving
+    received_ms: Optional[int] = Field(default=None, ge=0, le=600_000)   # audio that had arrived by then
+
+
 class EndIn(BaseModel):
     user_id: str = Field(min_length=1, max_length=80)
     conversation_id: str = Field(min_length=1, max_length=100)
@@ -190,6 +200,13 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
         return {"ok": False, "error": m.ErrorCode.TURN_CRASHED, "detail": crash_error_info(err)["detail"],
                 "message": m.ERROR_MESSAGES.get(m.ErrorCode.TURN_CRASHED, "Voice error.")}
     brain_ms = int((time.perf_counter() - started) * 1000)
+    if result.reply_text:
+        # Step 7 stage 3: the memory entry of this reply gets the utterance id the agent's Speaker uses (the last
+        # piece's), so a barge-in can shorten it. Only if this turn saved it (acks, bookings... aren't kept).
+        from redis_client import redis_conn as rc
+        from voice import agent as voice_agent
+        await run_in_threadpool(voice_agent.tag_last_reply, rc, body.user_id, body.conversation_id,
+                                body.utterance_id.split("+")[-1], result.reply_text)
     if result.action == "error" or result.agent_error_code:
         logger.warning("[VOICE] livekit turn=%s utt=%s agent_error=%s action=%s", ctx.turn_id,
                        body.utterance_id, result.agent_error_code or "-", result.action)
@@ -243,6 +260,23 @@ async def voice_control(body: ControlIn, request: Request, x_agent_secret: Optio
         ok = True
     logger.info("[VOICE] livekit %s ok=%s action=%s", body.kind, ok, res.action)
     return {"ok": True, "result": m.confirm_result(body.pending_id, ok, res.reply_text, res.ui_actions)}
+
+
+@router.post("/internal/voice/reply_interrupted")
+async def voice_reply_interrupted(body: InterruptedIn, request: Request,
+                                  x_agent_secret: Optional[str] = Header(default=None)) -> dict:
+    """Step 7 stage 3 (LiveKit only; /ws/voice has no barge-in): the reply the user cut is kept in the conversation
+    memory as roughly the part heard (played / total audio) + "[interrupted]", so the next turn knows what was said.
+    Logs counts only, never the words."""
+    _require_agent(request, x_agent_secret)
+    from redis_client import redis_conn as rc
+    from voice import agent as voice_agent
+    res = await run_in_threadpool(voice_agent.mark_reply_interrupted, rc, body.user_id, body.conversation_id,
+                                  body.utterance_id, body.played_ms, body.total_ms, body.received_ms)
+    logger.info("[VOICE] livekit reply_interrupted utt=%s found=%s played_ms=%s total_ms=%s received_ms=%s "
+                "kept=%s/%s chars", body.utterance_id, res["found"], body.played_ms, body.total_ms, body.received_ms,
+                res["kept_chars"], res["total_chars"])
+    return {"ok": True, "found": res["found"]}
 
 
 def _warm_db() -> Optional[int]:

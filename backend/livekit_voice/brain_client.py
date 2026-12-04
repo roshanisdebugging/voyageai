@@ -72,6 +72,13 @@ def call_control(payload: Dict) -> Dict:
     return body.get("result") or {}
 
 
+def reply_interrupted(payload: Dict) -> Dict:
+    """Step 7 stage 3: a reply was cut (or dropped) by barge-in. payload: user_id, conversation_id, utterance_id,
+    played_ms, total_ms (None while its audio was still arriving), received_ms. The backend replaces that reply in
+    the conversation memory with roughly the part heard + "[interrupted]". Returns {"ok", "found"}."""
+    return _post("/internal/voice/reply_interrupted", payload, END_TIMEOUT_S)
+
+
 def end_session(user_id: str, conversation_id: str) -> None:
     _post("/internal/voice/end", {"user_id": user_id, "conversation_id": conversation_id}, END_TIMEOUT_S)
 
