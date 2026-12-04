@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Portal } from '../common/Portal';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
@@ -7,6 +7,7 @@ import {
   Wallet, ArrowLeft, Plus, PieChart, Sparkles, Car, Building2, UtensilsCrossed, ShoppingBag, Compass, CreditCard, X
 } from 'lucide-react';
 import type { Expense } from '../../types';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 export const ExpensesPage: React.FC = () => {
   const navigate = useNavigate();
@@ -22,6 +23,8 @@ export const ExpensesPage: React.FC = () => {
   const [isSplit, setIsSplit] = useState(true);
 
   const [saveError, setSaveError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(showAddModal, () => setShowAddModal(false), dialogRef);
 
   // Only the trip's saved expenses, with their real date (no local copies, so nothing is counted twice).
   const combinedExpenses: Expense[] = tripExpenses.map(e => ({
@@ -245,7 +248,7 @@ export const ExpensesPage: React.FC = () => {
       {/* Log Expense Modal Overlay */}
       {showAddModal && (
         <Portal>
-          <div className="fixed inset-0 z-[var(--z-modal)] flex items-end-safe sm:items-center-safe justify-center bg-[#1F2522]/40 backdrop-blur-xs p-4 animate-fadeIn overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div ref={dialogRef} className="fixed inset-0 z-[var(--z-modal)] flex items-end-safe sm:items-center-safe justify-center bg-[#1F2522]/40 backdrop-blur-xs p-4 animate-fadeIn overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]">
           <form
             onSubmit={handleCreate}
             className="w-full max-w-md bg-white border border-[#D9DEDA] rounded-3xl p-6 space-y-4 shadow-xl animate-slideUp text-[#1F2522]"

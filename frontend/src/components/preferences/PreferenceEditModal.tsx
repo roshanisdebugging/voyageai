@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Portal } from '../common/Portal';
 import { useAuth } from '../../auth/AuthContext';
 import type {
@@ -14,6 +14,7 @@ import {
   X, Check, Sun, Compass, UtensilsCrossed, Landmark, Trees, Sparkles, Wallet, Moon,
   Footprints, Bike, Car, Bus, Apple, Leaf, Utensils, Coffee, Wine, Fish, Theater
 } from 'lucide-react';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 interface PreferenceEditModalProps {
   isOpen: boolean;
@@ -42,6 +43,9 @@ export const PreferenceEditModal: React.FC<PreferenceEditModalProps> = ({
 
   const [customBudgetAmount, setCustomBudgetAmount] = useState<number>(initialBudgetAmount);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(isOpen, onClose, dialogRef);
+
   if (!isOpen) return null;
 
   const handleSave = async () => {
@@ -66,7 +70,7 @@ export const PreferenceEditModal: React.FC<PreferenceEditModalProps> = ({
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[var(--z-modal)] flex items-center-safe justify-center p-3 sm:p-6 pb-[80px] lg:pb-6 bg-[#1F2522]/50 backdrop-blur-xs animate-fadeIn overflow-y-auto">
+      <div ref={dialogRef} className="fixed inset-0 z-[var(--z-modal)] flex items-center-safe justify-center p-3 sm:p-6 pb-[80px] lg:pb-6 bg-[#1F2522]/50 backdrop-blur-xs animate-fadeIn overflow-y-auto">
       <div className="w-full max-w-lg bg-white border border-[#D9DEDA] rounded-3xl max-h-[calc(100dvh-100px)] lg:max-h-[85vh] flex flex-col shadow-2xl overflow-hidden my-auto text-[#1F2522]">
         
         {/* Header */}

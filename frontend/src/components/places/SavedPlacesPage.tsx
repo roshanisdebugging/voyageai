@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useToast } from '../common/UndoToast';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Heart, MapPin, Star, Navigation, Trash2, Compass, Check, Loader2, ExternalLink } from 'lucide-react';
@@ -6,6 +6,7 @@ import type { SavedPlace } from '../../services/savedPlacesApi';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchSavedPlaces, savePlaceThunk, unsavePlaceThunk } from '../../store/reducers/savedPlacesSlice';
 import { GoogleMapsAttribution } from '../common/GoogleMapsAttribution';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 export const SavedPlacesPage: React.FC = () => {
   const navigate = useNavigate();
@@ -18,6 +19,8 @@ export const SavedPlacesPage: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(Boolean(confirmDeleteId), () => setConfirmDeleteId(null), dialogRef);
 
   // Full-page loader only when there is nothing cached to show; otherwise refresh in the background.
   const loading = !isInitialized && places.length === 0 && fetching;
@@ -73,7 +76,7 @@ export const SavedPlacesPage: React.FC = () => {
 
       {/* Confirmation Modal */}
       {confirmDeleteId && (
-        <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-[#1F2522]/50 backdrop-blur-xs animate-fadeIn">
+        <div ref={dialogRef} className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-[#1F2522]/50 backdrop-blur-xs animate-fadeIn">
           <div className="bg-white rounded-3xl p-6 max-w-sm w-full border border-[#D9DEDA] shadow-2xl space-y-4 animate-slideUp text-center">
             <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center mx-auto">
               <Trash2 className="w-6 h-6" />

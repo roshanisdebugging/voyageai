@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Calendar, Clock, Sparkles, Check, Loader2, MapPin, Sunrise, Sun, Sunset, Moon } from 'lucide-react';
 import { Portal } from '../common/Portal';
 import './itineraryDialog.css';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 export interface ItineraryDayOption {
   id: string;
@@ -101,6 +102,9 @@ export const AddToItineraryModal: React.FC<AddToItineraryModalProps> = ({
     }
   }, [isOpen, effectiveDays]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(isOpen, onClose, dialogRef);
+
   if (!isOpen) return null;
 
   const activeDay = effectiveDays.find((d) => d.id === selectedDayId) || effectiveDays[0];
@@ -125,6 +129,7 @@ export const AddToItineraryModal: React.FC<AddToItineraryModalProps> = ({
   return (
     <Portal>
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby={dialogId}

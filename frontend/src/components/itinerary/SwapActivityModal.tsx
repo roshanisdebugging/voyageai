@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Portal } from '../common/Portal';
 import { useApp } from '../../context/AppContext';
 import { useTrip } from '../../features/trip/TripContext';
@@ -8,6 +8,7 @@ import { Sparkles, RefreshCw, X, Clock, MapPin, Check, AlertCircle } from 'lucid
 import { isMockPayload } from '../../utils/mockIndicator';
 import { MockCardAlert } from '../common/MockCardAlert';
 import './itineraryDialog.css';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 export interface SwapOptionItem {
   id: string;
@@ -96,6 +97,9 @@ export const SwapActivityModal: React.FC = () => {
     };
   }, [isSwapModalOpen, swapContext, destName, targetTitle, dayNum, currentTrip, swapTrip]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(isSwapModalOpen && Boolean(swapContext), closeSwapAssistant, dialogRef);
+
   if (!isSwapModalOpen || !swapContext) return null;
 
   const handleExecuteSwap = async (selectedOption: SwapOptionItem) => {
@@ -136,6 +140,7 @@ export const SwapActivityModal: React.FC = () => {
   return (
     <Portal>
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="swap-activity-title"

@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Portal } from '../common/Portal';
 import { loadGoogleLibrary } from './googleMapsLoader';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 interface Map3DLike extends HTMLElement {
   flyCameraAround?: (o: object) => void;
@@ -12,6 +13,9 @@ interface Map3DLike extends HTMLElement {
 const FlyoverDialog: React.FC<{ lat: number; lng: number; name: string; onClose: () => void }> = ({ lat, lng, name, onClose }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(true, onClose, dialogRef);
 
   useEffect(() => {
     let el: Map3DLike | null = null;
@@ -44,7 +48,7 @@ const FlyoverDialog: React.FC<{ lat: number; lng: number; name: string; onClose:
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[var(--z-modal)] bg-black/80 flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-label={`3D view of ${name}`}>
+      <div ref={dialogRef} className="fixed inset-0 z-[var(--z-modal)] bg-black/80 flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-label={`3D view of ${name}`}>
         <div className="relative w-full max-w-3xl h-[70dvh] rounded-3xl overflow-hidden bg-zinc-900">
           <div ref={hostRef} className="absolute inset-0" />
           {failed && (

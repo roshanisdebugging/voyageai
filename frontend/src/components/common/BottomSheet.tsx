@@ -1,5 +1,6 @@
 import React, { useEffect, useCallback, useRef, useState, useId } from 'react';
 import { X } from 'lucide-react';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 interface BottomSheetProps {
   isOpen: boolean;
@@ -37,6 +38,9 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const startYRef = useRef(0);
   const currentYRef = useRef(0);
+
+  // Desktop: focus moves in and returns to the opener (Escape is handled below).
+  useDialogKeys(isOpen, onClose, sheetRef, { escape: false });
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {

@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useToast } from './UndoToast';
 import { useApp } from '../../context/AppContext';
 import { MapPin, Star, Navigation, Sparkles, X, Car, Heart, Check, Loader2 } from 'lucide-react';
 import { checkPlaceSaved } from '../../services/savedPlacesApi';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchSavedPlaces, savePlaceThunk, unsavePlaceThunk, selectIsPlaceSaved } from '../../store/reducers/savedPlacesSlice';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 export interface PlaceDetailItem {
   id: string;
@@ -42,6 +43,8 @@ const PlaceDetailSheetBody: React.FC<{ item: PlaceDetailItem; onClose: () => voi
   const sliceSaved = useAppSelector((s) => selectIsPlaceSaved(s, item.id));
   const [fallbackSaved, setFallbackSaved] = useState<boolean>(false);
   const isSaved = sliceSaved ?? fallbackSaved;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(true, onClose, dialogRef);
   const sliceLoadedRef = React.useRef(false);
   sliceLoadedRef.current = sliceSaved !== undefined;
   const { showToast } = useToast();
@@ -128,7 +131,7 @@ const PlaceDetailSheetBody: React.FC<{ item: PlaceDetailItem; onClose: () => voi
   };
 
   return (
-    <div className="fixed inset-0 z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#1F2522]/40 backdrop-blur-xs animate-fadeIn">
+    <div ref={dialogRef} className="fixed inset-0 z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#1F2522]/40 backdrop-blur-xs animate-fadeIn">
       <div className="w-full max-w-lg max-h-[85vh] sm:max-h-[90vh] overflow-y-auto bg-[var(--color-surface)] border border-[var(--color-border)] rounded-t-3xl sm:rounded-3xl p-6 pb-20 sm:pb-6 mb-16 sm:mb-0 space-y-5 shadow-2xl animate-slideUp text-[var(--color-text-primary)] relative">
         
         {/* Floating Toast Notification */}

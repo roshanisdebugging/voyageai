@@ -2,10 +2,11 @@
  * Tapping a travel line: who it is from and to, and an "Open in Google Maps" link with both coordinates.
  * The link just opens Google Maps; the app makes no Google call here.
  */
-import React from 'react';
+import React, { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ExternalLink, MapPin, Navigation, X } from 'lucide-react';
 import { googleMapsDirectionsUrl, originLabel } from '../../services/deviceLocationLogic';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 export interface RouteOriginSheetProps {
   origin: { lat: number; lng: number; accuracy_m: number };
@@ -16,8 +17,10 @@ export interface RouteOriginSheetProps {
 }
 
 export const RouteOriginSheet: React.FC<RouteOriginSheetProps> = ({ origin, dest, summary, onClose }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(true, onClose, dialogRef);
   const body = (
-    <div className="fixed inset-0 z-[1200] flex items-end justify-center bg-black/40" role="dialog" aria-modal="true"
+    <div ref={dialogRef} className="fixed inset-0 z-[1200] flex items-end justify-center bg-black/40" role="dialog" aria-modal="true"
       aria-label="Route details" onClick={onClose}>
       <div className="w-full max-w-md rounded-t-3xl bg-[var(--color-surface)] p-5 pb-8 space-y-4 shadow-xl"
         onClick={(e) => e.stopPropagation()}>

@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Portal } from './Portal';
 import { useApp } from '../../context/AppContext';
 import { Search, MapPin, Navigation, AlertTriangle, CheckCircle2, X, Loader2, Crosshair } from 'lucide-react';
 import { resolvePlace, suggestPlaces, SUGGEST_MIN_CHARS, type PlaceSuggestion } from '../../services/placesApi';
 import { GoogleMapsAttribution } from './GoogleMapsAttribution';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 export const ManualLocationModal: React.FC = () => {
   const {
@@ -47,6 +48,9 @@ export const ManualLocationModal: React.FC = () => {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(isLocationModalOpen, () => setIsLocationModalOpen(false), dialogRef);
+
   if (!isLocationModalOpen) return null;
 
   const isLowAccuracy = locationSource === 'gps' && userLocationAccuracy !== null && userLocationAccuracy > 1000;
@@ -74,7 +78,7 @@ export const ManualLocationModal: React.FC = () => {
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[var(--z-modal)] flex items-center-safe justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fadeIn overflow-y-auto">
+      <div ref={dialogRef} className="fixed inset-0 z-[var(--z-modal)] flex items-center-safe justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fadeIn overflow-y-auto">
       <div className="w-full max-w-md bg-[#0D1117] border border-teal-500/40 rounded-3xl p-6 shadow-2xl space-y-5 text-white relative overflow-hidden">
         {/* Decorative Top Glow */}
         <div className="absolute -top-16 -left-16 w-32 h-32 bg-teal-500/20 rounded-full blur-3xl" />

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { X, Car, Navigation, ExternalLink } from 'lucide-react';
 import { googleMapsDirectionsUrl, uberRideUrl } from '../../utils/rideLinks';
+import { useDialogKeys } from '../../hooks/useDialogKeys';
 
 /**
  * "Book a ride" sheet. The app can't book cabs itself, so it hands the ride over to a real
@@ -11,13 +12,16 @@ import { googleMapsDirectionsUrl, uberRideUrl } from '../../utils/rideLinks';
 export const CabBookingModal: React.FC = () => {
   const { isCabModalOpen, setIsCabModalOpen, cabDestination } = useApp();
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(isCabModalOpen, () => setIsCabModalOpen(false), dialogRef);
+
   if (!isCabModalOpen) return null;
 
   const target = { name: cabDestination || 'your destination' };
   const close = () => setIsCabModalOpen(false);
 
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-[#1F2522]/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+    <div ref={dialogRef} className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-[#1F2522]/60 backdrop-blur-sm animate-fadeIn overflow-y-auto">
       <div className="w-full max-w-lg bg-white border border-[#D9DEDA] rounded-3xl p-6 space-y-5 shadow-2xl relative text-[#1F2522] my-auto">
         <button
           onClick={close}
