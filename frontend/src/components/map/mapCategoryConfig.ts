@@ -128,13 +128,3 @@ export const getCanonicalCategory = (category: string = '', name: string = ''): 
   // 4. Sights & Landmarks (default for points of interest, temples, monuments, parks, nature, etc.)
   return 'sights';
 };
-
-/**
- * Returns canonical category config object based on category string and place name.
- */
-export const getCategoryConfig = (category: string, name: string = ''): CategoryStyle => {
-  const cat = (category || '').toLowerCase();
-  if (cat === 'all') return MAP_CATEGORY_CONFIG.all;
-  const canonical = getCanonicalCategory(category, name);
-  return MAP_CATEGORY_CONFIG[canonical] || MAP_CATEGORY_CONFIG.sights;
-};

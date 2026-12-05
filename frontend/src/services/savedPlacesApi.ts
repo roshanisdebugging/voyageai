@@ -17,7 +17,6 @@ export interface SavedPlaceItem {
 }
 
 export type SavedPlace = SavedPlaceItem;
-export type SavePlacePayload = SavedPlaceItem;
 
 /**
  * 1. Unified Save

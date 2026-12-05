@@ -4,8 +4,6 @@
  * catalog). Nothing here invents a picture: no URL -> null -> the UI shows <ImagePlaceholder>.
  */
 
-export type ImageSource = 'google' | 'wikipedia' | 'pexels' | 'catalog';
-
 export interface ImageCreditInfo {
   source?: string | null;
   credit?: string | null;
