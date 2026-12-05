@@ -4,7 +4,7 @@ import { AlertTriangle, Archive, ArrowRight, History, Luggage, Plus, RefreshCw, 
 import { useAppDispatch, useAppSelector } from '../../../store/hooks';
 import { fetchUserTrips } from '../../../store/reducers/tripsSlice';
 import type { Trip } from '../../../features/trip/types';
-import { TRIP_TABS, featuredTripId, orderedForTab, tripsForTab, tripsSummary, type TripTab } from '../tripsModel';
+import { TRIP_TABS, desktopTripsForTab, featuredTripId, orderedForTab, tripsSummary, type TripTab } from '../tripsModel';
 import { TripCard } from './TripCard';
 import '../../../styles/desktop-trips.css';
 
@@ -34,14 +34,17 @@ const Skeleton: React.FC = () => (
 /** What an empty tab says, and its one way forward. */
 function emptyContent(tab: TripTab, trips: Trip[]) {
   const none = trips.length === 0;
-  const planning = tripsForTab(trips, 'ACTIVE').length;
+  const upcoming = desktopTripsForTab(trips, 'UPCOMING').length;
+  const active = desktopTripsForTab(trips, 'ACTIVE').length;
   const plan = { label: none ? 'Plan your first trip' : 'Plan a trip', to: null as TripTab | null };
-  const current = none || planning === 0 ? plan : { label: 'View planning trips', to: 'ACTIVE' as TripTab };
+  const current = upcoming > 0 ? { label: 'View upcoming trips', to: 'UPCOMING' as TripTab }
+    : active > 0 ? { label: 'View active trips', to: 'ACTIVE' as TripTab }
+    : plan;
   switch (tab) {
     case 'ACTIVE':
-      return { Icon: Luggage, title: 'Nothing in the works', text: 'Trips you are planning or travelling on show up here.', action: plan };
+      return { Icon: Luggage, title: 'No trip under way', text: 'A trip moves here on its start date.', action: current };
     case 'UPCOMING':
-      return { Icon: CalendarClock, title: 'No upcoming trips', text: planning > 0 ? 'Trips you are still planning are under Active / Planning.' : 'Confirmed trips that have not started yet show up here.', action: current };
+      return { Icon: CalendarClock, title: 'No upcoming trips', text: 'Trips that start after today show up here.', action: plan };
     case 'PAST':
       return { Icon: History, title: 'No past trips yet', text: 'A trip moves here after its end date.', action: current };
     default:
@@ -132,7 +135,7 @@ export const TripsDesktop: React.FC<Props> = ({ trips, tab, onTab, onOpen, onArc
         {TRIP_TABS.map((item) => (
           <button key={item.id} type="button" aria-pressed={tab === item.id} onClick={() => onTab(item.id)} className="d-segment">
             {item.label}
-            {isInitialized && <span className="d-segment-count">{tripsForTab(trips, item.id).length}</span>}
+            {isInitialized && <span className="d-segment-count">{desktopTripsForTab(trips, item.id).length}</span>}
           </button>
         ))}
       </div>

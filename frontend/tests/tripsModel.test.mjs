@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { loadTs } from './tsload.mjs';
 
-const { tripsForTab, orderedForTab, featuredTripId, tripPhase, statusChip, countdown, distinctTitle, tripsSummary } =
+const { tripsForTab, desktopTripsForTab, defaultDesktopTab, orderedForTab, featuredTripId, tripPhase, statusChip, countdown, distinctTitle, tripsSummary } =
   await loadTs(fileURLToPath(new URL('../src/components/trips/tripsModel.ts', import.meta.url)));
 
 const today = '2026-12-04';
@@ -17,9 +17,16 @@ const trips = [
   trip('shelved', '2026-12-20', '2026-12-22', 'ARCHIVED'),
 ];
 const ids = (list) => list.map((t) => t.id);
+const [later, now, soon, old, recent, shelved] = trips;
 
 assert.deepEqual(ids(tripsForTab(trips, 'ACTIVE', today)), ['later', 'now', 'soon']);
-assert.deepEqual(ids(orderedForTab(trips, 'ACTIVE', today)), ['now', 'soon', 'later'], 'soonest first');
+assert.deepEqual(ids(orderedForTab(trips, 'ACTIVE', today)), ['now'], 'desktop: only trips that have started');
+assert.deepEqual(ids(orderedForTab(trips, 'UPCOMING', today)), ['soon', 'later'], 'desktop: soonest first');
+assert.deepEqual(ids(desktopTripsForTab([trip('today', today, today), trip('undated', '', '')], 'ACTIVE', today)), ['today', 'undated']);
+assert.deepEqual(ids(desktopTripsForTab([trip('confirmed', '2026-12-01', '2026-12-08', 'CONFIRMED')], 'ACTIVE', today)), ['confirmed']);
+assert.equal(defaultDesktopTab(trips, today), 'ACTIVE');
+assert.equal(defaultDesktopTab([soon, later].filter(Boolean), today), 'UPCOMING');
+assert.equal(defaultDesktopTab([], today), 'ACTIVE');
 assert.deepEqual(ids(orderedForTab(trips, 'PAST', today)), ['recent', 'old'], 'newest first');
 assert.deepEqual(ids(tripsForTab(trips, 'UPCOMING', today)), []);
 assert.deepEqual(ids(tripsForTab(trips, 'ARCHIVED', today)), ['shelved']);
@@ -30,9 +37,8 @@ assert.equal(featuredTripId(ahead, 'ACTIVE'), 'a');
 assert.equal(featuredTripId(ahead, 'PAST'), null);
 assert.equal(featuredTripId([], 'ACTIVE'), null);
 
-const [later, now, soon, old, recent, shelved] = trips;
 assert.deepEqual([now, soon, old, recent, shelved].map((t) => tripPhase(t, today)), ['travelling', 'ahead', 'past', 'past', 'shelved']);
-assert.deepEqual([now, soon, recent, shelved].map((t) => statusChip(t, today)), ['Travelling', 'Planning', 'Completed', 'Archived']);
+assert.deepEqual([now, soon, recent, shelved].map((t) => statusChip(t, today)), ['Travelling', 'Upcoming', 'Completed', 'Archived']);
 assert.equal(countdown(now, today), 'Day 2 of 4');
 assert.equal(countdown(soon, today), 'In 5 days');
 assert.equal(countdown(later, today), 'In 37 days');
@@ -43,7 +49,7 @@ assert.equal(distinctTitle(now), null, 'the default title only repeats the desti
 assert.equal(distinctTitle({ ...now, title: 'goa' }), null);
 assert.equal(distinctTitle({ ...now, title: 'Beach week' }), 'Beach week');
 
-assert.equal(tripsSummary(trips, today), '3 active or planning · 2 past · 1 archived');
+assert.equal(tripsSummary(trips, today), '1 active · 2 upcoming · 2 past · 1 archived');
 assert.equal(tripsSummary([], today), 'No trips yet');
 
 console.log('PASS tripsModel: tabs, order, featured trip, chip, countdown, titles, summary');

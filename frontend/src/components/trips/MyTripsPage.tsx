@@ -6,7 +6,7 @@ import { ImageCredit } from '../common/ImageCredit';
 import { SafeImage } from '../common/SafeImage';
 import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
 import { TripsDesktop } from './desktop/TripsDesktop';
-import { tripsForTab, type TripTab } from './tripsModel';
+import { defaultDesktopTab, tripsForTab, type TripTab } from './tripsModel';
 import { formatDateRange } from '../home/tripDates';
 import type { Trip } from '../../features/trip/types';
 import {
@@ -19,8 +19,9 @@ export const MyTripsPage: React.FC = () => {
 
   const location = useLocation();
   const requestedTab = (location.state as { tab?: TripTab } | null)?.tab;
-  const [activeTab, setActiveTab] = useState<TripTab>(requestedTab || 'ACTIVE');
+  const [chosenTab, setActiveTab] = useState<TripTab | null>(requestedTab || null);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const activeTab: TripTab = chosenTab ?? (isDesktop ? defaultDesktopTab(trips) : 'ACTIVE');
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Deletion / Cancellation Bottom Sheet Confirmation
@@ -77,8 +78,10 @@ export const MyTripsPage: React.FC = () => {
     navigate('/trip/itinerary');
   };
 
-  const askFor = (trip: Trip, actionType: 'DELETE' | 'ARCHIVE') =>
+  const askFor = (trip: Trip, actionType: 'DELETE' | 'ARCHIVE') => {
+    setActiveTab(activeTab); // stay on this tab even if its last trip goes
     setConfirmActionModal({ isOpen: true, tripId: trip.id, tripTitle: trip.title, actionType });
+  };
 
   const confirmTrip = trips.find(trip => trip.id === confirmActionModal.tripId);
   const confirmDates = confirmTrip ? formatDateRange(confirmTrip.startDate, confirmTrip.endDate) : null;
