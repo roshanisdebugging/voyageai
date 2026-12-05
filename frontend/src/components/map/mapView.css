@@ -142,6 +142,7 @@
   cursor: pointer;
   will-change: transform;
 }
+.vg-pin__name { display: none; }
 .vg-pin__badge {
   width: 34px;
   height: 34px;

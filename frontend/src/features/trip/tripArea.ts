@@ -30,7 +30,7 @@ function coordsOf(p: PlaceCoords | null | undefined): [number, number] | null {
 const warnedTrips = new Set<string>();
 
 /** The middle of the trip area: the destination, else the average of the itinerary's activities, else unknown. */
-function tripCentre(trip: NonNullable<AreaTrip>, itinerary: AreaItinerary): [number, number] | null {
+export function tripCentre(trip: NonNullable<AreaTrip>, itinerary: AreaItinerary): [number, number] | null {
   const dest = coordsOf(trip.destination);
   if (dest) return dest;
   const points = (itinerary?.days || []).flatMap((d) => d.activities || []).map(coordsOf).filter((c) => c !== null);

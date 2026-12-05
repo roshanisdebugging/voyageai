@@ -222,7 +222,7 @@ const AppShell: React.FC = () => {
   const [railMicSlot, setRailMicSlot] = useState<HTMLDivElement | null>(null);
   const isItineraryView = /^\/(?:trip(?:\/(?:itinerary|details))?|itinerary)\/?$/i.test(location.pathname)
     && !['food', 'rides', 'expenses'].includes(tripView);
-  const [panelOpen, setPanelOpen] = useAssistantPanelOpen(isItineraryView);
+  const [panelOpen, setPanelOpen] = useAssistantPanelOpen(isItineraryView, isMapView);
   const [chatOpen, setChatOpen] = useState(false);
   // A folded panel opens while a voice Confirm card waits, without changing the remembered choice.
   const confirmPending = useConfirmPending();

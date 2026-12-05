@@ -5,6 +5,8 @@ import { useMediaQuery } from '../../hooks/useMediaQuery';
 export const ASSISTANT_PANEL_KEY = 'cruiser_assistant_panel';
 /** The separate choice for the itinerary on a narrower desktop. */
 export const ITINERARY_PANEL_KEY = 'cruiser_assistant_panel_itinerary';
+/** And for the map, which wants the width. */
+export const MAP_PANEL_KEY = 'cruiser_assistant_panel_map';
 
 /** Below this width an open panel leaves the itinerary no room for its right column. */
 const NARROW_DESKTOP_QUERY = '(max-width: 1279.98px)';
@@ -17,21 +19,22 @@ function readOpen(key: string, fallback: boolean): boolean {
 }
 
 /**
- * The panel starts open everywhere, except on the itinerary below 1280px, where it starts folded.
- * Each of the two remembers what the user last chose there.
+ * The panel starts open everywhere, except on the map and on the itinerary below 1280px, where it starts folded.
+ * Each of the three remembers what the user last chose there.
  */
-export function useAssistantPanelOpen(isItinerary: boolean): [boolean, (open: boolean) => void] {
+export function useAssistantPanelOpen(isItinerary: boolean, isMap: boolean): [boolean, (open: boolean) => void] {
   const narrow = useMediaQuery(NARROW_DESKTOP_QUERY);
   const [general, setGeneral] = useState(() => readOpen(ASSISTANT_PANEL_KEY, true));
   const [itinerary, setItinerary] = useState(() => readOpen(ITINERARY_PANEL_KEY, false));
-  const useItineraryChoice = isItinerary && narrow;
+  const [map, setMap] = useState(() => readOpen(MAP_PANEL_KEY, false));
+  const key = isMap ? MAP_PANEL_KEY : isItinerary && narrow ? ITINERARY_PANEL_KEY : ASSISTANT_PANEL_KEY;
 
   const save = useCallback((next: boolean) => {
-    (useItineraryChoice ? setItinerary : setGeneral)(next);
+    (key === MAP_PANEL_KEY ? setMap : key === ITINERARY_PANEL_KEY ? setItinerary : setGeneral)(next);
     try {
-      window.localStorage.setItem(useItineraryChoice ? ITINERARY_PANEL_KEY : ASSISTANT_PANEL_KEY, next ? 'open' : 'closed');
+      window.localStorage.setItem(key, next ? 'open' : 'closed');
     } catch { /* private mode */ }
-  }, [useItineraryChoice]);
+  }, [key]);
 
-  return [useItineraryChoice ? itinerary : general, save];
+  return [key === MAP_PANEL_KEY ? map : key === ITINERARY_PANEL_KEY ? itinerary : general, save];
 }

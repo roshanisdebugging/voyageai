@@ -4,7 +4,7 @@ import { ReduxProvider } from './store';
 import { CACHE_STORAGE_KEY } from './store/cache/persist';
 import { VOICE_LANGUAGE_KEY } from './voice/voiceLanguage';
 import { VOICE_ENGINE_KEY } from './voice/voiceEngine';
-import { ASSISTANT_PANEL_KEY, ITINERARY_PANEL_KEY } from './components/tour-guide/assistantPanelPref';
+import { ASSISTANT_PANEL_KEY, ITINERARY_PANEL_KEY, MAP_PANEL_KEY } from './components/tour-guide/assistantPanelPref';
 import './styles/index.css';
 import App from './App.tsx';
 
@@ -15,7 +15,7 @@ import App from './App.tsx';
 if (typeof window !== 'undefined') {
   try {
     const keep: Record<string, string> = {};
-    for (const key of ['cruiser_theme', VOICE_LANGUAGE_KEY, CACHE_STORAGE_KEY, VOICE_ENGINE_KEY, ASSISTANT_PANEL_KEY, ITINERARY_PANEL_KEY]) {
+    for (const key of ['cruiser_theme', VOICE_LANGUAGE_KEY, CACHE_STORAGE_KEY, VOICE_ENGINE_KEY, ASSISTANT_PANEL_KEY, ITINERARY_PANEL_KEY, MAP_PANEL_KEY]) {
       const value = window.localStorage?.getItem(key);
       if (value !== null && value !== undefined) keep[key] = value;
     }

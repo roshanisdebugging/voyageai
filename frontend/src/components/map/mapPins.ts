@@ -18,7 +18,12 @@ export function createPlacePin(style: PinStyle, title: string, dropDelayMs = 0):
   badge.setAttribute('aria-hidden', 'true');
   const tip = document.createElement('div');
   tip.className = 'vg-pin__tip';
-  el.append(badge, tip);
+  // The name over a selected pin (desktop only; mapView.css keeps it hidden elsewhere).
+  const name = document.createElement('div');
+  name.className = 'vg-pin__name';
+  name.textContent = title;
+  name.setAttribute('aria-hidden', 'true');
+  el.append(badge, tip, name);
   el.title = title;
   return el;
 }

@@ -34,6 +34,14 @@ import { RouteOriginSheet } from '../common/RouteOriginSheet';
 import { createClusterBubble, createPlacePin, createSearchPin, createUserDot, setPinSelected } from './mapPins';
 import { GoogleMapsAttribution } from '../common/GoogleMapsAttribution';
 import { PlaceCardActions } from './PlaceCardActions';
+import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
+import { useHasActiveTrip } from '../../features/trip/useHasActiveTrip';
+import { tripCentre } from '../../features/trip/tripArea';
+import { MapPanel } from './desktop/MapPanel';
+import { PlaceDetail } from './desktop/PlaceDetail';
+import { MapStage } from './desktop/MapStage';
+import { areaOf, directionsUrl, emptyText, listCaption, movedAway, nearestFirst, outsideBanner, type MapScope } from './desktop/mapPanelModel';
+import '../../styles/desktop-map.css';
 
 // Shown when there is no location and no trip yet, so search still works.
 const INDIA_CENTER: [number, number] = [22.9734, 78.6569];
@@ -87,8 +95,10 @@ const prefersReducedMotion = () =>
 
 /** `tools`: the floating mic (its slot), drawn over the map above Google's attribution. */
 export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
-  const { userLocation, isFollowMode, setIsFollowMode } = useApp();
-  const { currentTrip } = useTrip();
+  const { userLocation, isFollowMode, setIsFollowMode, requestGPSLocation } = useApp();
+  const { currentTrip, currentItinerary } = useTrip();
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const hasTrip = useHasActiveTrip();
   const { mapFocusTarget, setMapFocusTarget, navigateToExplore } = useNavigation();
   const navigate = useNavigate();
   const { theme } = useTheme();
@@ -113,6 +123,26 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
   const [sheetPlace, setSheetPlace] = useState<PlaceItem | null>(null);
   const [activeCategory, setActiveCategory] = useState<CanonicalCategoryKey>('all');
   const [isLoadingPlaces, setIsLoadingPlaces] = useState<boolean>(false);
+  const [placesFailed, setPlacesFailed] = useState(false);
+  const [placesAnswered, setPlacesAnswered] = useState(false);
+  const placesSeqRef = useRef(0);
+
+  // Desktop: where the list looks. Phones always look around the device (or the trip when there is no position).
+  const [scopeChoice, setScopeChoice] = useState<'near' | 'trip' | null>(null);
+  const [area, setArea] = useState<{ lat: number; lng: number; radius: number } | null>(null);
+  const [view, setView] = useState<{ lat: number; lng: number; radius: number } | null>(null);
+  const [userMoved, setUserMoved] = useState(false);
+  const [hoverPlace, setHoverPlace] = useState<PlaceItem | null>(null);
+  const [mapAttempt, setMapAttempt] = useState(0);
+  const tripPoint = hasTrip && currentTrip ? tripCentre(currentTrip, currentItinerary) : null;
+  const tripName = tripPoint ? currentTrip?.destination?.name?.split(',')[0].trim() || 'your trip' : '';
+  const scope: MapScope = area ? 'area' : scopeChoice === 'trip' && tripPoint ? 'trip' : scopeChoice ?? (userLocation || !tripPoint ? 'near' : 'trip');
+  const searchCentre: [number, number] | null = !isDesktop ? activeCoords
+    : area ? [area.lat, area.lng] : scope === 'trip' ? tripPoint : userLocation;
+  const searchRadius = isDesktop && area ? area.radius : 5000;
+  const searchLat = searchCentre?.[0];
+  const searchLng = searchCentre?.[1];
+  const highlightRef = useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
 
   // Google map state
   const [mapStatus, setMapStatus] = useState<MapStatus>('loading');
@@ -262,18 +292,22 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
   // Fetch ALL nearby POIs once per location anchor (never on category filter click!)
   const fetchMapPlaces = useCallback(async (
     centerLat: number,
-    centerLng: number
+    centerLng: number,
+    radius: number = 5000
   ) => {
+    const seq = ++placesSeqRef.current;
     setIsLoadingPlaces(true);
+    setPlacesFailed(false);
     try {
       const baseUrl = getApiBaseUrl();
       // Fetch all nearby POIs in one call so category filtering is completely client-side
-      const url = `${baseUrl}/api/places/nearby?lat=${centerLat}&lng=${centerLng}&radius=5000&limit=40`;
+      const url = `${baseUrl}/api/places/nearby?lat=${centerLat}&lng=${centerLng}&radius=${radius}&limit=40`;
 
       const res = await fetch(url, { headers: DEFAULT_HEADERS });
-
-      if (res.ok) {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      {
         const data = await res.json();
+        if (seq !== placesSeqRef.current) return; // a newer search is on its way
         const rawItems = Array.isArray(data)
           ? data
           : (data.places || data.results || []);
@@ -303,21 +337,25 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
           return;
         }
       }
+      setAllPlaces([]);
     } catch (err) {
       console.warn('[MAP] Failed to fetch nearby POIs:', err);
+      if (seq !== placesSeqRef.current) return;
+      setAllPlaces([]);
+      setPlacesFailed(true);
     } finally {
-      setIsLoadingPlaces(false);
+      if (seq === placesSeqRef.current) {
+        setIsLoadingPlaces(false);
+        setPlacesAnswered(true);
+      }
     }
-
-    setAllPlaces([]);
   }, []);
 
   // Initial load: Only fetches when coordinates anchor changes
   useEffect(() => {
-    if (!activeCoords) return;
-    const [lat, lng] = activeCoords;
-    fetchMapPlaces(lat, lng);
-  }, [activeCoords, fetchMapPlaces]);
+    if (searchLat === undefined || searchLng === undefined) return;
+    fetchMapPlaces(searchLat, searchLng, searchRadius);
+  }, [searchLat, searchLng, searchRadius, fetchMapPlaces]);
 
   // ── GOOGLE MAP: create (again on a theme switch, keeping the view) and clean up ──
   useEffect(() => {
@@ -378,6 +416,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
 
         listeners.push(map.addListener('dragstart', () => {
           cancelFly();
+          setUserMoved(true);
           hasUserPannedRef.current = true;
           if (isFollowModeRef.current) setIsFollowMode(false);
         }));
@@ -390,6 +429,8 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
             mapType: (map.getMapTypeId() as MapTypeKey) || 'roadmap',
           };
           setIs3D((map.getTilt() ?? 0) > 10);
+          const bounds = map.getBounds();
+          if (bounds) setView(areaOf(bounds.toJSON()));
         }));
         google.maps.event.addListenerOnce(map, 'tilesloaded', () => {
           if (cancelled) return;
@@ -419,15 +460,17 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
       userMarkerRef.current = null;
       if (searchMarkerRef.current) searchMarkerRef.current.map = null;
       searchMarkerRef.current = null;
+      if (highlightRef.current) highlightRef.current.map = null;
+      highlightRef.current = null;
       routeLinesRef.current.forEach((l) => l.setMap(null));
       routeLinesRef.current = [];
       if (mapRef.current) google.maps.event.clearInstanceListeners(mapRef.current);
       mapRef.current = null;
       container.replaceChildren();
     };
-    // Re-created only when the theme changes; everything else updates the existing map in place.
+    // Re-created only when the theme changes (or on Retry); everything else updates the existing map in place.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [theme]);
+  }, [theme, mapAttempt]);
 
   // Latest coordinates for the (theme-keyed) init effect without re-running it.
   const activeCoordsRef = useRef(activeCoords);
@@ -619,10 +662,31 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
   // A pin tap also opens the slide-up sheet for that place.
   useEffect(() => {
     onPinTapRef.current = (place: PlaceItem) => {
+      if (isDesktop) { // highlight its row; the row opens the place
+        setSheetPlace(null);
+        setSelectedPlace(place);
+        setIsFollowMode(false);
+        mapRef.current?.panTo({ lat: place.latitude, lng: place.longitude });
+        return;
+      }
       focusPlace(place);
       setSheetPlace(place);
     };
-  }, [focusPlace]);
+  }, [focusPlace, isDesktop, setIsFollowMode]);
+
+  // Desktop: the hovered row's (else the selected) place gets a marker of its own on top, so it shows inside a cluster too.
+  const spot = isDesktop ? hoverPlace ?? sheetPlace ?? selectedPlace : null;
+  useEffect(() => {
+    const map = mapRef.current;
+    const lib = markerLibRef.current;
+    if (highlightRef.current) highlightRef.current.map = null;
+    highlightRef.current = null;
+    if (!map || !lib || !spot) return;
+    const el = createPlacePin(pinStyle(spot.category, spot.name), spot.name);
+    el.classList.remove('vg-pin--drop');
+    setPinSelected(el, true);
+    highlightRef.current = new lib.AdvancedMarkerElement({ map, position: { lat: spot.latitude, lng: spot.longitude }, content: el, zIndex: 2800, title: spot.name });
+  }, [spot?.id, spot?.latitude, spot?.longitude, mapGen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // When a place is selected, scroll its card into view
   useEffect(() => {
@@ -697,9 +761,9 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
     fittedRef.current = true;
     const bounds = new google.maps.LatLngBounds();
     filteredPlaces.forEach((p) => bounds.extend({ lat: p.latitude, lng: p.longitude }));
-    if (userLocation) bounds.extend({ lat: userLocation[0], lng: userLocation[1] });
+    if (userLocation && !(isDesktop && scope !== 'near')) bounds.extend({ lat: userLocation[0], lng: userLocation[1] });
     map.fitBounds(bounds, fitPadding(mapContainerRef.current, 40));
-  }, [filteredPlaces, mapGen, searchResult, mapFocusTarget, userLocation]);
+  }, [filteredPlaces, mapGen, searchResult, mapFocusTarget, userLocation, isDesktop, scope]);
 
   // ── BRIDGE LOGIC: Deep Link Target from Explore Mode / voice ──
   useEffect(() => {
@@ -853,7 +917,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
   }, [clearRouteLine, drawRoute, setIsFollowMode]);
 
   // A different place in the sheet (or none): forget the old route and its line.
-  const sheetPlaceId = sheetPlace?.id;
+  const sheetPlaceId = sheetPlace?.id ?? (isDesktop ? searchResult?.id : undefined);
   useEffect(() => {
     routeSeqRef.current++;
     setRoute(null);
@@ -981,6 +1045,18 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
     flyRafRef.current = requestAnimationFrame(step);
   };
 
+  const toggleSaved = (place: PlaceItem) => savedToggle.toggle({
+    place_id: place.id,
+    title: place.name,
+    category: place.category,
+    location_name: place.address,
+    location: place.address,
+    coordinates: [place.latitude, place.longitude],
+    rating: place.rating,
+    cost_text: place.price_approx,
+    description: place.description,
+  });
+
   const renderCardBody = (place: PlaceItem, onClose?: () => void) => (
     <>
       {/* No Google map on screen (key missing/paused): the card itself carries the attribution. */}
@@ -1041,19 +1117,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
                   add={addToTrip(place, addedPlaceDays.get(place.id))}
                   saved={savedToggle.isSaved(place.id)}
                   onAdd={() => itineraryAdd.open(place)}
-                  onToggleSave={() => {
-                    savedToggle.toggle({
-                      place_id: place.id,
-                      title: place.name,
-                      category: place.category,
-                      location_name: place.address,
-                      location: place.address,
-                      coordinates: [place.latitude, place.longitude],
-                      rating: place.rating,
-                      cost_text: place.price_approx,
-                      description: place.description,
-                    });
-                  }}
+                  onToggleSave={() => toggleSaved(place)}
                   onDetails={() => {
                     saveReturnView();
                     navigate(`/details/${encodeURIComponent(place.id)}`, {
@@ -1119,16 +1183,182 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
     document.documentElement.style.removeProperty('--mic-note-bottom');
   }, []);
 
+  // ── Desktop: the panel on the left, the controls over the map ──
+  const searchPlace: PlaceItem | null = searchResult && searchResult.latitude != null && searchResult.longitude != null ? {
+    id: searchResult.id || `focus-${searchResult.latitude}-${searchResult.longitude}`,
+    name: searchResult.name,
+    category: 'place',
+    latitude: searchResult.latitude,
+    longitude: searchResult.longitude,
+    address: (searchResult as { displayName?: string }).displayName || placeSubtitle(searchResult),
+    distanceMeters: searchDistanceMeters ?? undefined,
+  } : null;
+  const detailPlace = sheetPlace ?? searchPlace;
+
+  /** Forget the search without moving the map. */
+  const dropSearch = () => {
+    searchSeqRef.current++;
+    setSearchQuery('');
+    setSearchSuggestions([]);
+    setSearchMessage(null);
+    setIsSearching(false);
+    setSearchResult(null);
+    if (searchMarkerRef.current) searchMarkerRef.current.map = null;
+  };
+  const closeDetail = () => {
+    if (sheetPlace) setSheetPlace(null);
+    else dropSearch();
+  };
+
+  /** A different place to look at: the old list goes at once. */
+  const resetList = () => {
+    placesSeqRef.current++;
+    setAllPlaces([]);
+    setPlacesAnswered(false);
+    setPlacesFailed(false);
+    setVoiceResults(null);
+    setSelectedPlace(null);
+    setSheetPlace(null);
+    setHoverPlace(null);
+    setUserMoved(false);
+    dropSearch();
+  };
+  const changeScope = (next: 'near' | 'trip') => {
+    if (next === scope) return;
+    resetList();
+    setArea(null);
+    setScopeChoice(next);
+    const target = next === 'trip' ? tripPoint : userLocation;
+    fittedRef.current = false;
+    hasUserPannedRef.current = next === 'trip';
+    setIsFollowMode(next === 'near');
+    if (target) flyTo(target[0], target[1], 14);
+  };
+  const searchThisArea = () => {
+    const bounds = mapRef.current?.getBounds();
+    if (!bounds) return;
+    resetList();
+    fittedRef.current = true; // the map stays where the user put it
+    hasUserPannedRef.current = true;
+    setIsFollowMode(false);
+    setArea(areaOf(bounds.toJSON()));
+  };
+  const searched = searchCentre ? { lat: searchCentre[0], lng: searchCentre[1], radius: searchRadius } : null;
+  const offerAreaSearch = userMoved && view !== null && !isLoadingPlaces && !detailPlace && (!searched || movedAway(searched, view));
+
+  const listed = nearestFirst(filteredPlaces);
+  const addState = (place: PlaceItem) => addToTrip(place, addedPlaceDays.get(place.id));
+  const outside = listed.filter((p) => addState(p).hint !== null).length;
+
+  const openRoute = (place: PlaceItem) => {
+    if (canRoute(place) && travelPlan(devLoc, place).kind === 'route') void requestRoute(place, routeMode);
+    else window.open(directionsUrl(place.latitude, place.longitude), '_blank', 'noopener');
+  };
+
+  const desktop = isDesktop && (
+    <>
+      <MapPanel
+        onExplore={() => navigateToExplore()}
+        search={{
+          query: searchQuery,
+          onQuery: (q) => { setSearchQuery(q); if (searchResult) setSearchResult(null); },
+          onSubmit: () => void submitSearch(searchQuery),
+          onClear: dropSearch,
+          searching: isSearching,
+          suggestions: searchResult ? [] : searchSuggestions,
+          message: searchResult ? null : searchMessage,
+          onPick: (s) => void pickSuggestion(s),
+        }}
+        scope={scope}
+        destination={tripName}
+        onScope={changeScope}
+        categories={CATEGORY_FILTERS}
+        counts={categoryCounts}
+        category={activeCategory}
+        onCategory={(key) => setActiveCategory(key as CanonicalCategoryKey)}
+        voiceTitle={voiceResults?.title ?? null}
+        onClearVoice={() => { setVoiceResults(null); setSelectedPlace(null); }}
+        caption={voiceResults ? 'From your voice search · nearest first' : listCaption(scope, tripName)}
+        places={listed}
+        total={basePlaces.length}
+        loading={!voiceResults && searchCentre !== null && basePlaces.length === 0 && (isLoadingPlaces || !placesAnswered)}
+        failed={!voiceResults && placesFailed}
+        onRetry={() => { if (searchCentre) { setPlacesAnswered(false); void fetchMapPlaces(searchCentre[0], searchCentre[1], searchRadius); } }}
+        needsLocation={!voiceResults && searchCentre === null}
+        onLocate={() => { void requestGPSLocation(); }}
+        emptyLine={emptyText(activeCategory, scope, tripName)}
+        banner={outsideBanner(outside, listed.length, tripName)}
+        selectedId={selectedPlace?.id ?? null}
+        onHover={setHoverPlace}
+        onOpen={(place) => { setHoverPlace(null); focusPlace(place); setSheetPlace(place); }}
+        isSaved={(place) => savedToggle.isSaved(place.id)}
+        onSave={toggleSaved}
+        addedDay={(place) => addState(place).addedDay}
+        mapDown={mapStatus === 'unavailable'}
+        detail={detailPlace ? (
+          <PlaceDetail
+            key={detailPlace.id}
+            place={detailPlace}
+            onBack={closeDetail}
+            saved={savedToggle.isSaved(detailPlace.id)}
+            onSave={() => toggleSaved(detailPlace)}
+            add={addState(detailPlace)}
+            onAdd={() => itineraryAdd.open(detailPlace)}
+            audio={{ playing: playingPlaceId === detailPlace.id, loading: audioLoadingId === detailPlace.id, onToggle: () => void handlePlayNarration(detailPlace) }}
+            onDirections={() => openRoute(detailPlace)}
+            route={canRoute(detailPlace) ? {
+              plan: travelPlan(devLoc, detailPlace),
+              device: devLoc,
+              asked: route && route.placeId === detailPlace.id ? route : null,
+              mode: routeMode,
+              onMode: (mode) => { if (mode !== routeMode || route?.status !== 'ok') void requestRoute(detailPlace, mode); },
+              onOrigin: () => setOriginSheetFor(detailPlace),
+              onRetryLocation: devLoc.retry,
+            } : null}
+            mapDown={mapStatus === 'unavailable'}
+          />
+        ) : null}
+      />
+      <MapStage
+        status={mapStatus}
+        noKey={mapNoKey}
+        onRetryMap={() => { setMapStatus('loading'); setMapNoKey(false); setMapAttempt((n) => n + 1); }}
+        onZoom={(by) => { const map = mapRef.current; if (!map) return; cancelFly(); setUserMoved(true); map.setZoom((map.getZoom() ?? 15) + by); }}
+        following={isFollowMode && scope === 'near'}
+        canLocate={Boolean(userLocation)}
+        onLocate={() => { if (scope !== 'near') changeScope('near'); else handleRecenter(); }}
+        mapType={mapType}
+        onMapType={setMapType}
+        can3D={isVector}
+        is3D={is3D}
+        on3D={toggle3D}
+        onSearchArea={offerAreaSearch ? searchThisArea : null}
+      />
+      {originSheetFor && detailPlace && originSheetFor.id === detailPlace.id && devLoc.reading && (
+        <RouteOriginSheet
+          origin={devLoc.origin && devLoc.reading.accuracy_m <= 1000 ? devLoc.origin : devLoc.reading}
+          dest={{ name: detailPlace.name, lat: detailPlace.latitude, lng: detailPlace.longitude }}
+          summary={route && route.placeId === detailPlace.id && route.status === 'ok' && route.result
+            ? formatRouteSummary(route.result.distance_m, route.result.duration_s, route.result.mode) : null}
+          onClose={() => setOriginSheetFor(null)}
+        />
+      )}
+    </>
+  );
+
   return (
     <div
       ref={rootRef}
-      className="map-view relative isolate w-full min-h-0 flex-1 overflow-hidden bg-[#EFF1ED] dark:bg-zinc-950 select-none transition-colors"
+      className={`map-view${isDesktop ? ' d-map' : ''} relative isolate w-full min-h-0 flex-1 overflow-hidden bg-[#EFF1ED] dark:bg-zinc-950 select-none transition-colors`}
       data-map-search-result={Boolean(searchResult) || undefined}
     >
       {/* Map (Google Maps JavaScript API) */}
       <div ref={mapContainerRef} className="map-canvas z-0" aria-label="Map" role="region" />
 
       {tools && <div className="map-app-tools">{tools}</div>}
+
+      {desktop || (
+      <>
 
       {mapStatus === 'unavailable' && (
         <div className="absolute inset-0 z-[1] flex items-center justify-center p-6 pointer-events-none">
@@ -1425,6 +1655,8 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
             )}
           </div>
         </div>
+      )}
+      </>
       )}
       {/* Interactive Day Selection Modal */}
       <AddToItineraryModal {...itineraryAdd.modalProps} />
