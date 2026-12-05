@@ -4,7 +4,8 @@ import { useTrip } from '../../features/trip/TripContext';
 import { useNavigation } from '../../context/NavigationContext';
 import {
   Crosshair, Volume2, VolumeX, Loader2,
-  ArrowLeft, Search, X, MapPin, Layers, Box, MapPinOff, Navigation
+  ArrowLeft, Search, X, MapPin, Layers, Box, MapPinOff, Navigation,
+  RefreshCw,
 } from 'lucide-react';
 import { MarkerClusterer, SuperClusterAlgorithm } from '@googlemaps/markerclusterer';
 import './mapView.css';
@@ -21,7 +22,7 @@ import { isInIndia, placeSubtitle } from '../../features/trip/components/PlaceSe
 import { mapSearchErrorMessage } from '../../utils/mapSearchError';
 import { lookupPlace, resolvePlace, suggestPlaces, SUGGEST_MIN_CHARS, type PlaceSuggestion } from '../../services/placesApi';
 import type { DestinationReference } from '../../features/trip/types';
-import { MAP_ID, loadGoogleLibrary, onMapsAuthFailure, MapUnavailableError } from './googleMapsLoader';
+import { MAP_ID, loadGoogleLibrary, mapsAuthFailed, onMapsAuthFailure, MapUnavailableError } from './googleMapsLoader';
 import {
   CLUSTER_OPTIONS, MAP_TYPES, type MapTypeKey, easeInOutCubic, flyDurationMs, flyZoom, formatDistance,
   formatStraightLine, haversineMeters, pinStyle, shouldCluster,
@@ -365,8 +366,34 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
     const listeners: google.maps.MapsEventListener[] = [];
     const records = recordsRef.current;
 
+    /** Takes the map apart. After a refused key Google's objects throw on use, so every step stands alone and
+     *  nothing keeps a reference: with mapRef empty, the rest of the screen simply has no map. */
+    const dismantle = () => {
+      const quietly = (step: () => void) => { try { step(); } catch { /* a refused map can throw while being removed */ } };
+      const drop = (marker: google.maps.marker.AdvancedMarkerElement | null) => { if (marker) quietly(() => { marker.map = null; }); };
+      const map = mapRef.current;
+      mapRef.current = null;
+      markerLibRef.current = null;
+      listeners.splice(0).forEach((l) => quietly(() => l.remove()));
+      quietly(cancelFly);
+      const clusterer = clustererRef.current;
+      clustererRef.current = null;
+      if (clusterer) { quietly(() => clusterer.clearMarkers()); quietly(() => clusterer.setMap(null)); }
+      records.forEach((r) => drop(r.marker));
+      records.clear();
+      [userMarkerRef, searchMarkerRef, highlightRef].forEach((ref) => { drop(ref.current); ref.current = null; });
+      routeLinesRef.current.splice(0).forEach((line) => quietly(() => line.setMap(null)));
+      if (map) quietly(() => google.maps.event.clearInstanceListeners(map));
+      container.replaceChildren();
+    };
+
+    // A refused key or a used-up quota: Google can say so after the map has already been drawn.
     const unsubscribeAuth = onMapsAuthFailure(() => {
-      console.warn('[MAP] map unavailable: key refused or paused');
+      console.warn('[MAP] map unavailable: key refused or quota reached');
+      dismantle();
+      setIsVector(false);
+      setIs3D(false);
+      setShowTypes(false);
       setMapStatus('unavailable');
     });
 
@@ -375,7 +402,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
         const [mapsLib, markerLib, coreLib] = await Promise.all([
           loadGoogleLibrary('maps'), loadGoogleLibrary('marker'), loadGoogleLibrary('core'),
         ]);
-        if (cancelled) return;
+        if (cancelled || mapsAuthFailed()) return;
 
         // Back from a place's Details page: reopen exactly there (once); follow mode and the first GPS fix
         // leave it alone. A theme switch keeps the current view. Otherwise the location, or all of India.
@@ -449,28 +476,19 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
     return () => {
       cancelled = true;
       unsubscribeAuth();
-      listeners.forEach((l) => l.remove());
-      cancelFly();
-      clustererRef.current?.clearMarkers();
-      clustererRef.current?.setMap(null);
-      clustererRef.current = null;
-      records.forEach((r) => { r.marker.map = null; });
-      records.clear();
-      if (userMarkerRef.current) userMarkerRef.current.map = null;
-      userMarkerRef.current = null;
-      if (searchMarkerRef.current) searchMarkerRef.current.map = null;
-      searchMarkerRef.current = null;
-      if (highlightRef.current) highlightRef.current.map = null;
-      highlightRef.current = null;
-      routeLinesRef.current.forEach((l) => l.setMap(null));
-      routeLinesRef.current = [];
-      if (mapRef.current) google.maps.event.clearInstanceListeners(mapRef.current);
-      mapRef.current = null;
-      container.replaceChildren();
+      dismantle();
     };
     // Re-created only when the theme changes (or on Retry); everything else updates the existing map in place.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme, mapAttempt]);
+
+  /** Google checks the key only when its script loads, so after a refusal the retry is a fresh page. */
+  const retryMap = () => {
+    if (mapsAuthFailed()) { window.location.reload(); return; }
+    setMapStatus('loading');
+    setMapNoKey(false);
+    setMapAttempt((n) => n + 1);
+  };
 
   // Latest coordinates for the (theme-keyed) init effect without re-running it.
   const activeCoordsRef = useRef(activeCoords);
@@ -874,6 +892,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
     if (!map) return;
     try {
       const geometry = await loadGoogleLibrary('geometry');
+      if (mapRef.current !== map) return; // the map went away meanwhile
       const path = geometry.encoding.decodePath(encoded);
       clearRouteLine();
       routeLinesRef.current = [
@@ -1322,7 +1341,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
       <MapStage
         status={mapStatus}
         noKey={mapNoKey}
-        onRetryMap={() => { setMapStatus('loading'); setMapNoKey(false); setMapAttempt((n) => n + 1); }}
+        onRetryMap={retryMap}
         onZoom={(by) => { const map = mapRef.current; if (!map) return; cancelFly(); setUserMoved(true); map.setZoom((map.getZoom() ?? 15) + by); }}
         following={isFollowMode && scope === 'near'}
         canLocate={Boolean(userLocation)}
@@ -1368,6 +1387,9 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
               {mapNoKey ? 'Map key not set (GOOGLE_MAPS_BROWSER_KEY on the server)' : 'Map isn’t available right now'}
             </p>
             <p className="text-xs text-[color:var(--color-text-secondary)]">Search and the places list still work.</p>
+            <button type="button" onClick={retryMap} className="pointer-events-auto min-h-[40px] px-4 rounded-full bg-[#355F58] text-white text-xs font-bold inline-flex items-center gap-1.5 press-scale">
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Retry
+            </button>
           </div>
         </div>
       )}

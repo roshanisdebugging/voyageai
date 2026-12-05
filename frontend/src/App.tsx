@@ -6,6 +6,7 @@ import { AuthGuard } from './auth/AuthGuard';
 import { TripProvider, useTrip } from './features/trip/TripContext';
 import { NavigationProvider } from './context/NavigationContext';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { MapBoundary } from './components/map/MapBoundary';
 import { ThemeProvider } from './context/ThemeContext';
 
 import { LoginScreen } from './onboarding/LoginScreen';
@@ -142,9 +143,9 @@ const MainContent: React.FC<{ mapTools: React.ReactNode; guide: React.ReactNode 
 
   if ((navigationTarget || tripView === 'map') && (location.pathname === '/map' || location.pathname === '/trip/map' || location.pathname === '/')) {
     return (
-      <React.Suspense fallback={<MapLoadingFallback />}>
+      <MapBoundary><React.Suspense fallback={<MapLoadingFallback />}>
         <MapView tools={mapTools} />
-      </React.Suspense>
+      </React.Suspense></MapBoundary>
     );
   }
 
@@ -177,14 +178,14 @@ const MainContent: React.FC<{ mapTools: React.ReactNode; guide: React.ReactNode 
         </React.Suspense>
       } />
       <Route path="/map" element={
-        <React.Suspense fallback={<MapLoadingFallback />}>
+        <MapBoundary><React.Suspense fallback={<MapLoadingFallback />}>
           <MapView tools={mapTools} />
-        </React.Suspense>
+        </React.Suspense></MapBoundary>
       } />
       <Route path="/trip/map" element={
-        <React.Suspense fallback={<MapLoadingFallback />}>
+        <MapBoundary><React.Suspense fallback={<MapLoadingFallback />}>
           <MapView tools={mapTools} />
-        </React.Suspense>
+        </React.Suspense></MapBoundary>
       } />
       <Route path="/food" element={<FoodPage />} />
       <Route path="/trip/food" element={<FoodPage />} />
