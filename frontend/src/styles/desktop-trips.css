@@ -1,27 +1,5 @@
 /* The desktop My Trips page (components/trips/desktop). Nothing here applies below 1024px. */
 @media (min-width: 64rem) {
-  /* ---- tabs ---- */
-  .d-segments { display: inline-flex; max-width: 100%; flex-wrap: wrap; gap: 2px; border-radius: 14px; background: var(--d-line); padding: 3px; }
-
-  .d-segment {
-    display: inline-flex;
-    min-height: 34px;
-    align-items: center;
-    gap: 8px;
-    border-radius: 11px;
-    padding: 0 12px;
-    font-size: 13px;
-    font-weight: 700;
-    white-space: nowrap;
-    color: var(--color-text-secondary);
-    transition: background-color 160ms ease-out, color 160ms ease-out;
-  }
-
-  .d-segment:hover { color: var(--color-text-primary); }
-  .d-segment[aria-pressed='true'] { background: var(--d-card); box-shadow: var(--d-shadow); color: var(--color-text-primary); }
-  .d-segment-count { min-width: 20px; border-radius: 999px; background: var(--d-line); padding: 1px 6px; font-size: 11px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
-  .d-segment[aria-pressed='true'] .d-segment-count { background: var(--d-soft); color: var(--color-primary); }
-
   /* ---- the collection ---- */
   .d-trip-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 

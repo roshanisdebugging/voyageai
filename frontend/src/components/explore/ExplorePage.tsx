@@ -21,6 +21,9 @@ import { SafeImage } from '../common/SafeImage';
 import { ImageCredit } from '../common/ImageCredit';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchSavedPlaces, savePlaceThunk, unsavePlaceThunk } from '../../store/reducers/savedPlacesSlice';
+import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
+import { CATEGORIES, placesIn } from './exploreModel';
+import { ExploreDesktop } from './desktop/ExploreDesktop';
 
 export const ExplorePage: React.FC = () => {
   const navigate = useNavigate();
@@ -54,10 +57,18 @@ export const ExplorePage: React.FC = () => {
   const [spotlightActivities, setSpotlightActivities] = useState<ActivityItem[]>([]);
   const [spotlightEvents, setSpotlightEvents] = useState<EventItem[]>([]);
   const [isLoadingSpotlight, setIsLoadingSpotlight] = useState<boolean>(false);
+  // Desktop tells a failed load from an empty one, and shows a skeleton until this very request has answered.
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const requestKey = `${contextMode}|${activeDestinationName}|${reload}`;
 
   // Day picker modal state & added item day map
   const [selectedPlaceForModal, setSelectedPlaceForModal] = useState<any | null>(null);
   const [addedItemDays, setAddedItemDays] = useState<Map<string, number>>(new Map());
+  // The AI numbers places "act_1", "act_2" for every destination: desktop remembers additions by id and name.
+  const [addedPlaces, setAddedPlaces] = useState<Map<string, number>>(new Map());
 
   // Saved Places Management State & Handlers
   const dispatch = useAppDispatch();
@@ -177,6 +188,8 @@ export const ExplorePage: React.FC = () => {
             setSpotlightActivities(fetchedActs);
             setSpotlightEvents(fetchedEvts);
             setIsLoadingSpotlight(false);
+            setLoadFailed(false);
+            setLoadedKey(requestKey);
             return;
           }
         }
@@ -188,6 +201,8 @@ export const ExplorePage: React.FC = () => {
         setSpotlightActivities([]);
         setSpotlightEvents([]);
         setIsLoadingSpotlight(false);
+        setLoadFailed(true);
+        setLoadedKey(requestKey);
       }
     };
 
@@ -196,7 +211,7 @@ export const ExplorePage: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [activeDestinationName, contextMode]);
+  }, [activeDestinationName, contextMode, requestKey]);
 
   // 2. Handle deep link from Map mode
   useEffect(() => {
@@ -288,6 +303,7 @@ export const ExplorePage: React.FC = () => {
       }
 
       setAddedItemDays((prev) => new Map(prev).set(selectedPlaceForModal.id, dayNumber));
+      setAddedPlaces((prev) => new Map(prev).set(`${selectedPlaceForModal.id}|${payload.title}`, dayNumber));
       setSelectedPlaceForModal(null);
       setExploreToast({
         type: 'success',
@@ -310,16 +326,91 @@ export const ExplorePage: React.FC = () => {
     }
   };
 
-  const categories = ['All', 'Food', 'Sights', 'Events', 'Nightlife', 'Culture', 'Adventure'];
+  const filteredActivities = placesIn(spotlightActivities, activeCategory);
 
-  const filteredActivities = spotlightActivities.filter((act) => {
-    if (activeCategory === 'All') return true;
-    if (activeCategory === 'Events') return false;
-    const catLower = (act.category || '').toLowerCase();
-    const tagLower = (act.tag || '').toLowerCase();
-    const filterLower = activeCategory.toLowerCase();
-    return catLower.includes(filterLower) || tagLower.includes(filterLower);
-  });
+  const openMapMode = () => {
+    const coords = userLocation || (currentTrip?.destination?.latitude && currentTrip?.destination?.longitude ? [currentTrip.destination.latitude, currentTrip.destination.longitude] as [number, number] : null);
+    if (coords) {
+      navigateToMap({
+        id: 'user-live',
+        name: liveCityName,
+        coordinates: coords,
+        zoom: 16
+      });
+    } else {
+      navigateToMap();
+    }
+  };
+
+  const overlays = (
+    <>
+      {/* Day Picker Bottom Sheet Modal */}
+      <AddToItineraryModal
+        isOpen={Boolean(selectedPlaceForModal)}
+        onClose={() => {
+          if (!isAddingToItinerary) setSelectedPlaceForModal(null);
+        }}
+        itemTitle={selectedPlaceForModal?.title || selectedPlaceForModal?.name || ''}
+        days={modalDays}
+        isSubmitting={isAddingToItinerary}
+        onConfirm={handleConfirmAddToItinerary}
+        category={selectedPlaceForModal?.tag || selectedPlaceForModal?.category}
+        location={selectedPlaceForModal?.location || selectedPlaceForModal?.address}
+        price={selectedPlaceForModal?.cost ?? selectedPlaceForModal?.price}
+      />
+
+      {/* Floating Feedback Toast Notification */}
+      {exploreToast && (
+        <div
+          role="alert"
+          className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[10000] px-4 py-2.5 rounded-2xl text-xs font-black flex items-center gap-2 shadow-2xl animate-bounce lg:bottom-auto lg:top-20 lg:animate-none ${
+            exploreToast.type === 'success'
+              ? 'bg-emerald-500 text-slate-950 shadow-emerald-500/25'
+              : 'bg-rose-700 text-white dark:bg-rose-400 dark:text-zinc-950 shadow-rose-500/25'
+          }`}
+        >
+          {exploreToast.type === 'success' ? (
+            <Check className="w-4 h-4 stroke-[3]" />
+          ) : (
+            <AlertCircle className="w-4 h-4" />
+          )}
+          <span>{exploreToast.message}</span>
+        </div>
+      )}
+    </>
+  );
+
+  if (isDesktop) {
+    return (
+      <ExploreDesktop
+        mode={contextMode}
+        onMode={setContextMode}
+        nearName={liveCityName}
+        trip={currentTrip}
+        hasTrip={hasActiveTrip}
+        destination={spotlightDestination || activeDestinationName}
+        loading={isLoadingSpotlight || loadedKey !== requestKey}
+        failed={loadFailed}
+        onRetry={() => setReload((n) => n + 1)}
+        overview={spotlightOverview}
+        places={spotlightActivities}
+        events={spotlightEvents}
+        category={activeCategory}
+        onCategory={changeCategory}
+        addStateFor={(item) => addToTrip({ id: item.id, name: item.title, ...coordsFromPair(item.coordinates) }, addedPlaces.get(`${item.id}|${item.title}`))}
+        onAdd={setSelectedPlaceForModal}
+        isSaved={(place) => savedPlaceIds.has(place.id)}
+        onSave={(place) => handleToggleSave(place)}
+        onDirections={handleNavigate}
+        focusId={exploreFocusTarget?.placeId}
+        cardRef={(id, el) => { cardRefs.current[id] = el as HTMLDivElement | null; }}
+        onMapMode={openMapMode}
+        onPlanTrip={() => navigate('/trips/new')}
+        onMyTrips={() => navigate('/trips')}
+        overlays={overlays}
+      />
+    );
+  }
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-xl space-y-5 bg-(--color-background) px-4 pb-28 text-(--color-text-primary) animate-fadeIn min-h-screen">
@@ -338,19 +429,7 @@ export const ExplorePage: React.FC = () => {
           </div>
 
           <button
-            onClick={() => {
-              const coords = userLocation || (currentTrip?.destination?.latitude && currentTrip?.destination?.longitude ? [currentTrip.destination.latitude, currentTrip.destination.longitude] as [number, number] : null);
-              if (coords) {
-                navigateToMap({
-                  id: 'user-live',
-                  name: liveCityName,
-                  coordinates: coords,
-                  zoom: 16
-                });
-              } else {
-                navigateToMap();
-              }
-            }}
+            onClick={openMapMode}
             className="min-h-11 px-3.5 py-1.5 rounded-xl bg-(--color-surface) hover:bg-(--color-surface-elevated) border border-(--color-primary) text-(--color-primary) text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all press-scale shrink-0"
           >
             <Navigation className="w-3.5 h-3.5 fill-current" />
@@ -422,7 +501,7 @@ export const ExplorePage: React.FC = () => {
 
       {/* Category filters scroll independently of the page. */}
       <div role="group" aria-label="Activity category" className="flex min-w-0 max-w-full items-center gap-3 overflow-x-auto border-b border-(--color-border)">
-        {categories.map((cat) => {
+        {CATEGORIES.map((cat) => {
           const isActive = activeCategory === cat;
           return (
             <button
@@ -666,39 +745,7 @@ export const ExplorePage: React.FC = () => {
         </div>
       )}
 
-      {/* Day Picker Bottom Sheet Modal */}
-      <AddToItineraryModal
-        isOpen={Boolean(selectedPlaceForModal)}
-        onClose={() => {
-          if (!isAddingToItinerary) setSelectedPlaceForModal(null);
-        }}
-        itemTitle={selectedPlaceForModal?.title || selectedPlaceForModal?.name || ''}
-        days={modalDays}
-        isSubmitting={isAddingToItinerary}
-        onConfirm={handleConfirmAddToItinerary}
-        category={selectedPlaceForModal?.tag || selectedPlaceForModal?.category}
-        location={selectedPlaceForModal?.location || selectedPlaceForModal?.address}
-        price={selectedPlaceForModal?.cost ?? selectedPlaceForModal?.price}
-      />
-
-      {/* Floating Feedback Toast Notification */}
-      {exploreToast && (
-        <div
-          role="alert"
-          className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[10000] px-4 py-2.5 rounded-2xl text-xs font-black flex items-center gap-2 shadow-2xl animate-bounce ${
-            exploreToast.type === 'success'
-              ? 'bg-emerald-500 text-slate-950 shadow-emerald-500/25'
-              : 'bg-rose-700 text-white dark:bg-rose-400 dark:text-zinc-950 shadow-rose-500/25'
-          }`}
-        >
-          {exploreToast.type === 'success' ? (
-            <Check className="w-4 h-4 stroke-[3]" />
-          ) : (
-            <AlertCircle className="w-4 h-4" />
-          )}
-          <span>{exploreToast.message}</span>
-        </div>
-      )}
+      {overlays}
 
     </div>
   );
