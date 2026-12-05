@@ -1,25 +1,40 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
 export type Theme = 'light' | 'dark';
+/** What the user chose; "system" follows the device. */
+export type ThemePreference = Theme | 'system';
 
 interface ThemeContextType {
+  /** The look in use now. */
   theme: Theme;
-  setTheme: (theme: Theme) => void;
+  preference: ThemePreference;
+  setTheme: (preference: ThemePreference) => void;
 }
+
+const DARK_DEVICE = '(prefers-color-scheme: dark)';
+const deviceTheme = (): Theme => (typeof window !== 'undefined' && window.matchMedia?.(DARK_DEVICE).matches ? 'dark' : 'light');
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setThemeState] = useState<Theme>(() => {
+  const [preference, setPreference] = useState<ThemePreference>(() => {
     if (typeof window === 'undefined') return 'light';
-    const saved = localStorage.getItem('cruiser_theme') as Theme | null;
-    if (saved === 'dark' || saved === 'light') return saved;
+    const saved = localStorage.getItem('cruiser_theme');
+    if (saved === 'dark' || saved === 'light' || saved === 'system') return saved;
     // Fall back to system preference if no saved preference
-    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      return 'dark';
-    }
-    return 'light';
+    return deviceTheme();
   });
+  const [device, setDevice] = useState<Theme>(deviceTheme);
+  const theme = preference === 'system' ? device : preference;
+
+  useEffect(() => {
+    const query = window.matchMedia?.(DARK_DEVICE);
+    if (!query) return;
+    const follow = () => setDevice(query.matches ? 'dark' : 'light');
+    follow();
+    query.addEventListener('change', follow);
+    return () => query.removeEventListener('change', follow);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -28,15 +43,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else {
       root.classList.remove('dark');
     }
-    localStorage.setItem('cruiser_theme', theme);
-  }, [theme]);
+    localStorage.setItem('cruiser_theme', preference);
+  }, [theme, preference]);
 
-  const setTheme = (newTheme: Theme) => {
-    setThemeState(newTheme);
+  const setTheme = (next: ThemePreference) => {
+    setPreference(next);
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme }}>
+    <ThemeContext.Provider value={{ theme, preference, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );

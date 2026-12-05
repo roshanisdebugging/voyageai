@@ -36,10 +36,12 @@ interface PlaceProps extends TripAction {
   onSave: () => void;
   onDirections: () => void;
   cardRef: (el: HTMLElement | null) => void;
+  /** The line under the description, when the caller words it itself (saved places keep their price as text). */
+  facts?: string;
 }
 
-export const PlaceCard: React.FC<PlaceProps> = ({ place, saved, focused, onSave, onDirections, cardRef, ...trip }) => {
-  const facts = [place.time, placePrice(place.cost)].filter(Boolean).join(' · ');
+export const PlaceCard: React.FC<PlaceProps> = ({ place, saved, focused, onSave, onDirections, cardRef, facts: worded, ...trip }) => {
+  const facts = worded ?? [place.time, placePrice(place.cost)].filter(Boolean).join(' · ');
   return (
     <article ref={cardRef} className="d-ex-card" data-focus={focused || undefined} aria-label={place.title}>
       <div className="d-ex-media">

@@ -31,7 +31,7 @@ import { useMicLayout } from './voice/micLayoutContext';
 import { HomePage } from './components/home/HomePage';
 import { MyTripsPage } from './components/trips/MyTripsPage';
 import { ExplorePage } from './components/explore/ExplorePage';
-import { MorePage } from './components/more/MorePage';
+import { SavedPlacesRoute, SettingsRoute } from './components/more/SettingsRoute';
 import { FoodPage } from './components/food/FoodPage';
 import { RidesPage } from './components/rides/RidesPage';
 import { ExpensesPage } from './components/expenses/ExpensesPage';
@@ -45,7 +45,6 @@ import './styles/desktop-voice.css';
 import { useConfirmPending } from './voice/voiceDock';
 import { ItineraryView } from './components/itinerary/ItineraryView';
 import { BookingFlowPage } from './features/booking/BookingFlowPage';
-import { SavedPlacesPage } from './components/places/SavedPlacesPage';
 import { RefreshCw, AlertTriangle } from 'lucide-react';
 
 const PlaceDetailsPage = React.lazy(() => import('./components/places/PlaceDetailsPage'));
@@ -203,8 +202,9 @@ const MainContent: React.FC<{ mapTools: React.ReactNode; guide: React.ReactNode 
       <Route path="/explore" element={<ExplorePage />} />
       <Route path="/tour-guide" element={guide} />
       <Route path="/guide" element={guide} />
-      <Route path="/more" element={<MorePage />} />
-      <Route path="/saved-places" element={<SavedPlacesPage />} />
+      <Route path="/more" element={<SettingsRoute />} />
+      <Route path="/more/:section" element={<SettingsRoute />} />
+      <Route path="/saved-places" element={<SavedPlacesRoute />} />
       <Route path="*" element={<HomePage />} />
     </Routes>
   );
@@ -223,7 +223,8 @@ const AppShell: React.FC = () => {
   const [railMicSlot, setRailMicSlot] = useState<HTMLDivElement | null>(null);
   const isItineraryView = /^\/(?:trip(?:\/(?:itinerary|details))?|itinerary)\/?$/i.test(location.pathname)
     && !['food', 'rides', 'expenses'].includes(tripView);
-  const [panelOpen, setPanelOpen] = useAssistantPanelOpen(isItineraryView, isMapView);
+  const isSettingsView = /^\/(?:more(?:\/[a-z]+)?|saved-places)\/?$/i.test(location.pathname);
+  const [panelOpen, setPanelOpen] = useAssistantPanelOpen(isItineraryView, isMapView, isSettingsView);
   const [chatOpen, setChatOpen] = useState(false);
   // A folded panel opens while a voice Confirm card waits, without changing the remembered choice.
   const confirmPending = useConfirmPending();
