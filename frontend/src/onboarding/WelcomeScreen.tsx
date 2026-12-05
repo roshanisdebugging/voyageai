@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { Sparkles, ArrowRight } from 'lucide-react';
+import { UserAvatar } from '../components/common/UserAvatar';
 
 interface WelcomeScreenProps {
   onNext: () => void;
@@ -15,11 +16,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onNext, onSkip }) 
     <div className="space-y-6 text-center animate-fadeIn">
       {/* Personal Avatar / Icon */}
       <div className="relative w-24 h-24 mx-auto">
-        <img
-          src={userProfile?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&q=80'}
-          alt={name}
-          className="w-full h-full rounded-full object-cover border-4 border-[#355F58]/20 shadow-lg"
-        />
+        <UserAvatar className="w-full h-full text-3xl border-4 border-[#355F58]/20 shadow-lg" />
         <div className="absolute bottom-0 right-0 p-2 rounded-full bg-[#355F58] text-white shadow-md">
           <Sparkles className="w-4 h-4" />
         </div>

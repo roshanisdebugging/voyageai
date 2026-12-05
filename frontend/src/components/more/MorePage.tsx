@@ -6,6 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { PreferenceEditModal } from '../preferences/PreferenceEditModal';
 import { Heart, ShieldAlert, SlidersHorizontal, LogOut, ChevronRight, HelpCircle, PhoneCall, Sparkles } from 'lucide-react';
 import { VoiceLanguageSegmented } from '../../voice/VoiceLanguageSelect';
+import { UserAvatar } from '../common/UserAvatar';
 
 export const MorePage: React.FC = () => {
   const navigate = useNavigate();
@@ -18,7 +19,6 @@ export const MorePage: React.FC = () => {
 
   const name = userProfile ? `${userProfile.firstName} ${userProfile.lastName || ''}`.trim() : 'Traveler';
   const email = authUser?.email || 'Registered User';
-  const avatarUrl = userProfile?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&q=80';
 
   const handleLogout = async () => {
     await signOut();
@@ -42,19 +42,10 @@ export const MorePage: React.FC = () => {
       {/* User Profile Banner Card */}
       <div className="bg-white dark:bg-zinc-900 p-5 flex items-center justify-between gap-4 rounded-3xl border border-[#D9DEDA] dark:border-zinc-800 shadow-xs transition-colors">
         <div className="flex items-center gap-4 min-w-0">
-          <img
-            src={avatarUrl}
-            alt={name}
-            className="w-16 h-16 rounded-full object-cover border-2 border-[#355F58]/40 dark:border-emerald-500/40 shrink-0 bg-[#D9DEDA] dark:bg-zinc-800"
-            loading="lazy"
-            decoding="async"
-          />
+          <UserAvatar className="w-16 h-16 text-xl border-2 border-[#355F58]/40 dark:border-emerald-500/40 shrink-0" />
           <div className="min-w-0">
             <h2 className="text-lg sm:text-xl font-extrabold text-[#1F2522] dark:text-zinc-100 truncate">{name}</h2>
             <p className="text-xs text-[#5F6863] dark:text-zinc-400 truncate font-medium">{email}</p>
-            <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#E8F0EE] dark:bg-emerald-950/60 text-[#355F58] dark:text-emerald-400 font-bold text-[10px] uppercase border border-[#D9DEDA] dark:border-emerald-800/50">
-              Verified User
-            </span>
           </div>
         </div>
 

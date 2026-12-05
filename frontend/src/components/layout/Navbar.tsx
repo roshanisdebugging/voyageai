@@ -1,11 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { useAuth } from '../../auth/AuthContext';
 import { useTrip } from '../../features/trip/TripContext';
 import { ArrowLeft, MapPin, Compass, ChevronDown, Check } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
 import { formatDateRange, tripStatus } from '../home/tripDates';
+import { UserAvatar } from '../common/UserAvatar';
 
 export const MobileHeader: React.FC = () => {
   const {
@@ -15,7 +15,6 @@ export const MobileHeader: React.FC = () => {
     activeContextMode,
     setActiveContextMode,
   } = useApp();
-  const { userProfile } = useAuth();
   const { currentTrip } = useTrip();
 
   const navigate = useNavigate();
@@ -31,7 +30,6 @@ export const MobileHeader: React.FC = () => {
   const pathname = location.pathname.replace(/\/+$/, '').toLowerCase();
   const isItineraryRoute = ['/trip/itinerary', '/trip/details', '/itinerary', '/trip'].includes(pathname);
   const isSubRoute = location.pathname.startsWith('/trip/') && location.pathname !== '/trip';
-  const avatarUrl = userProfile?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=80&q=80';
   const destinationName = currentTrip?.destination?.name || 'Trip';
 
   const routeTitles: Record<string, string> = {
@@ -217,13 +215,7 @@ export const MobileHeader: React.FC = () => {
           aria-label="Profile and account settings"
         >
           <div className="w-8 h-8 rounded-full bg-[#F0F2EF] dark:bg-zinc-800 overflow-hidden">
-            <img
-              src={avatarUrl}
-              alt={userProfile?.firstName || 'Profile'}
-              className="w-full h-full object-cover"
-              loading="lazy"
-              decoding="async"
-            />
+            <UserAvatar className="w-full h-full text-xs" />
           </div>
         </button>
 

@@ -5,6 +5,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { BottomSheet } from '../common/BottomSheet';
 import { Check, LogOut, ChevronRight, User, Sliders, Bell, Palette, Shield } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { UserAvatar } from '../common/UserAvatar';
 
 export const ProfileSheet: React.FC = () => {
   const { isProfileOpen, setIsProfileOpen } = useApp();
@@ -25,7 +26,6 @@ export const ProfileSheet: React.FC = () => {
     : 'Traveler';
 
   const emailOrPhone = authUser?.email || authUser?.phone || 'user@cruiser.local';
-  const avatarUrl = userProfile?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&q=80';
   const travelStyles = userPreferences?.travelStyles?.length ? userPreferences.travelStyles : ['RELAXED', 'FOODIE'];
 
   const sections = [
@@ -42,13 +42,7 @@ export const ProfileSheet: React.FC = () => {
 
         {/* Dynamic Profile Header */}
         <div className="flex flex-col items-center gap-2 text-center">
-          <img
-            src={avatarUrl}
-            alt={name}
-            className="w-14 h-14 rounded-full object-cover border-2 border-[var(--color-border)] shrink-0 bg-[var(--color-surface-elevated)]"
-            loading="lazy"
-            decoding="async"
-          />
+          <UserAvatar className="w-14 h-14 text-lg border-2 border-[var(--color-border)] shrink-0" />
           <div className="min-w-0 max-w-full">
             <h2 className="text-lg font-black text-[var(--color-text-primary)] truncate">{name}</h2>
             <p className="text-xs text-[var(--color-text-secondary)] truncate font-medium">{emailOrPhone}</p>

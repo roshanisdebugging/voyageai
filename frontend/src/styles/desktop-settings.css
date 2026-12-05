@@ -40,8 +40,7 @@
   .d-set-who > span { display: grid; place-items: center; background: var(--d-soft); font-size: 24px; font-weight: 800; color: var(--color-primary); }
   .d-set-who > div { min-width: 0; flex: 1; }
   .d-set-name { font-size: 22px; font-weight: 800; line-height: 28px; overflow-wrap: anywhere; }
-  .d-set-mail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; font-size: 13px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
-  .d-set-verified { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; background: var(--d-soft); padding: 1px 8px; font-size: 11px; font-weight: 800; color: var(--color-primary); }
+  .d-set-mail { margin-top: 4px; font-size: 13px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
   .d-set-form { display: grid; width: 100%; grid-template-columns: 1fr 1fr; gap: 12px; }
   .d-set-form label { display: flex; min-width: 0; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; color: var(--color-text-secondary); }
   .d-set-form input { min-height: 40px; width: 100%; border: 1px solid var(--color-text-tertiary); border-radius: 12px; background: var(--d-card); padding: 0 12px; font-size: 14px; font-weight: 500; color: var(--color-text-primary); }

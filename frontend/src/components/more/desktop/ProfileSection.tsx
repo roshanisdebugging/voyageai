@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { BadgeCheck } from 'lucide-react';
 import { useAuth } from '../../../auth/AuthContext';
 import { Row } from './Row';
-import { displayName, initials, memberSince, ownPhoto } from './settingsModel';
+import { displayName, initials, ownPhoto } from '../../../utils/identity';
+import { memberSince } from './settingsModel';
 
 const NameForm: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   const { userProfile, updateOnboarding } = useAuth();
@@ -51,12 +51,7 @@ export const ProfileSection: React.FC = () => {
         {photo ? <img src={photo} alt="" onError={() => setBroken(true)} /> : <span aria-hidden="true">{initials(name)}</span>}
         <div>
           <p className="d-set-name">{name}</p>
-          {authUser?.email && (
-            <p className="d-set-mail">
-              <span>{authUser.email}</span>
-              {authUser.emailVerified && <span className="d-set-verified"><BadgeCheck className="size-3.5" aria-hidden="true" /> Verified</span>}
-            </p>
-          )}
+          {authUser?.email && <p className="d-set-mail">{authUser.email}</p>}
         </div>
         {!editing && <button type="button" className="d-btn d-btn-plain" onClick={() => setEditing(true)}>Edit</button>}
       </div>
