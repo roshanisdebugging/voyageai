@@ -7,7 +7,7 @@ import { setConfirmSlot } from '../../voice/voiceDock';
 import { GuideSlot } from './guideDock';
 
 interface Props {
-  /** The Guide screen: the panel takes the whole width and always shows the chat. */
+  /** The Guide screen: only the chat, over the whole width (the mic sits in its composer). */
   fill: boolean;
   open: boolean;
   onClose: () => void;
@@ -35,25 +35,33 @@ const chipClass = 'shrink-0 !border-0 !bg-[var(--d-soft)] !shadow-none';
 export const AssistantPanel: React.FC<Props> = ({ fill, open, onClose, chatOpen, onToggleChat, micSlotRef }) => {
   const { currentTrip } = useTrip();
   const visible = fill || open;
-  const showChat = fill || chatOpen;
+  const showChat = chatOpen;
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
-  useVoiceAnchor(visible ? anchor : null, showChat ? 'side' : 'center');
+  useVoiceAnchor(visible && !fill ? anchor : null, showChat ? 'side' : 'center');
+
+  if (fill) {
+    return (
+      <section aria-label="Assistant" className="d-assistant d-assistant-fill">
+        <div className="d-assistant-inner">
+          <GuideSlot />
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section
       aria-label="Assistant"
       inert={!visible}
-      className={`d-assistant ${fill ? 'd-assistant-fill' : ''} ${visible ? '' : 'd-assistant-closed'}`}
+      className={`d-assistant ${visible ? '' : 'd-assistant-closed'}`}
     >
       <div className="d-assistant-inner">
-        {!fill && (
-          <div className="flex shrink-0 items-center justify-between">
-            <p className="px-1 text-xs font-bold uppercase tracking-[0.14em] text-[var(--color-text-secondary)]">Voice</p>
-            <button type="button" onClick={onClose} aria-label="Hide assistant" title="Hide assistant" className="d-btn d-btn-plain !min-h-8">
-              <PanelLeftClose className="size-4" aria-hidden="true" />
-            </button>
-          </div>
-        )}
+        <div className="flex shrink-0 items-center justify-between">
+          <p className="px-1 text-xs font-bold uppercase tracking-[0.14em] text-[var(--color-text-secondary)]">Voice</p>
+          <button type="button" onClick={onClose} aria-label="Hide assistant" title="Hide assistant" className="d-btn d-btn-plain !min-h-8">
+            <PanelLeftClose className="size-4" aria-hidden="true" />
+          </button>
+        </div>
 
         <div data-voice-dock className={`d-voice ${showChat ? 'd-voice-compact' : 'd-voice-hero'}`}>
           <div data-voice-orb={showChat ? 'compact' : 'hero'} ref={micSlotRef} />
@@ -89,12 +97,10 @@ export const AssistantPanel: React.FC<Props> = ({ fill, open, onClose, chatOpen,
         {/* The voice Confirm card's own place, so it never covers the heading or the examples. */}
         <div ref={setConfirmSlot} data-confirm-slot className="shrink-0 empty:hidden" />
 
-        {!fill && (
-          <button type="button" onClick={onToggleChat} aria-expanded={chatOpen} className="d-btn d-btn-soft shrink-0 !justify-between">
-            <span className="flex items-center gap-2"><MessageSquareText className="size-4" aria-hidden="true" />{chatOpen ? 'Hide typed chat' : 'Type to Jarvis instead'}</span>
-            {chatOpen ? <ChevronDown className="size-4" aria-hidden="true" /> : <ChevronUp className="size-4" aria-hidden="true" />}
-          </button>
-        )}
+        <button type="button" onClick={onToggleChat} aria-expanded={chatOpen} className="d-btn d-btn-soft shrink-0 !justify-between">
+          <span className="flex items-center gap-2"><MessageSquareText className="size-4" aria-hidden="true" />{chatOpen ? 'Hide typed chat' : 'Type to Jarvis instead'}</span>
+          {chatOpen ? <ChevronDown className="size-4" aria-hidden="true" /> : <ChevronUp className="size-4" aria-hidden="true" />}
+        </button>
 
         {/* Always mounted, so folding the chat never loses the conversation. */}
         <div className={showChat ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>

@@ -6,7 +6,7 @@ export type GuideDock = {
   /** True once the main shell has been on screen (so the chat never starts during login or onboarding). */
   shellSeen: boolean;
   markShellSeen: () => void;
-  /** The mic slot inside the chat's composer (phone Guide screen). */
+  /** The mic slot inside the chat's composer (the Guide screen). */
   composerMicSlot: HTMLDivElement | null;
   setComposerMicSlot: (el: HTMLDivElement | null) => void;
 };

@@ -35,6 +35,8 @@ import { knownAmount, priceText, PRICE_UNLISTED } from '../../utils/price';
 import { selectTripDetail } from '../../store/reducers/tripDetailsSlice';
 import { useToast } from '../common/UndoToast';
 import { useDialogKeys } from '../../hooks/useDialogKeys';
+import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
+import { GuideDesktop } from './desktop/GuideDesktop';
 
 export interface ActionCardData {
   id: string;
@@ -111,6 +113,7 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
   const conversationRef = useRef<HTMLDivElement>(null);
   const keepLatestVisible = useRef(true);
   const streamAbort = useRef<AbortController | null>(null);
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
 
   // Leaving the page stops a running answer (the server then saves nothing).
   useEffect(() => () => streamAbort.current?.abort(), []);
@@ -221,7 +224,7 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
     });
     observer.observe(conversation);
     return () => observer.disconnect();
-  }, []);
+  }, [isDesktop]);
 
   const handleSend = async (queryText?: string, retryOf?: string) => {
     if (!queryText && isExceeded) {
@@ -420,6 +423,15 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
     navigate('/map');
   };
 
+  // Desktop, "Show on map" under a reply with several places: all of them, as the map's results.
+  const showPlacesOnMap = (list: GuidePlace[]) => {
+    setMapFocusTarget({
+      id: `voice-results-${Date.now()}`, name: 'From Jarvis', coordinates: [list[0].lat, list[0].lng],
+      results: { title: 'From Jarvis', places: list.map((p) => ({ name: p.name, lat: p.lat, lng: p.lng, ...(p.rating !== null ? { rating: p.rating } : {}), ...(p.address ? { address: p.address } : {}) })) },
+    });
+    navigate('/map');
+  };
+
   // "Use my location": ask the browser, then send the same question again once a location arrives.
   const askWithMyLocation = (question?: string) => {
     if (question) setAskAfterLocation(question);
@@ -487,6 +499,42 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
       setAddingCardId(null);
     }
   };
+
+  if (isDesktop) {
+    return (
+      <GuideDesktop
+        page={/^\/(?:guide|tour-guide)\/?$/i.test(location.pathname)}
+        micSlotRef={micSlotRef}
+        messages={messages}
+        historyLoading={isHistoryLoading}
+        input={input}
+        onInput={setInput}
+        loading={loading}
+        onSend={(text, retryOf) => void handleSend(text, retryOf)}
+        onStop={stopStreaming}
+        mode={mode}
+        onMode={setMode}
+        hasTrip={Boolean(activeTrip)}
+        tripName={activeTrip?.destination?.name || ''}
+        locationName={userLocationName || ''}
+        conversationRef={conversationRef}
+        followRef={keepLatestVisible}
+        onShowPlace={showPlaceOnMap}
+        onShowPlaces={showPlacesOnMap}
+        cardState={(card) => {
+          const key = placeKey(destinationName, card.id, card.title);
+          return {
+            add: mode === 'trip' && activeTrip ? addToTrip({ id: key, legacyId: card.id, name: card.title, latitude: card.latitude, longitude: card.longitude }) : null,
+            adding: addingCardId === key,
+            justAdded: addedSuccessId === key,
+          };
+        }}
+        onAddCard={(card) => void handleAddToItinerary(card)}
+        onUseLocation={askWithMyLocation}
+        locating={askAfterLocation !== null}
+      />
+    );
+  }
 
   const lastIndex = messages.length - 1;
   const contextDescription = mode === 'trip'

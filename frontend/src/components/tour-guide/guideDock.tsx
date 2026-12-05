@@ -43,7 +43,7 @@ export const GuideInstance: React.FC = () => {
   return createPortal(
     <TourGuidePage
       key={authUser?.id ?? 'guest'}
-      micSlotRef={!isDesktop && onGuide ? setComposerMicSlot : undefined}
+      micSlotRef={onGuide ? setComposerMicSlot : undefined}
       docked={isDesktop}
     />,
     host,

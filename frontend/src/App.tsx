@@ -231,7 +231,7 @@ const AppShell: React.FC = () => {
   // Voice: the mic button itself is mounted above the routes (it must survive the jump to /trips/new).
   // Raised: the Undo toast and the itinerary notices use the strip between the mic and the bottom nav.
   // On the map it sits inside the map view (mapTools).
-  // On desktop it is the orb: in the assistant panel, or in the rail while the panel is collapsed (below).
+  // On desktop it is the orb: in the assistant panel, in the rail while the panel is collapsed, or in the Guide's composer.
   useLayoutEffect(() => { markShellSeen(); }, [markShellSeen]);
   // Desktop: the content column scrolls on its own, so a new page starts at its top.
   useLayoutEffect(() => {
@@ -240,7 +240,7 @@ const AppShell: React.FC = () => {
   // Desktop Guide screen: the assistant panel takes the whole width.
   const panelFills = isDesktop && isGuideView && appUIState === 'ready' && !['food', 'rides', 'expenses'].includes(tripView);
   const orbInRail = isDesktop && !panelShown && !panelFills;
-  useMicLayout(!isGuideView, isDesktop ? (orbInRail ? railMicSlot : dockMicSlot) : isMapView ? mapMicSlot : composerMicSlot);
+  useMicLayout(!isGuideView, isDesktop ? (panelFills ? composerMicSlot : orbInRail ? railMicSlot : dockMicSlot) : isMapView ? mapMicSlot : composerMicSlot);
 
   useEffect(() => {
     const shell = shellRef.current;

@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { useTrip } from '../../features/trip/TripContext';
 import type { NavTab } from '../../types';
 import { useVoiceAnchor } from '../../voice/useVoiceAnchor';
-import { Home, Calendar, CalendarDays, Compass, MapPin, Sparkles, Settings, UtensilsCrossed, Car, Wallet, MessageCircle, PanelLeftOpen } from 'lucide-react';
+import { Home, Calendar, CalendarDays, Compass, MapPin, MessagesSquare, Settings, UtensilsCrossed, Car, Wallet, MessageCircle, PanelLeftOpen } from 'lucide-react';
 
 type RailItem = { label: string; path: string; icon: React.ElementType; active: boolean; tab?: NavTab };
 
@@ -36,7 +36,7 @@ export const DesktopSidebar: React.FC<{
       : []),
     { label: 'Explore', path: '/explore', icon: Compass, tab: 'explore', active: pathname.startsWith('/explore') },
     { label: 'Map', path: '/map', icon: MapPin, active: isMap },
-    { label: 'AI Guide', path: '/guide', icon: Sparkles, active: /^\/(?:guide|tour-guide)/i.test(pathname) },
+    { label: 'AI Guide', path: '/guide', icon: MessagesSquare, active: /^\/(?:guide|tour-guide)/i.test(pathname) },
     { label: 'Settings', path: '/more', icon: Settings, active: pathname.startsWith('/more') },
   ];
   const tools: RailItem[] = [

@@ -29,7 +29,8 @@
   }
 
   .d-assistant-fill { width: auto; flex: 1; flex-shrink: 1; }
-  .d-assistant-fill .d-assistant-inner { width: 100%; max-width: 52rem; margin: 0 auto; padding: 24px; }
+  .d-assistant-fill { background: var(--d-page); border-right-width: 0; }
+  .d-assistant-fill .d-assistant-inner { width: 100%; gap: 0; padding: 0; }
 
   .d-voice { position: relative; isolation: isolate; flex-shrink: 0; }
 
@@ -165,7 +166,7 @@
   @keyframes d-orb-ripple { from { transform: scale(0.95); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
 
   /* The mic's messages sit next to the orb (voice/useVoiceAnchor.ts measures where that is). */
-  body[data-voice-anchor]:not([data-voice-anchor='rail']) :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note]) {
+  body[data-voice-anchor]:not([data-voice-anchor='rail']):not([data-voice-anchor='above']) :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note]) {
     left: var(--voice-x) !important;
     top: calc(var(--voice-y) + 40px) !important;
     right: auto !important;
@@ -197,6 +198,17 @@
   }
 
   body[data-voice-anchor='rail'] [data-voice-note] { bottom: 56px !important; }
+
+  /* The Guide screen: the mic is in the composer at the bottom, so its lines stack just above the composer. */
+  body[data-voice-anchor='above'] :is([data-mic-status], [data-voice-heard], [data-tap-to-talk], [data-voice-note]) {
+    top: auto !important;
+    bottom: calc(100vh - var(--voice-y) + 8px) !important;
+    left: var(--voice-x) !important;
+    right: auto !important;
+    translate: -50% 0;
+  }
+  body[data-voice-anchor='above'] :is([data-voice-heard], [data-tap-to-talk]) { bottom: calc(100vh - var(--voice-y) + 48px) !important; }
+  body[data-voice-anchor='above'] [data-voice-note] { top: auto !important; bottom: calc(100vh - var(--voice-y) + 84px) !important; }
 
   /* The Confirm card in its own place in the panel. */
   [data-confirm-slot] [data-confirm-card] {

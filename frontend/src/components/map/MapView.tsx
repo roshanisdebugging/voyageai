@@ -1278,7 +1278,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
         onCategory={(key) => setActiveCategory(key as CanonicalCategoryKey)}
         voiceTitle={voiceResults?.title ?? null}
         onClearVoice={() => { setVoiceResults(null); setSelectedPlace(null); }}
-        caption={voiceResults ? 'From your voice search · nearest first' : listCaption(scope, tripName)}
+        caption={voiceResults ? 'These results · nearest first' : listCaption(scope, tripName)}
         places={listed}
         total={basePlaces.length}
         loading={!voiceResults && searchCentre !== null && basePlaces.length === 0 && (isLoadingPlaces || !placesAnswered)}
