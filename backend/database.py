@@ -141,6 +141,7 @@ def init_db():
         import models_chat     # chat_messages
         import models_place    # cities
         import models_booking  # booking_requests (booking stage 3)
+        import payment_models  # subscription plans, subscriptions, payments, webhooks
 
         # SKIP_BOOKING_TABLE_CREATE=true leaves booking_requests (with its sequence and open-request index) out,
         # e.g. while this checkout runs against a shared database. Unset = created like every other table.
@@ -154,6 +155,14 @@ def init_db():
                 with engine.begin() as conn:
                     for col, sql_type in models_booking.ADDED_COLUMNS:
                         conn.execute(text(f"ALTER TABLE {models_booking.TABLE} ADD COLUMN IF NOT EXISTS {col} {sql_type}"))
+
+        # Plan catalogue (inserts missing plans only). Its own try, so a failure can't skip the sync below.
+        try:
+            from billing.seed import seed_plans
+            with SessionLocal() as session:
+                seed_plans(session)
+        except Exception as e:
+            print(f"[DATABASE INIT WARN] Plan seed notice: {e}")
 
         with engine.connect() as conn:
             conn.execute(text("""

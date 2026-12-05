@@ -6,6 +6,17 @@ logger = logging.getLogger(__name__)
 
 TASK_QUEUE_KEY = "voyageai:tasks:itinerary"
 TRIP_EVENTS_CHANNEL = "voyageai:events:trip"
+BILLING_QUEUE_KEY = "voyageai:tasks:billing"
+
+def enqueue_billing_event(webhook_event_id: int) -> bool:
+    """Queues a stored webhook event. If this fails, the worker's sweep still picks the event up."""
+    try:
+        redis_conn.lpush(BILLING_QUEUE_KEY, json.dumps(
+            {"action": "APPLY_BILLING_EVENT", "webhook_event_id": webhook_event_id}))
+        return True
+    except Exception as e:
+        logger.error(f"[TASK QUEUE ERROR] Failed to enqueue billing event: {e}")
+        return False
 
 def enqueue_itinerary_generation(trip_id: str) -> bool:
     """Pushes an itinerary generation job onto the Redis queue."""

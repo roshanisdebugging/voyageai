@@ -522,6 +522,11 @@ app.include_router(build_token_router(get_current_user))
 from livekit_voice.brain_route import router as livekit_brain_router  # noqa: E402
 app.include_router(livekit_brain_router)
 
+# Paid plans (Razorpay Subscriptions): /api/billing/* and POST /api/webhooks/razorpay.
+from billing.routes import build_billing_router, build_webhook_router  # noqa: E402
+app.include_router(build_billing_router(get_current_user))
+app.include_router(build_webhook_router())
+
 
 
 @app.get("/")
