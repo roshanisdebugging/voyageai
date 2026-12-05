@@ -1,10 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTrip } from '../../features/trip/TripContext';
-import { isPastTrip } from '../../features/trip/tripRepository';
 import { getTripCover } from '../../utils/imageUtils';
 import { ImageCredit } from '../common/ImageCredit';
 import { SafeImage } from '../common/SafeImage';
+import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
+import { TripsDesktop } from './desktop/TripsDesktop';
+import { tripsForTab, type TripTab } from './tripsModel';
+import { formatDateRange } from '../home/tripDates';
+import type { Trip } from '../../features/trip/types';
 import {
   Calendar, MapPin, Plus, AlertTriangle, Archive, Trash2, ArrowRight
 } from 'lucide-react';
@@ -13,10 +17,11 @@ export const MyTripsPage: React.FC = () => {
   const navigate = useNavigate();
   const { trips, currentTrip, setCurrentTripId, deleteTrip, cancelTrip, archiveTrip } = useTrip();
 
-  type TabId = 'ACTIVE' | 'UPCOMING' | 'PAST' | 'ARCHIVED';
   const location = useLocation();
-  const requestedTab = (location.state as { tab?: TabId } | null)?.tab;
-  const [activeTab, setActiveTab] = useState<TabId>(requestedTab || 'ACTIVE');
+  const requestedTab = (location.state as { tab?: TripTab } | null)?.tab;
+  const [activeTab, setActiveTab] = useState<TripTab>(requestedTab || 'ACTIVE');
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Deletion / Cancellation Bottom Sheet Confirmation
   const [confirmActionModal, setConfirmActionModal] = useState<{
@@ -43,21 +48,9 @@ export const MyTripsPage: React.FC = () => {
     } else {
       dialog.close();
     }
-  }, [confirmActionModal.isOpen]);
+  }, [confirmActionModal.isOpen, isDesktop]);
 
-  const filteredTrips = trips.filter(trip => {
-    const status = (trip.status || '').toUpperCase();
-    const past = isPastTrip(trip);
-    if (activeTab === 'ACTIVE') return !past && (status === 'ACTIVE' || status === 'PLANNING');
-    if (activeTab === 'UPCOMING') return !past && (status === 'UPCOMING' || status === 'CONFIRMED');
-    if (activeTab === 'PAST') return past;
-    if (activeTab === 'ARCHIVED') return status === 'ARCHIVED' || status === 'CANCELLED';
-    return true;
-  });
-  // Past trips: newest first (latest end date at the top).
-  if (activeTab === 'PAST') {
-    filteredTrips.sort((a, b) => (b.endDate || '').localeCompare(a.endDate || ''));
-  }
+  const filteredTrips = tripsForTab(trips, activeTab);
 
   const closeConfirmation = () => {
     setConfirmActionModal({ isOpen: false, tripId: '', tripTitle: '', actionType: 'DELETE' });
@@ -65,6 +58,7 @@ export const MyTripsPage: React.FC = () => {
 
   const handleConfirmAction = async () => {
     const { tripId, actionType } = confirmActionModal;
+    setActionError(null);
     try {
       if (actionType === 'DELETE') await deleteTrip(tripId);
       else if (actionType === 'CANCEL') await cancelTrip(tripId);
@@ -72,68 +66,101 @@ export const MyTripsPage: React.FC = () => {
     } catch (err) {
       // deleteTrip restores the list itself; just keep the page from throwing.
       console.error('Trip action failed:', err);
+      setActionError(`Couldn't ${actionType.toLowerCase()} the trip. Please try again.`);
     }
 
     closeConfirmation();
   };
 
+  const openTrip = (tripId: string) => {
+    setCurrentTripId(tripId);
+    navigate('/trip/itinerary');
+  };
+
+  const askFor = (trip: Trip, actionType: 'DELETE' | 'ARCHIVE') =>
+    setConfirmActionModal({ isOpen: true, tripId: trip.id, tripTitle: trip.title, actionType });
+
+  const confirmTrip = trips.find(trip => trip.id === confirmActionModal.tripId);
+  const confirmDates = confirmTrip ? formatDateRange(confirmTrip.startDate, confirmTrip.endDate) : null;
+
+  // Confirmation Bottom Sheet (centred on desktop)
+  const confirmation = (
+    <dialog
+      ref={confirmationDialog}
+      aria-labelledby="my-trips-confirmation-title"
+      aria-describedby="my-trips-confirmation-description"
+      onCancel={event => {
+        event.preventDefault();
+        closeConfirmation();
+      }}
+      className="fixed inset-x-0 top-auto bottom-4 mx-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-3xl border border-(--color-border) bg-(--color-surface) p-6 text-center shadow-xl backdrop:bg-black/55 backdrop:backdrop-blur-xs lg:inset-0 lg:m-auto lg:h-fit"
+    >
+      {confirmActionModal.isOpen && (
+        <div className="space-y-4">
+          <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
+            confirmActionModal.actionType === 'DELETE'
+              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200'
+              : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'
+          }`}>
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+
+          <div className="space-y-1">
+            <h3 id="my-trips-confirmation-title" className="text-lg font-bold text-(--color-text-primary)">
+              {confirmActionModal.actionType === 'DELETE' ? 'Delete Trip?' : confirmActionModal.actionType === 'CANCEL' ? 'Cancel Trip?' : 'Archive Trip?'}
+            </h3>
+            <p id="my-trips-confirmation-description" className="text-xs text-(--color-text-secondary) [overflow-wrap:anywhere]">
+              Are you sure you want to {confirmActionModal.actionType.toLowerCase()} <span className="text-(--color-text-primary) font-semibold">{confirmActionModal.tripTitle}</span>?
+              {/* Desktop: the dates tell two trips to the same place apart. */}
+              <span className="mt-1 hidden lg:block">{[confirmDates, confirmActionModal.actionType === 'DELETE' ? "This can't be undone." : null].filter(Boolean).join(' · ')}</span>
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2 pt-2 sm:flex-row-reverse">
+            <button
+              type="button"
+              onClick={handleConfirmAction}
+              className={`w-full py-3.5 font-bold text-sm rounded-xl shadow-xs transition-all ${
+                confirmActionModal.actionType === 'DELETE'
+                  ? 'bg-rose-700 hover:bg-rose-800 text-white dark:bg-rose-400 dark:text-zinc-950 dark:hover:bg-rose-300'
+                  : 'bg-amber-800 hover:bg-amber-900 text-white dark:bg-amber-300 dark:text-zinc-950 dark:hover:bg-amber-200'
+              }`}
+            >
+              {isDesktop ? (confirmActionModal.actionType === 'DELETE' ? 'Delete trip' : 'Archive trip') : `Confirm ${confirmActionModal.actionType}`}
+            </button>
+            <button
+              type="button"
+              onClick={closeConfirmation}
+              ref={keepTripButton}
+              className="min-h-11 w-full rounded-xl border border-(--color-text-secondary) px-3 py-2 text-sm font-semibold text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
+            >
+              Keep Trip
+            </button>
+          </div>
+        </div>
+      )}
+    </dialog>
+  );
+
+  if (isDesktop) {
+    return (
+      <TripsDesktop
+        trips={trips}
+        tab={activeTab}
+        onTab={setActiveTab}
+        onOpen={(trip) => openTrip(trip.id)}
+        onArchive={(trip) => askFor(trip, 'ARCHIVE')}
+        onDelete={(trip) => askFor(trip, 'DELETE')}
+        actionError={actionError}
+        overlays={confirmation}
+      />
+    );
+  }
+
   return (
     <div className="mx-auto w-full min-w-0 max-w-xl space-y-6 pb-44 lg:pb-24 animate-fadeIn">
 
-      {/* Confirmation Bottom Sheet */}
-      <dialog
-        ref={confirmationDialog}
-        aria-labelledby="my-trips-confirmation-title"
-        aria-describedby="my-trips-confirmation-description"
-        onCancel={event => {
-          event.preventDefault();
-          closeConfirmation();
-        }}
-        className="fixed inset-x-0 top-auto bottom-4 mx-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-3xl border border-(--color-border) bg-(--color-surface) p-6 text-center shadow-xl backdrop:bg-black/55 backdrop:backdrop-blur-xs"
-      >
-        {confirmActionModal.isOpen && (
-          <div className="space-y-4">
-            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
-              confirmActionModal.actionType === 'DELETE'
-                ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200'
-                : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'
-            }`}>
-              <AlertTriangle className="w-6 h-6" />
-            </div>
-
-            <div className="space-y-1">
-              <h3 id="my-trips-confirmation-title" className="text-lg font-bold text-(--color-text-primary)">
-                {confirmActionModal.actionType === 'DELETE' ? 'Delete Trip?' : confirmActionModal.actionType === 'CANCEL' ? 'Cancel Trip?' : 'Archive Trip?'}
-              </h3>
-              <p id="my-trips-confirmation-description" className="text-xs text-(--color-text-secondary) [overflow-wrap:anywhere]">
-                Are you sure you want to {confirmActionModal.actionType.toLowerCase()} <span className="text-(--color-text-primary) font-semibold">{confirmActionModal.tripTitle}</span>?
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-2 pt-2 sm:flex-row-reverse">
-              <button
-                type="button"
-                onClick={handleConfirmAction}
-                className={`w-full py-3.5 font-bold text-sm rounded-xl shadow-xs transition-all ${
-                  confirmActionModal.actionType === 'DELETE'
-                    ? 'bg-rose-700 hover:bg-rose-800 text-white dark:bg-rose-400 dark:text-zinc-950 dark:hover:bg-rose-300'
-                    : 'bg-amber-800 hover:bg-amber-900 text-white dark:bg-amber-300 dark:text-zinc-950 dark:hover:bg-amber-200'
-                }`}
-              >
-                Confirm {confirmActionModal.actionType}
-              </button>
-              <button
-                type="button"
-                onClick={closeConfirmation}
-                ref={keepTripButton}
-                className="min-h-11 w-full rounded-xl border border-(--color-text-secondary) px-3 py-2 text-sm font-semibold text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
-              >
-                Keep Trip
-              </button>
-            </div>
-          </div>
-        )}
-      </dialog>
+      {confirmation}
 
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 pt-1">
@@ -161,7 +188,7 @@ export const MyTripsPage: React.FC = () => {
         ].map(tab => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id as TabId)}
+            onClick={() => setActiveTab(tab.id as TripTab)}
             aria-pressed={activeTab === tab.id}
             className={`min-h-11 min-w-0 py-2.5 px-2 rounded-xl transition-all text-center ${
               activeTab === tab.id
@@ -259,10 +286,7 @@ export const MyTripsPage: React.FC = () => {
                   {/* Actions */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-(--color-border)">
                     <button
-                      onClick={() => {
-                        setCurrentTripId(trip.id);
-                        navigate('/trip/itinerary');
-                      }}
+                      onClick={() => openTrip(trip.id)}
                       className={`min-h-11 px-4 py-2.5 rounded-2xl font-extrabold text-xs flex items-center gap-1.5 press-scale shadow-xs ${
                         isCurrent
                           ? 'bg-(--color-primary) text-white hover:brightness-95 dark:text-zinc-950'

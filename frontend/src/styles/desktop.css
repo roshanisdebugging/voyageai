@@ -82,6 +82,9 @@
 
   .d-btn:active { transform: scale(0.97); }
   .d-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .d-btn-primary { background: var(--color-primary); color: #fff; }
+  .dark .d-btn-primary { color: #052e22; }
+  .d-btn-primary:hover:not(:disabled) { filter: brightness(1.12); }
   .d-btn-soft { background: var(--d-soft); color: var(--color-primary); }
   .d-btn-soft:hover:not(:disabled) { background: var(--d-soft-hover); }
   .d-btn-plain { color: var(--color-text-secondary); padding: 0 10px; }

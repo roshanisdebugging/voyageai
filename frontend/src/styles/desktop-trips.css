@@ -1,0 +1,185 @@
+/* The desktop My Trips page (components/trips/desktop). Nothing here applies below 1024px. */
+@media (min-width: 64rem) {
+  /* ---- tabs ---- */
+  .d-segments { display: inline-flex; max-width: 100%; flex-wrap: wrap; gap: 2px; border-radius: 14px; background: var(--d-line); padding: 3px; }
+
+  .d-segment {
+    display: inline-flex;
+    min-height: 34px;
+    align-items: center;
+    gap: 8px;
+    border-radius: 11px;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    color: var(--color-text-secondary);
+    transition: background-color 160ms ease-out, color 160ms ease-out;
+  }
+
+  .d-segment:hover { color: var(--color-text-primary); }
+  .d-segment[aria-pressed='true'] { background: var(--d-card); box-shadow: var(--d-shadow); color: var(--color-text-primary); }
+  .d-segment-count { min-width: 20px; border-radius: 999px; background: var(--d-line); padding: 1px 6px; font-size: 11px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+  .d-segment[aria-pressed='true'] .d-segment-count { background: var(--d-soft); color: var(--color-primary); }
+
+  /* ---- the collection ---- */
+  .d-trip-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+
+  .d-trip {
+    position: relative;
+    isolation: isolate;
+    container-type: inline-size;
+    display: flex;
+    min-height: 15rem;
+    flex-direction: column;
+    justify-content: flex-end;
+    overflow: hidden;
+    border-radius: 20px;
+    background: #1f2522;
+    box-shadow: var(--d-shadow);
+    color: #fff;
+    transition: transform 160ms ease-out, box-shadow 160ms ease-out;
+  }
+
+  .d-trip[data-featured] { grid-column: span 2; min-height: 19rem; border-radius: 28px; }
+  article.d-trip:hover, article.d-trip:focus-within { transform: translateY(-2px); box-shadow: var(--d-shadow-hover); }
+
+  /* The one accent on the screen: a soft light under the featured trip. */
+  article.d-trip[data-featured], article.d-trip[data-featured]:hover, article.d-trip[data-featured]:focus-within {
+    box-shadow: 0 18px 48px color-mix(in srgb, var(--color-primary) 34%, transparent);
+  }
+
+  /* A trip on its own fills the row instead of leaving a hole beside it. */
+  .d-trip[data-featured]:only-child { grid-column: 1 / -1; }
+
+  article.d-trip:has(.d-trip-link:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+
+  .d-trip-photo { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; transition: scale 400ms ease-out, filter 240ms ease-out; }
+  article.d-trip:hover .d-trip-photo, article.d-trip:focus-within .d-trip-photo { scale: 1.05; }
+
+  /* No photo: the app's green gradient and the destination's initial. */
+  .d-trip-blank { display: flex; align-items: flex-start; justify-content: flex-end; overflow: hidden; background: linear-gradient(135deg, #1f2522, #2c504a 55%, #487c74); }
+  .d-trip-blank span { margin: -0.12em 0.18em 0 0; font-size: 11rem; font-weight: 800; line-height: 1; color: rgba(255, 255, 255, 0.11); user-select: none; }
+  .d-trip[data-featured] .d-trip-blank span { font-size: 17rem; }
+
+  .d-trip-shade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(to top, rgba(12, 21, 18, 0.9), rgba(12, 21, 18, 0.45) 45%, rgba(12, 21, 18, 0.08) 75%); pointer-events: none; }
+
+  .d-trip[data-phase='past'] .d-trip-photo, .d-trip[data-phase='shelved'] .d-trip-photo { filter: saturate(0.5) brightness(1.08); }
+  .d-trip[data-phase='past']:hover .d-trip-photo, .d-trip[data-phase='past']:focus-within .d-trip-photo,
+  .d-trip[data-phase='shelved']:hover .d-trip-photo, .d-trip[data-phase='shelved']:focus-within .d-trip-photo { filter: saturate(0.85) brightness(1.08); }
+
+  .d-trip[data-phase='past'] .d-trip-shade, .d-trip[data-phase='shelved'] .d-trip-shade { background: linear-gradient(to top, rgba(12, 21, 18, 0.85), rgba(12, 21, 18, 0.3) 45%, rgba(12, 21, 18, 0) 75%); }
+
+  .d-trip-chips { position: absolute; top: 14px; left: 14px; right: 100px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+  .d-trip-chip { border-radius: 999px; background: rgba(12, 21, 18, 0.62); padding: 4px 10px; font-size: 11px; font-weight: 800; line-height: 16px; backdrop-filter: blur(8px); font-variant-numeric: tabular-nums; }
+  .d-trip-chip[data-phase='travelling'] { background: #fff; color: #173d34; }
+  .d-trip-when { background: rgba(255, 255, 255, 0.2); }
+
+  .d-trip-text { display: flex; flex-direction: column; align-items: flex-start; padding: 56px 20px 28px; text-shadow: 0 1px 10px rgba(12, 21, 18, 0.55); }
+  .d-trip-name { max-width: 100%; font-size: clamp(18px, 8.4cqi, 24px); font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+  .d-trip[data-featured] .d-trip-text { padding: 72px 32px 32px; }
+  .d-trip[data-featured] .d-trip-name { font-size: clamp(30px, 8cqi, 44px); line-height: 1.1; }
+  .d-trip-meta { margin-top: 2px; font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, 0.84); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .d-trip[data-featured] .d-trip-meta { margin-top: 8px; font-size: 14px; }
+
+  /* The one button of a card is stretched over all of it. */
+  .d-trip-link { text-align: left; font: inherit; color: inherit; }
+  .d-trip-link::after { content: ''; position: absolute; inset: 0; z-index: 1; cursor: pointer; }
+  .d-trip-link:focus-visible { outline: none; }
+
+  .d-trip-action {
+    display: inline-flex;
+    min-height: 48px;
+    align-items: center;
+    gap: 8px;
+    margin-top: 20px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.94);
+    padding: 0 24px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #173d34;
+    text-shadow: none;
+    transition: background-color 160ms ease-out;
+  }
+
+  article.d-trip:hover .d-trip-action { background: #fff; }
+
+  /* ---- archive and delete: there when you point at a card or tab into it ---- */
+  .d-trip-tools { position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; gap: 6px; opacity: 0; transition: opacity 160ms ease-out; }
+  article.d-trip:hover .d-trip-tools, article.d-trip:focus-within .d-trip-tools { opacity: 1; }
+
+  @media (hover: none) {
+    .d-trip-tools { opacity: 1; }
+  }
+
+  .d-trip-tool { position: relative; display: flex; width: 36px; height: 36px; align-items: center; justify-content: center; border-radius: 12px; background: rgba(12, 21, 18, 0.62); backdrop-filter: blur(8px); transition: background-color 160ms ease-out; }
+  .d-trip-tool:hover { background: rgba(12, 21, 18, 0.9); }
+  .d-trip-tool[data-danger]:hover { background: #be123c; }
+  .d-trip-tools .d-trip-tool:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+  .d-trip-tool::after {
+    content: attr(data-tip);
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    border-radius: 8px;
+    background: rgba(12, 21, 18, 0.94);
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease-out;
+  }
+
+  .d-trip-tool:hover::after, .d-trip-tool:focus-visible::after { opacity: 1; }
+
+  /* Narrow cards (1024px with the voice panel open): tighter, so the chips stay on one line. */
+  @container (max-width: 280px) {
+    .d-trip-chips { top: 12px; left: 12px; right: 82px; gap: 4px; }
+    .d-trip-chip { padding: 3px 8px; }
+    .d-trip-tools { top: 8px; right: 8px; gap: 4px; }
+    .d-trip-tool { width: 32px; height: 32px; }
+  }
+
+  .d-trip-credit { position: absolute; right: 8px; bottom: 6px; z-index: 2; max-width: 60% !important; opacity: 0.78; }
+
+  /* ---- states ---- */
+  .d-trip-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 2px dashed var(--d-line); border-radius: 28px; padding: 64px 24px; text-align: center; animation: d-rise 220ms ease-out backwards; }
+  .d-trip-state-icon { display: flex; width: 52px; height: 52px; align-items: center; justify-content: center; margin-bottom: 8px; border-radius: 16px; background: var(--d-soft); color: var(--color-primary); }
+  .d-trip-state-icon[data-danger] { background: rgba(244, 63, 94, 0.1); color: #e11d48; }
+  .dark .d-trip-state-icon[data-danger] { color: #fb7185; }
+  .d-trips .d-skeleton.d-trip { background-color: var(--d-card); background-image: linear-gradient(100deg, var(--d-line) 30%, transparent 50%, var(--d-line) 70%); }
+  /* The shape of a card to come: a chip, a name, a date. */
+  .d-trip-ghost { padding: 20px; gap: 10px; }
+  .d-trip-ghost span { display: block; height: 12px; width: 32%; border-radius: 999px; background: var(--d-line); }
+  .d-trip-ghost span:first-child { margin-bottom: auto; width: 72px; height: 22px; }
+  .d-trip-ghost span:nth-child(2) { width: 55%; height: 24px; }
+
+  .d-trip-first { display: flex; min-height: 23rem; flex-direction: column; align-items: flex-start; justify-content: flex-end; border-radius: 28px; background: linear-gradient(135deg, #1f2522, #2c504a 55%, #487c74); padding: 40px; color: #fff; box-shadow: var(--d-shadow); }
+  .d-trip-first h2, .d-trip-first p { text-wrap: balance; }
+  .d-trip-first-icon { display: flex; width: 52px; height: 52px; align-items: center; justify-content: center; border-radius: 16px; background: rgba(255, 255, 255, 0.14); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .d-trip, .d-trip-photo, .d-trip-tools, .d-trip-tool::after { transition: none; }
+    article.d-trip:hover, article.d-trip:focus-within { transform: none; }
+    article.d-trip:hover .d-trip-photo, article.d-trip:focus-within .d-trip-photo { scale: 1; }
+    .d-trip-empty { animation: none; }
+  }
+}
+
+/* Two columns: a last card left alone in its row takes the whole of it. */
+@media (min-width: 64rem) and (max-width: 89.98rem) {
+  .d-trip-grid:has(> [data-featured]) > .d-trip:last-child:nth-child(even) { grid-column: 1 / -1; min-height: 12rem; }
+}
+
+@media (min-width: 90rem) {
+  .d-trip-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 120rem) {
+  .d-trip { min-height: 17rem; }
+  .d-trip[data-featured] { min-height: 23rem; }
+}
