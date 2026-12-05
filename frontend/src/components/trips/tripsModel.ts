@@ -14,37 +14,25 @@ export const TRIP_TABS: { id: TripTab; label: string }[] = [
 
 const statusOf = (trip: Trip): string => (trip.status || '').toUpperCase();
 
-/** The trips under a tab on phones, by saved status. Past trips come newest first; the others keep the list's order. */
-export function tripsForTab(trips: Trip[], tab: TripTab, today: string = todayInIndia()): Trip[] {
-  const list = trips.filter((trip) => {
-    const status = statusOf(trip);
-    const past = isPastTrip(trip, today);
-    if (tab === 'ACTIVE') return !past && (status === 'ACTIVE' || status === 'PLANNING');
-    if (tab === 'UPCOMING') return !past && (status === 'UPCOMING' || status === 'CONFIRMED');
-    if (tab === 'PAST') return past;
-    return status === 'ARCHIVED' || status === 'CANCELLED';
-  });
-  if (tab === 'PAST') list.sort((a, b) => (b.endDate || '').localeCompare(a.endDate || ''));
-  return list;
-}
-
 /**
- * The desktop tabs. An open trip is sorted by its start date, whatever its saved status says:
- * starting after today is Upcoming, started is Active. One without a start date stays under Active.
+ * The trips under a tab, the same on phones and desktop. An open trip is sorted by its start date, whatever its saved
+ * status says: starting after today is Upcoming, started is Active (as is one without a start date).
+ * Past trips come newest first; the others keep the list's order.
  */
-export function desktopTripsForTab(trips: Trip[], tab: TripTab, today: string = todayInIndia()): Trip[] {
-  if (tab === 'PAST' || tab === 'ARCHIVED') return tripsForTab(trips, tab, today);
+export function tripsForTab(trips: Trip[], tab: TripTab, today: string = todayInIndia()): Trip[] {
+  if (tab === 'ARCHIVED') return trips.filter((trip) => ['ARCHIVED', 'CANCELLED'].includes(statusOf(trip)));
+  if (tab === 'PAST') return trips.filter((trip) => isPastTrip(trip, today)).sort((a, b) => (b.endDate || '').localeCompare(a.endDate || ''));
   const open = trips.filter((trip) => ['PLANNING', 'ACTIVE', 'UPCOMING', 'CONFIRMED'].includes(statusOf(trip)) && !isPastTrip(trip, today));
   return open.filter((trip) => ((trip.startDate || '').slice(0, 10) > today) === (tab === 'UPCOMING'));
 }
 
-/** The tab the desktop page opens on: Active, unless nothing is under way and something is coming up. */
-export const defaultDesktopTab = (trips: Trip[], today: string = todayInIndia()): TripTab =>
-  desktopTripsForTab(trips, 'ACTIVE', today).length === 0 && desktopTripsForTab(trips, 'UPCOMING', today).length > 0 ? 'UPCOMING' : 'ACTIVE';
+/** The tab My Trips opens on: Active, unless nothing is under way and something is coming up. */
+export const defaultTripTab = (trips: Trip[], today: string = todayInIndia()): TripTab =>
+  tripsForTab(trips, 'ACTIVE', today).length === 0 && tripsForTab(trips, 'UPCOMING', today).length > 0 ? 'UPCOMING' : 'ACTIVE';
 
 /** Desktop order: current and upcoming trips soonest first, so the featured one leads. */
 export function orderedForTab(trips: Trip[], tab: TripTab, today: string = todayInIndia()): Trip[] {
-  const list = desktopTripsForTab(trips, tab, today);
+  const list = tripsForTab(trips, tab, today);
   if (tab === 'ACTIVE' || tab === 'UPCOMING') list.sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
   return list;
 }
@@ -94,7 +82,7 @@ export function distinctTitle(trip: Trip): string | null {
 
 /** One line under the page title, counted the same way as the tabs. */
 export function tripsSummary(trips: Trip[], today: string = todayInIndia()): string {
-  const count = (tab: TripTab) => desktopTripsForTab(trips, tab, today).length;
+  const count = (tab: TripTab) => tripsForTab(trips, tab, today).length;
   const parts = [
     [count('ACTIVE'), 'active'],
     [count('UPCOMING'), 'upcoming'],

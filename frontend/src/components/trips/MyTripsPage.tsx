@@ -9,7 +9,7 @@ import { TripsDesktop } from './desktop/TripsDesktop';
 import { TripsLoadError } from './TripsLoadError';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchUserTrips } from '../../store/reducers/tripsSlice';
-import { defaultDesktopTab, tripsForTab, type TripTab } from './tripsModel';
+import { defaultTripTab, statusChip, tripsForTab, type TripTab } from './tripsModel';
 import { formatDateRange } from '../home/tripDates';
 import type { Trip } from '../../features/trip/types';
 import {
@@ -24,7 +24,7 @@ export const MyTripsPage: React.FC = () => {
   const requestedTab = (location.state as { tab?: TripTab } | null)?.tab;
   const [chosenTab, setActiveTab] = useState<TripTab | null>(requestedTab || null);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
-  const activeTab: TripTab = chosenTab ?? (isDesktop ? defaultDesktopTab(trips) : 'ACTIVE');
+  const activeTab: TripTab = chosenTab ?? defaultTripTab(trips);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Phones: the list failed to load (or is being retried after failing). Desktop handles this itself.
@@ -195,7 +195,7 @@ export const MyTripsPage: React.FC = () => {
       {/* Tab Controls */}
       <div role="group" aria-label="Trip status" className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-(--color-surface-elevated) border border-(--color-border) text-xs font-bold sm:grid-cols-4">
         {[
-          { id: 'ACTIVE', label: 'Active / Planning' },
+          { id: 'ACTIVE', label: 'Active' },
           { id: 'UPCOMING', label: 'Upcoming' },
           { id: 'PAST', label: 'Past trips' },
           { id: 'ARCHIVED', label: 'Archived' },
@@ -268,15 +268,15 @@ export const MyTripsPage: React.FC = () => {
                   
                   <div className="absolute inset-x-3 bottom-2 flex flex-wrap items-center gap-2">
                     <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider backdrop-blur-md ${
-                      trip.status === 'ACTIVE'
+                      ['Active', 'Travelling'].includes(statusChip(trip))
                         ? 'bg-(--color-primary) text-white dark:text-zinc-950'
-                        : ['UPCOMING', 'CONFIRMED'].includes(trip.status)
+                        : ['Upcoming', 'Confirmed'].includes(statusChip(trip))
                         ? 'bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200'
-                        : trip.status === 'COMPLETED'
+                        : statusChip(trip) === 'Completed'
                         ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'
                         : 'bg-(--color-surface-elevated) text-(--color-text-primary)'
                     }`}>
-                      {trip.status}
+                      {statusChip(trip)}
                     </span>
                     {isCurrent && (
                       <span className="px-2.5 py-1 rounded-full bg-(--color-surface-elevated) text-(--color-primary) border border-(--color-primary) font-extrabold text-[10px] uppercase">

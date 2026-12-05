@@ -5,10 +5,10 @@ import { useDeviceLocation } from '../../../services/useDeviceLocation';
 import { travelPlan } from '../../../services/deviceLocationLogic';
 import type { ItineraryDay, PlanCardMeta, Trip } from '../../../features/trip/types';
 import { MAX_LEGS_PER_DAY } from '../../map/mapLogic';
-import { inr } from '../budgetStrip';
 import { PlaceVerifyLabel } from '../PlaceVerifyLabel';
 import { UnresolvedStopNote } from '../PlanCardInfo';
 import { TravelFromHere } from '../TravelLeg';
+import { stopCostText } from '../../../utils/price';
 
 interface Props {
   trip: Trip;
@@ -58,11 +58,9 @@ export const Timeline: React.FC<Props> = ({ trip, day, planCard, next, doneBusyI
                   )}
                   <h3 className="d-stop-title">{act.title}</h3>
                 </div>
-                {act.estimatedCostInr != null && (
-                  <p className="shrink-0 text-right text-sm font-extrabold tabular-nums text-[var(--color-text-primary)]">
-                    {act.estimatedCostInr === 0 ? 'Free' : inr(act.estimatedCostInr)}
-                  </p>
-                )}
+                <p className="shrink-0 text-right text-sm font-extrabold tabular-nums text-[var(--color-text-primary)]">
+                  {stopCostText(act)}
+                </p>
               </div>
               <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-secondary)]">
                 <MapPin className="size-3.5 shrink-0" aria-hidden="true" />

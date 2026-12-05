@@ -20,6 +20,7 @@ import { selectTripDetail } from '../../store/reducers/tripDetailsSlice';
 import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
 import { ItineraryDesktop } from './desktop/ItineraryDesktop';
 import { NoTrip } from './desktop/ItineraryStates';
+import { stopCostText } from '../../utils/price';
 
 const aiActionClassName =
   'flex min-h-11 items-center gap-1.5 rounded-full border border-[#355F58]/30 bg-[#E8F0EE] px-3 py-1.5 text-xs font-bold text-(--color-primary) press-scale hover:bg-[#D4E4E0] max-sm:px-3.5 dark:border-emerald-800 dark:bg-[#12332B] dark:hover:bg-[#194437]';
@@ -489,11 +490,9 @@ export const ItineraryView: React.FC = () => {
                             <TravelFromHere dest={act} routeAllowed={coordRank < MAX_LEGS_PER_DAY} />
                           </div>
 
-                          {act.estimatedCostInr != null && (
-                            <span className="text-xs font-bold text-[var(--color-primary)] bg-[#E8F0EE] dark:bg-[#12332B] px-2.5 py-1 rounded-full border border-[var(--color-border)] dark:border-zinc-700 shrink-0 self-start">
-                              ₹{act.estimatedCostInr}
-                            </span>
-                          )}
+                          <span className="text-xs font-bold text-[var(--color-primary)] bg-[#E8F0EE] dark:bg-[#12332B] px-2.5 py-1 rounded-full border border-[var(--color-border)] dark:border-zinc-700 shrink-0 self-start">
+                            {stopCostText(act, '₹0')}
+                          </span>
                         </div>
 
                         {act.description && (

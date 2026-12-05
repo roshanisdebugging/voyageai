@@ -8,6 +8,7 @@ import { wsClient } from '../../services/wsClient';
 import { FormattedText } from '../common/FormattedText';
 import { getApiBaseUrl, DEFAULT_FETCH_OPTIONS } from '../../config/apiConfig';
 import './AIAssistantDrawer.css';
+import { priceText } from '../../utils/price';
 
 interface SwapRecommendation {
   id: string;
@@ -315,7 +316,7 @@ export const AIAssistantSheet: React.FC = () => {
         {
           id: `ai-swap-${Date.now()}`,
           role: 'ai',
-          text: `**Activity Swapped!** Updated your itinerary to **${recommendation.name}** at ${recommendation?.startTime ?? '10:00 AM'} (₹${recommendation.estimatedCost ?? 0}). Budget and schedule updated.`
+          text: `**Activity Swapped!** Updated your itinerary to **${recommendation.name}** at ${recommendation?.startTime ?? '10:00 AM'} (${priceText(recommendation.estimatedCost)}). Budget and schedule updated.`
         }
       ]);
 
@@ -410,7 +411,7 @@ export const AIAssistantSheet: React.FC = () => {
                                   {rec?.startTime ?? '10:00 AM'} • {rec?.durationMinutes ?? 60} mins
                                 </span>
                                 <span className="font-extrabold text-[var(--color-text-primary)]">
-                                  {rec.estimatedCost ? `₹${rec.estimatedCost}` : 'Free'}
+                                  {priceText(rec.estimatedCost)}
                                 </span>
                               </div>
 
@@ -524,7 +525,7 @@ export const AIAssistantSheet: React.FC = () => {
               <div className="p-3 rounded-2xl bg-[var(--color-surface-elevated)] border border-[var(--color-border)] text-xs">
                 <span className="text-[11px] uppercase font-bold text-[var(--color-primary)] tracking-wider">With Selected Alternative</span>
                 <h5 className="font-bold text-[var(--color-text-primary)] text-sm mt-0.5">{pendingSwap.recommendation.name}</h5>
-                <p className="text-[var(--color-text-secondary)] mt-1 font-medium">{pendingSwap?.recommendation?.startTime ?? '10:00 AM'} • {pendingSwap?.recommendation?.estimatedCost ? `₹${pendingSwap.recommendation.estimatedCost}` : 'Free'}</p>
+                <p className="text-[var(--color-text-secondary)] mt-1 font-medium">{pendingSwap?.recommendation?.startTime ?? '10:00 AM'} • {priceText(pendingSwap?.recommendation?.estimatedCost)}</p>
                 <p className="text-[var(--color-text-secondary)] font-medium">{pendingSwap.recommendation.locationName}</p>
               </div>
             </div>

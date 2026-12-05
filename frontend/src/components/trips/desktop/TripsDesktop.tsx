@@ -4,7 +4,7 @@ import { AlertTriangle, Archive, ArrowRight, History, Luggage, Plus, CalendarClo
 import { useAppDispatch, useAppSelector } from '../../../store/hooks';
 import { fetchUserTrips } from '../../../store/reducers/tripsSlice';
 import type { Trip } from '../../../features/trip/types';
-import { TRIP_TABS, desktopTripsForTab, featuredTripId, orderedForTab, tripsSummary, type TripTab } from '../tripsModel';
+import { TRIP_TABS, tripsForTab, featuredTripId, orderedForTab, tripsSummary, type TripTab } from '../tripsModel';
 import { TripsLoadError } from '../TripsLoadError';
 import { TripCard } from './TripCard';
 import '../../../styles/desktop-trips.css';
@@ -35,8 +35,8 @@ const Skeleton: React.FC = () => (
 /** What an empty tab says, and its one way forward. */
 function emptyContent(tab: TripTab, trips: Trip[]) {
   const none = trips.length === 0;
-  const upcoming = desktopTripsForTab(trips, 'UPCOMING').length;
-  const active = desktopTripsForTab(trips, 'ACTIVE').length;
+  const upcoming = tripsForTab(trips, 'UPCOMING').length;
+  const active = tripsForTab(trips, 'ACTIVE').length;
   const plan = { label: none ? 'Plan your first trip' : 'Plan a trip', to: null as TripTab | null };
   const current = upcoming > 0 ? { label: 'View upcoming trips', to: 'UPCOMING' as TripTab }
     : active > 0 ? { label: 'View active trips', to: 'ACTIVE' as TripTab }
@@ -127,7 +127,7 @@ export const TripsDesktop: React.FC<Props> = ({ trips, tab, onTab, onOpen, onArc
         {TRIP_TABS.map((item) => (
           <button key={item.id} type="button" aria-pressed={tab === item.id} onClick={() => onTab(item.id)} className="d-segment">
             {item.label}
-            {isInitialized && <span className="d-segment-count">{desktopTripsForTab(trips, item.id).length}</span>}
+            {isInitialized && <span className="d-segment-count">{tripsForTab(trips, item.id).length}</span>}
           </button>
         ))}
       </div>

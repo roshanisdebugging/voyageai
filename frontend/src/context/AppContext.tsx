@@ -166,7 +166,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (accuracyMeters !== undefined) setUserLocationAccuracy(accuracyMeters);
 
     let resolvedName = addressName ? sanitizeLocationName(addressName) : '';
-    if (!addressName || addressName.includes('Live GPS') || addressName.includes('Local Area') || resolvedName === 'Madhubani') {
+    if (!addressName || addressName.includes('Live GPS') || addressName.includes('Local Area') || !resolvedName) {
       resolvedName = await reverseGeocodeCoords(lat, lng);
     }
     setUserLocationName(resolvedName);

@@ -18,14 +18,14 @@ export interface AddToTripState {
  * this screen; places already in the loaded itinerary are found by ID. `other`: judge another trip than the open one
  * (the tour guide's trip picker).
  */
-export function useCanAddToTrip(other?: { trip: Trip | null; itinerary: Itinerary | null }): (place: PlaceCoords & { id: string; name: string }, sessionDay?: number) => AddToTripState {
+export function useCanAddToTrip(other?: { trip: Trip | null; itinerary: Itinerary | null }): (place: PlaceCoords & { id: string; name: string; legacyId?: string }, sessionDay?: number) => AddToTripState {
   const open = useTrip();
   const currentTrip = other ? other.trip : open.currentTrip;
   const currentItinerary = other ? other.itinerary : open.currentItinerary;
   return (place, sessionDay) => {
     const area = tripAreaResult(place, currentTrip, currentItinerary);
     const canAdd = area === 'inside';
-    const addedDay = area === 'no_trip' ? undefined : sessionDay ?? itineraryDayOf(place.id, place.name, currentItinerary);
+    const addedDay = area === 'no_trip' ? undefined : sessionDay ?? itineraryDayOf(place.id, place.name, currentItinerary, place.legacyId);
     const destination = currentTrip?.destination?.name?.split(',')[0].trim();
     return {
       canAdd,

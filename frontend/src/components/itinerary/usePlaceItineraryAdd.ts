@@ -5,6 +5,8 @@ import { getApiBaseUrl, DEFAULT_HEADERS, getAuthHeaders, fetchWithAuth } from '.
 import { sanitizeLocationName } from '../../utils/locationSanitizer';
 import type { ItineraryDayOption } from './AddToItineraryModal';
 import { useToast } from '../common/UndoToast';
+import { stopIdFor } from '../../features/trip/placeKey';
+import { PRICE_UNLISTED } from '../../utils/price';
 
 /** The place fields "Add to Itinerary" needs. */
 export interface ItineraryPlace {
@@ -27,7 +29,12 @@ export function usePlaceItineraryAdd() {
   const { currentTrip, currentItinerary, refetchItinerary } = useTrip();
   const { showToast } = useToast();
   const [selected, setSelected] = useState<ItineraryPlace | null>(null);
-  const [addedPlaceDays, setAddedPlaceDays] = useState<Map<string, number>>(new Map());
+  const [addedByTrip, setAddedByTrip] = useState<Map<string, number>>(new Map());
+  // What was added to the open trip: another trip's additions don't show on its places.
+  const addedPlaceDays = useMemo(() => {
+    const mine = `${currentTrip?.id}|`;
+    return new Map([...addedByTrip].filter(([k]) => k.startsWith(mine)).map(([k, day]) => [k.slice(mine.length), day]));
+  }, [addedByTrip, currentTrip?.id]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const days: ItineraryDayOption[] = useMemo(() => {
@@ -42,14 +49,14 @@ export function usePlaceItineraryAdd() {
     if (!selected) return;
     setIsSubmitting(true);
     const dayNumber = days.find((d) => d.id === dayId)?.dayNumber || 1;
-    // First number of the price text ("₹500 - ₹1,500" -> 500). Unknown price -> 0.
+    // First number of the price text ("₹500 - ₹1,500" -> 500); nothing when no price is known.
     const firstNumber = (selected.price_approx || '').match(/\d[\d,]*/);
-    const costInt = firstNumber ? parseInt(firstNumber[0].replace(/,/g, ''), 10) : 0;
+    const costInt = firstNumber ? parseInt(firstNumber[0].replace(/,/g, ''), 10) : undefined;
     const loc = sanitizeLocationName(selected.address || userLocationName);
     const payload = {
       trip_id: currentTrip?.id || '', // no trip open: the server refuses ("No trip is open"), never guesses one
-      destination: currentTrip?.destination?.name || userLocationName || 'Local Area',
-      item_id: selected.id,
+      destination: currentTrip?.destination?.name || userLocationName,
+      item_id: stopIdFor(selected.id, currentTrip?.id || ''),
       day_id: dayId,
       day_number: dayNumber,
       time_slot: timeSlot,
@@ -59,7 +66,7 @@ export function usePlaceItineraryAdd() {
       latitude: selected.latitude ?? undefined,
       longitude: selected.longitude ?? undefined,
       tag: selected.category || 'spotlight',
-      price: selected.price_approx || undefined,
+      price: selected.price_approx || PRICE_UNLISTED,
       estimated_cost_inr: costInt,
       activity_type: selected.category || 'spotlight',
       is_confirmed: true,
@@ -71,7 +78,7 @@ export function usePlaceItineraryAdd() {
         body: JSON.stringify(payload),
       });
       if (res.ok) {
-        setAddedPlaceDays((prev) => new Map(prev).set(selected.id, dayNumber));
+        setAddedByTrip((prev) => new Map(prev).set(`${currentTrip?.id}|${selected.id}`, dayNumber));
         setSelected(null);
         if (refetchItinerary) await refetchItinerary(currentTrip?.id || payload.trip_id);
       } else {

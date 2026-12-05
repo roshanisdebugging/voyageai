@@ -22,8 +22,8 @@ assert.deepEqual(['All', 'Events', 'Nightlife', 'Culture'].map((c) => countIn(pl
 assert.equal(emptyTitle('Nightlife', 'Lohana South', true), 'No nightlife found near Lohana South');
 assert.equal(emptyTitle('Food', 'Jaipur', false), 'No food places found in Jaipur');
 assert.equal(emptyTitle('All', '', true), 'No places found');
-assert.deepEqual([0, 1500, undefined, -1].map(placePrice), ['Free entry', 'Est. ₹1,500', null, null]);
-assert.deepEqual([0, 250, null].map(eventPrice), ['Free entry', '₹250 per ticket', null]);
+assert.deepEqual([0, 1500, undefined, -1].map(placePrice), ['Free entry', 'Est. ₹1,500', 'Price not listed', 'Price not listed']);
+assert.deepEqual([0, 250, null].map(eventPrice), ['Free entry', '₹250 per ticket', 'Price not listed']);
 assert.equal(eventDate('someday'), 'someday');
 assert.equal(eventDate(''), null);
 assert.ok(!eventDate('2999-12-09').includes('2999-12'), 'no raw ISO date');

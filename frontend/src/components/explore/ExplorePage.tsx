@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useToast } from '../common/UndoToast';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
@@ -19,25 +19,25 @@ import { isMockPayload } from '../../utils/mockIndicator';
 import { MockCardAlert } from '../common/MockCardAlert';
 import { SafeImage } from '../common/SafeImage';
 import { ImageCredit } from '../common/ImageCredit';
-import { useAppDispatch, useAppSelector } from '../../store/hooks';
-import { fetchSavedPlaces, savePlaceThunk, unsavePlaceThunk } from '../../store/reducers/savedPlacesSlice';
+import { useSavedPlaceToggle } from '../places/useSavedPlaceToggle';
+import { placeKey, stopIdFor } from '../../features/trip/placeKey';
+import { knownAmount, PRICE_UNLISTED } from '../../utils/price';
+import { LocationNeeded } from '../common/LocationNeeded';
 import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
-import { CATEGORIES, placesIn } from './exploreModel';
+import { CATEGORIES, eventDate, eventPrice, placePrice, placesIn } from './exploreModel';
 import { ExploreDesktop } from './desktop/ExploreDesktop';
 
 export const ExplorePage: React.FC = () => {
   const navigate = useNavigate();
-  const { userLocationName, userLocation } = useApp();
+  const { userLocationName, userLocation, requestGPSLocation } = useApp();
   const { currentTrip, currentItinerary, refetchItinerary } = useTrip();
   const { navigateToMap, exploreFocusTarget, setExploreFocusTarget } = useNavigation();
 
-  // Dynamic live location city name
-  const liveLocationCity = sanitizeLocationName(userLocationName);
-  const liveCityName = liveLocationCity;
+  // The town the device is in; '' until it is known. There is no stand-in town.
+  const liveCityName = sanitizeLocationName(userLocationName);
+  const hasCoords = Boolean(userLocation?.[0] && userLocation?.[1]);
   const hasActiveTrip = useHasActiveTrip();
   const addToTrip = useCanAddToTrip();
-  const addStateFor = (item: ActivityItem | EventItem) =>
-    addToTrip({ id: item.id, name: item.title, ...coordsFromPair(item.coordinates) }, addedItemDays.get(item.id));
 
   // Context switch state: 'gps' or 'trip'
   const [contextMode, setContextMode] = useState<'gps' | 'trip'>('gps');
@@ -45,12 +45,13 @@ export const ExplorePage: React.FC = () => {
   // Active Category filter
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const { showToast } = useToast();
-  const handleToggleSaveRef = useRef<(item: ActivityItem, fromUndo?: boolean) => Promise<void>>(async () => {});
 
   // Spotlight Data fetched from backend or dynamic fallback
   const activeDestinationName = (contextMode === 'trip' && currentTrip?.destination?.name)
     ? currentTrip.destination.name
-    : liveLocationCity;
+    : liveCityName;
+  // Near me with no position and no town: ask for the location instead of guessing a place.
+  const needsLocation = !activeDestinationName && !hasCoords;
 
   const [spotlightDestination, setSpotlightDestination] = useState<string>(activeDestinationName);
   const [spotlightOverview, setSpotlightOverview] = useState<string>('');
@@ -62,59 +63,35 @@ export const ExplorePage: React.FC = () => {
   const [loadFailed, setLoadFailed] = useState(false);
   const [reload, setReload] = useState(0);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  const requestKey = `${contextMode}|${activeDestinationName}|${reload}`;
+  const requestKey = `${contextMode}|${activeDestinationName}|${hasCoords}|${reload}`;
 
   // Day picker modal state & added item day map
   const [selectedPlaceForModal, setSelectedPlaceForModal] = useState<any | null>(null);
-  const [addedItemDays, setAddedItemDays] = useState<Map<string, number>>(new Map());
-  // The AI numbers places "act_1", "act_2" for every destination: desktop remembers additions by id and name.
   const [addedPlaces, setAddedPlaces] = useState<Map<string, number>>(new Map());
 
-  // Saved Places Management State & Handlers
-  const dispatch = useAppDispatch();
-  const savedPlaces = useAppSelector((s) => s.savedPlaces.data);
-  const savedPlaceIds = useMemo(() => new Set(savedPlaces.map((p) => p.place_id)), [savedPlaces]);
+  // Cards are known by destination + ID: the AI numbers places "act_1", "act_2"… for every destination.
+  const savedToggle = useSavedPlaceToggle();
+  const keyOf = (item: { id: string; title: string }) => placeKey(spotlightDestination, item.id, item.title);
+  const refOf = (item: ActivityItem) => ({ place_id: keyOf(item), title: item.title, legacyId: item.id });
+  const isSavedPlace = (item: ActivityItem) => savedToggle.isSaved(refOf(item));
+  const addStateFor = (item: ActivityItem | EventItem) =>
+    addToTrip(
+      { id: keyOf(item), legacyId: item.id, name: item.title, ...coordsFromPair(item.coordinates) },
+      addedPlaces.get(`${currentTrip?.id}|${keyOf(item)}`),
+    );
 
-  // TTL-gated: a no-op while the cached list is fresh.
-  useEffect(() => {
-    dispatch(fetchSavedPlaces({}));
-  }, [dispatch]);
-
-  const handleToggleSave = async (item: ActivityItem, fromUndo = false) => {
-    const isSaved = savedPlaceIds.has(item.id);
-
-    try {
-      // The thunks update the slice optimistically and restore it if the request fails.
-      if (isSaved) {
-        await dispatch(unsavePlaceThunk(item.id)).unwrap();
-      } else {
-        await dispatch(savePlaceThunk({
-          place_id: item.id,
-          title: item.title,
-          category: item.category,
-          location_name: item.location,
-          location: item.location,
-          coordinates: item.coordinates,
-          rating: item.rating,
-          cost_text: item.cost ? `₹${item.cost}` : undefined,
-          duration_text: item.duration,
-          description: item.description,
-        })).unwrap();
-      }
-      if (!fromUndo) {
-        showToast({
-          message: isSaved ? `Removed ${item.title} from saved places` : `Saved ${item.title}`,
-          undo: () => handleToggleSaveRef.current(item, true),
-        });
-      }
-    } catch (err) {
-      console.warn('[SAVE PLACE ERROR]', err);
-      showToast({ message: "Couldn't update saved places. Please try again.", tone: 'error' });
-    }
-  };
-  useEffect(() => {
-    handleToggleSaveRef.current = handleToggleSave;
-  });
+  const handleToggleSave = (item: ActivityItem) =>
+    savedToggle.toggle({
+      ...refOf(item),
+      category: item.category,
+      location_name: item.location,
+      location: item.location,
+      coordinates: item.coordinates,
+      rating: item.rating,
+      cost_text: item.cost ? `₹${item.cost}` : undefined,
+      duration_text: item.duration,
+      description: item.description,
+    });
 
   const changeCategory = (cat: string) => {
     if (cat === activeCategory) return;
@@ -139,6 +116,17 @@ export const ExplorePage: React.FC = () => {
   useEffect(() => {
     let isMounted = true;
     const fetchHighlights = async () => {
+      // Without a place or a position the server would pick a town of its own: don't ask.
+      if (needsLocation) {
+        setSpotlightDestination('');
+        setSpotlightOverview('');
+        setSpotlightActivities([]);
+        setSpotlightEvents([]);
+        setIsLoadingSpotlight(false);
+        setLoadFailed(false);
+        setLoadedKey(requestKey);
+        return;
+      }
       setIsLoadingSpotlight(true);
       const dest = activeDestinationName;
 
@@ -257,15 +245,15 @@ export const ExplorePage: React.FC = () => {
 
     const targetDay = modalDays.find((d) => d.id === dayId);
     const dayNumber = targetDay?.dayNumber || 1;
-    const priceStr = selectedPlaceForModal.price_approx || (selectedPlaceForModal.cost ? String(selectedPlaceForModal.cost) : 'Free Entry');
-    const digits = priceStr.replace(/[^\d]/g, '');
-    const costInt = digits ? parseInt(digits, 10) : 0;
+    // Places carry "cost", events "price"; either may be unknown, and is then sent as unknown.
+    const amount = knownAmount(selectedPlaceForModal.cost ?? selectedPlaceForModal.price);
+    const key = keyOf(selectedPlaceForModal);
     const loc = selectedPlaceForModal.location || selectedPlaceForModal.address || activeDestinationName;
 
     const payload = {
       trip_id: currentTrip?.id || '', // no trip open: the server refuses ("No trip is open"), never guesses one
       destination: activeDestinationName,
-      item_id: selectedPlaceForModal.id,
+      item_id: stopIdFor(key, currentTrip?.id || ''),
       day_id: dayId,
       day_number: dayNumber,
       time_slot: timeSlot,
@@ -274,8 +262,8 @@ export const ExplorePage: React.FC = () => {
       location_name: loc,
       ...coordsFromPair(selectedPlaceForModal.coordinates),
       tag: selectedPlaceForModal.tag || selectedPlaceForModal.category || 'spotlight',
-      price: priceStr,
-      estimated_cost_inr: costInt,
+      price: amount === null ? PRICE_UNLISTED : String(amount),
+      estimated_cost_inr: amount ?? undefined,
       activity_type: selectedPlaceForModal.item_type || 'spotlight',
       is_confirmed: true,
     };
@@ -302,8 +290,7 @@ export const ExplorePage: React.FC = () => {
         throw new Error(detail);
       }
 
-      setAddedItemDays((prev) => new Map(prev).set(selectedPlaceForModal.id, dayNumber));
-      setAddedPlaces((prev) => new Map(prev).set(`${selectedPlaceForModal.id}|${payload.title}`, dayNumber));
+      setAddedPlaces((prev) => new Map(prev).set(`${currentTrip?.id}|${key}`, dayNumber));
       setSelectedPlaceForModal(null);
       setExploreToast({
         type: 'success',
@@ -333,7 +320,7 @@ export const ExplorePage: React.FC = () => {
     if (coords) {
       navigateToMap({
         id: 'user-live',
-        name: liveCityName,
+        name: liveCityName || 'Your location',
         coordinates: coords,
         zoom: 16
       });
@@ -397,10 +384,12 @@ export const ExplorePage: React.FC = () => {
         events={spotlightEvents}
         category={activeCategory}
         onCategory={changeCategory}
-        addStateFor={(item) => addToTrip({ id: item.id, name: item.title, ...coordsFromPair(item.coordinates) }, addedPlaces.get(`${item.id}|${item.title}`))}
+        addStateFor={addStateFor}
         onAdd={setSelectedPlaceForModal}
-        isSaved={(place) => savedPlaceIds.has(place.id)}
-        onSave={(place) => handleToggleSave(place)}
+        isSaved={isSavedPlace}
+        onSave={handleToggleSave}
+        needsLocation={needsLocation}
+        onLocate={requestGPSLocation}
         onDirections={handleNavigate}
         focusId={exploreFocusTarget?.placeId}
         cardRef={(id, el) => { cardRefs.current[id] = el as HTMLDivElement | null; }}
@@ -448,7 +437,7 @@ export const ExplorePage: React.FC = () => {
               }`}
           >
             <MapPin className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Near Me ({liveCityName})</span>
+            <span className="truncate">{liveCityName ? `Near Me (${liveCityName})` : 'Near Me'}</span>
           </button>
 
           {hasActiveTrip ? (
@@ -475,6 +464,8 @@ export const ExplorePage: React.FC = () => {
         </div>
       </div>
 
+      {needsLocation ? <LocationNeeded onLocate={requestGPSLocation} /> : (
+      <>
       <section aria-labelledby="explore-highlights" className="space-y-2">
         <div className="rounded-2xl bg-(--color-primary-glow) p-4">
           <p className="flex items-center gap-2 text-sm font-semibold text-(--color-primary)">
@@ -550,9 +541,9 @@ export const ExplorePage: React.FC = () => {
                 <div>
                   <h4 className="text-xs font-semibold text-(--color-text-primary) line-clamp-1">{evt.title}</h4>
                   <p className="text-[11px] text-(--color-text-secondary) flex items-center gap-1 mt-0.5">
-                    <Clock className="w-3 h-3 text-(--color-text-secondary)" /> {evt.date} • {evt.time}
+                    <Clock className="w-3 h-3 text-(--color-text-secondary)" /> {[eventDate(evt.date), evt.time].filter(Boolean).join(' • ')}
                   </p>
-                  <p className="text-[11px] text-(--color-primary) font-semibold mt-1">₹{evt.price} per ticket</p>
+                  <p className="text-[11px] text-(--color-primary) font-semibold mt-1">{eventPrice(evt.price)}</p>
                   {contextMode === 'trip' && add.hint && <p className="text-[11px] text-(--color-text-secondary) mt-1">{add.hint}</p>}
                   {contextMode === 'trip' && add.showAdd && (
                     <button
@@ -620,7 +611,7 @@ export const ExplorePage: React.FC = () => {
               const add = addStateFor(act);
               // Trip mode without Add: Save place takes its room.
               const wideSave = contextMode === 'trip' && hasActiveTrip && !add.showAdd;
-              const isSaved = savedPlaceIds.has(act.id);
+              const isSaved = isSavedPlace(act);
 
               return (
                 <div
@@ -685,7 +676,7 @@ export const ExplorePage: React.FC = () => {
                     {contextMode === 'trip' && add.hint && <p className="text-[11px] text-(--color-text-secondary)">{add.hint}</p>}
                     <div className="flex flex-wrap items-center justify-between pt-3 border-t border-(--color-border) text-xs gap-2">
                       <span className="font-semibold text-(--color-primary)">
-                        {act.cost > 0 ? `Est. ₹${act.cost}` : 'Free Entry'}
+                        {placePrice(act.cost)}
                       </span>
 
                       <div className={`flex flex-wrap items-center gap-1.5 ${wideSave ? 'w-full' : ''}`}>
@@ -743,6 +734,9 @@ export const ExplorePage: React.FC = () => {
             })
           )}
         </div>
+      )}
+
+      </>
       )}
 
       {overlays}

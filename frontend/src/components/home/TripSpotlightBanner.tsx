@@ -9,6 +9,8 @@ import { useTrip } from '../../features/trip/TripContext';
 import { useCanAddToTrip } from '../../features/trip/useCanAddToTrip';
 import { coordsFromPair } from '../../features/trip/tripArea';
 import { useSavedPlaceToggle } from '../places/useSavedPlaceToggle';
+import { placeKey, stopIdFor } from '../../features/trip/placeKey';
+import { knownAmount, priceText, PRICE_UNLISTED } from '../../utils/price';
 
 interface Activity {
   id: string;
@@ -235,6 +237,9 @@ export const TripSpotlightBanner: React.FC<{
     };
   }, [fetchKey, cleanDest, latitude, longitude]);
 
+  // Cards are known by destination + ID: the AI numbers places "act_1", "act_2"… for every destination.
+  const keyOf = (item: { id: string; title: string }) => placeKey(data?.destination || destination, item.id, item.title);
+
   const handleOpenAddModal = (item: Activity | UpcomingEvent, itemType: 'activity' | 'event') => {
     setSelectedItemForModal(item);
     setSelectedItemType(itemType);
@@ -244,20 +249,19 @@ export const TripSpotlightBanner: React.FC<{
   const handleConfirmAddToItinerary = async (dayId: string, timeSlot: string) => {
     if (!selectedItemForModal) return;
     setIsSubmittingModal(true);
+    const key = keyOf(selectedItemForModal);
     setAddingId(selectedItemForModal.id);
     setFailedId(null);
 
     const targetDay = modalDays.find((d) => d.id === dayId);
     const dayNumber = targetDay?.dayNumber || 1;
-    const priceStr = 'cost' in selectedItemForModal ? String(selectedItemForModal.cost) : String(selectedItemForModal.price);
-    const digits = priceStr.replace(/[^\d]/g, '');
-    const costInt = digits ? parseInt(digits, 10) : 0;
+    const amount = knownAmount('cost' in selectedItemForModal ? selectedItemForModal.cost : selectedItemForModal.price);
     const loc = 'location' in selectedItemForModal ? selectedItemForModal.location : (data?.destination || destination || 'Local Area');
 
     const payload = {
       trip_id: currentTrip?.id || '', // no trip open: the server refuses ("No trip is open"), never guesses one
       destination: data?.destination || destination || currentTrip?.destination?.name || 'Curated Trip',
-      item_id: selectedItemForModal.id,
+      item_id: stopIdFor(key, currentTrip?.id || ''),
       day_id: dayId,
       day_number: dayNumber,
       time_slot: timeSlot,
@@ -266,8 +270,8 @@ export const TripSpotlightBanner: React.FC<{
       location_name: loc,
       ...coordsFromPair(selectedItemForModal.coordinates),
       tag: ('tag' in selectedItemForModal && selectedItemForModal.tag) ? selectedItemForModal.tag : (selectedItemType === 'event' ? 'EVENT' : 'SIGHTSEEING'),
-      price: priceStr,
-      estimated_cost_inr: costInt,
+      price: amount === null ? PRICE_UNLISTED : String(amount),
+      estimated_cost_inr: amount ?? undefined,
       activity_type: ('tag' in selectedItemForModal && selectedItemForModal.tag) ? selectedItemForModal.tag : (selectedItemType === 'event' ? 'event' : 'spotlight'),
       is_confirmed: true,
     };
@@ -294,7 +298,7 @@ export const TripSpotlightBanner: React.FC<{
         throw new Error(detail);
       }
 
-      setAddedIds((prev) => ({ ...prev, [selectedItemForModal.id]: true }));
+      setAddedIds((prev) => ({ ...prev, [`${currentTrip?.id}|${key}`]: true }));
       setIsModalOpen(false);
       setFeedbackToast({
         type: 'success',
@@ -321,8 +325,8 @@ export const TripSpotlightBanner: React.FC<{
   };
 
   const addFor = (item: Activity | UpcomingEvent) => {
-    const add = addToTrip({ id: item.id, name: item.title, ...coordsFromPair(item.coordinates) });
-    const added = Boolean(addedIds[item.id]) || add.addedDay !== undefined;
+    const add = addToTrip({ id: keyOf(item), legacyId: item.id, name: item.title, ...coordsFromPair(item.coordinates) });
+    const added = Boolean(addedIds[`${currentTrip?.id}|${keyOf(item)}`]) || add.addedDay !== undefined;
     return { added, showAdd: add.canAdd || added, hint: added ? null : add.hint };
   };
   const stateFor = (id: string, added: boolean): AddState =>
@@ -464,7 +468,7 @@ export const TripSpotlightBanner: React.FC<{
                 {add.hint && <p className="text-[11px] text-[var(--color-text-secondary)]">{add.hint}</p>}
                 <div className="mt-auto flex items-end justify-between gap-2 border-t border-[var(--color-border)] pt-3">
                   <div>
-                    <p className="text-sm font-bold text-[var(--color-text-primary)]">{act.cost === 0 ? 'Free' : `₹${act.cost}`}</p>
+                    <p className="text-sm font-bold text-[var(--color-text-primary)]">{priceText(act.cost)}</p>
                     {act.duration && (
                       <p className="mt-0.5 flex items-center gap-1 text-xs text-[var(--color-text-secondary)]">
                         <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -475,10 +479,11 @@ export const TripSpotlightBanner: React.FC<{
                   <div className="flex items-center gap-2">
                     <SaveButton
                       title={act.title}
-                      saved={savedToggle.isSaved(act.id)}
+                      saved={savedToggle.isSaved({ place_id: keyOf(act), title: act.title, legacyId: act.id })}
                       compact={add.showAdd}
                       onClick={() => savedToggle.toggle({
-                        place_id: act.id,
+                        place_id: keyOf(act),
+                        legacyId: act.id,
                         title: act.title,
                         category: act.category || act.tag,
                         location_name: act.location,
@@ -561,7 +566,7 @@ export const TripSpotlightBanner: React.FC<{
 
                 {add.hint && <p className="text-[11px] text-[var(--color-text-secondary)]">{add.hint}</p>}
                 <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3">
-                  <p className="text-sm font-bold text-[var(--color-text-primary)]">{evt.price === 0 ? 'Free' : `₹${evt.price}`}</p>
+                  <p className="text-sm font-bold text-[var(--color-text-primary)]">{priceText(evt.price)}</p>
                   {add.showAdd && (
                     <AddButton
                       title={evt.title}

@@ -2,10 +2,10 @@
  * Location String Sanitizer Utility
  * Cleans up raw GPS strings like "Live Gps (Continuous)", "(Continuous)", "(GPS Live)", "Local Area"
  * into clean, user-friendly geographic names.
- * NEVER returns "Local Area" or "Live GPS". Defaults to "Madhubani".
+ * NEVER returns "Local Area" or "Live GPS", and never invents a town: '' when there is no real name.
  */
 export function sanitizeLocationName(raw?: string): string {
-  if (!raw) return 'Madhubani';
+  if (!raw) return '';
 
   const cleaned = raw
     .replace(/live gps|continuous|local area|current area|user location|live position|\(.*?\)/gi, '')
@@ -13,5 +13,5 @@ export function sanitizeLocationName(raw?: string): string {
     .replace(/^[\s,]+|[\s,]+$/g, '')
     .trim();
 
-  return cleaned && cleaned.length > 1 ? cleaned : 'Madhubani';
+  return cleaned && cleaned.length > 1 ? cleaned : '';
 }

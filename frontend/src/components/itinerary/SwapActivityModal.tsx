@@ -9,6 +9,7 @@ import { isMockPayload } from '../../utils/mockIndicator';
 import { MockCardAlert } from '../common/MockCardAlert';
 import './itineraryDialog.css';
 import { useDialogKeys } from '../../hooks/useDialogKeys';
+import { priceText } from '../../utils/price';
 
 export interface SwapOptionItem {
   id: string;
@@ -227,7 +228,7 @@ export const SwapActivityModal: React.FC = () => {
 
                     <div className="text-right shrink-0">
                       <span className="itinerary-dialog__accent text-xs font-black tabular-nums block">
-                        {opt.cost > 0 ? `₹${opt.cost}` : 'Free'}
+                        {priceText(opt.cost)}
                       </span>
                       <span className="itinerary-dialog__muted text-[11px] font-bold tabular-nums flex items-center gap-1 mt-0.5 justify-end">
                         <Clock className="w-3 h-3 shrink-0" /> {opt.duration || '—'}

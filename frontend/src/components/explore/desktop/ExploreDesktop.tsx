@@ -5,6 +5,7 @@ import type { Trip } from '../../../features/trip/types';
 import type { AddToTripState } from '../../../features/trip/useCanAddToTrip';
 import { isMockPayload } from '../../../utils/mockIndicator';
 import { MockCardAlert } from '../../common/MockCardAlert';
+import { LocationNeeded } from '../../common/LocationNeeded';
 import { ImageCredit } from '../../common/ImageCredit';
 import { CATEGORIES, countIn, emptyTitle, eventsIn, placesIn, spotlightPhoto } from '../exploreModel';
 import { EventCard, PlaceCard } from './PlaceCards';
@@ -21,6 +22,8 @@ interface Props {
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
+  needsLocation: boolean;
+  onLocate: () => void;
   overview: string;
   places: ActivityItem[];
   events: EventItem[];
@@ -115,7 +118,9 @@ export const ExploreDesktop: React.FC<Props> = (props) => {
   });
 
   let body: React.ReactNode;
-  if (loading) {
+  if (props.needsLocation) {
+    body = <LocationNeeded onLocate={props.onLocate} />;
+  } else if (loading) {
     body = <Skeleton />;
   } else if (failed) {
     body = (

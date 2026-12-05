@@ -30,6 +30,8 @@ import {
 } from '../../store';
 import { useAuth } from '../../auth/AuthContext';
 import { useCanAddToTrip } from '../../features/trip/useCanAddToTrip';
+import { placeKey, stopIdFor } from '../../features/trip/placeKey';
+import { knownAmount, priceText, PRICE_UNLISTED } from '../../utils/price';
 import { selectTripDetail } from '../../store/reducers/tripDetailsSlice';
 import { useToast } from '../common/UndoToast';
 import { useDialogKeys } from '../../hooks/useDialogKeys';
@@ -444,7 +446,9 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
   // 3. Add Interactive Card to Day 1 Itinerary
   const handleAddToItinerary = async (card: ActionCardData) => {
     if (!card || !card.title || !activeTrip?.id) return;
-    setAddingCardId(card.id);
+    const key = placeKey(destinationName, card.id, card.title);
+    const amount = knownAmount(card.cost);
+    setAddingCardId(key);
 
     try {
       const baseUrl = getApiBaseUrl();
@@ -453,13 +457,14 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
         body: JSON.stringify({
           trip_id: activeTrip.id,
           day_number: 1,
-          item_id: card.id,
+          item_id: stopIdFor(key, activeTrip.id),
           title: card.title,
           location: card.location || destinationName || 'Location',
           latitude: card.latitude ?? undefined,
           longitude: card.longitude ?? undefined,
           tag: card.category || 'Sight',
-          price: card.cost || 0
+          price: amount === null ? PRICE_UNLISTED : String(amount),
+          estimated_cost_inr: amount ?? undefined
         })
       });
 
@@ -467,7 +472,7 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
         // The itinerary changed server-side: drop the cached detail and mark the list stale.
         dispatch(removeTripDetail(activeTrip.id));
         dispatch(invalidateTrips());
-        setAddedSuccessId(card.id);
+        setAddedSuccessId(key);
         setTimeout(() => setAddedSuccessId(null), 3000);
         if (refetchItinerary) {
           await refetchItinerary();
@@ -573,7 +578,8 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
             const isUser = m.role === 'user' || m.sender === 'user';
             const textContent = m.text || m.content || '';
             const cardData = m.card || m.metadata?.card;
-            const cardAdd = cardData?.title && mode === 'trip' && activeTrip ? addToTrip({ id: cardData.id, name: cardData.title, latitude: cardData.latitude, longitude: cardData.longitude }) : null;
+            const cardAdd = cardData?.title && mode === 'trip' && activeTrip ? addToTrip({ id: placeKey(destinationName, cardData.id, cardData.title), legacyId: cardData.id, name: cardData.title, latitude: cardData.latitude, longitude: cardData.longitude }) : null;
+            const cardKey = cardData?.title ? placeKey(destinationName, cardData.id, cardData.title) : null;
             const chipsList = m.chips || m.metadata?.chips;
 
             return (
@@ -635,9 +641,7 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
                               <p className="text-xs text-[var(--guide-muted)]">{cardData.category || 'Sight'}</p>
                               <h4 className="mt-0.5 text-lg font-semibold leading-snug">{cardData.title}</h4>
                             </div>
-                            {cardData.cost !== undefined && (
-                              <p className="shrink-0 text-base font-semibold tabular-nums">₹{cardData.cost}</p>
-                            )}
+                            <p className="shrink-0 text-base font-semibold tabular-nums">{priceText(cardData.cost)}</p>
                           </div>
 
                           {(cardData.location || cardData.duration) && (
@@ -680,12 +684,12 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
                             <button
                               type="button"
                               onClick={() => handleAddToItinerary(cardData)}
-                              disabled={addingCardId === cardData.id || !cardAdd.canAdd || cardAdd.addedDay !== undefined}
+                              disabled={addingCardId === cardKey || !cardAdd.canAdd || cardAdd.addedDay !== undefined}
                               className="flex-1 min-h-[40px] px-4 rounded-lg guide-control text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors"
                             >
-                              {addingCardId === cardData.id ? (
+                              {addingCardId === cardKey ? (
                                 <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-label="Adding" />
-                              ) : addedSuccessId === cardData.id || cardAdd.addedDay !== undefined ? (
+                              ) : addedSuccessId === cardKey || cardAdd.addedDay !== undefined ? (
                                 <>
                                   <Check className="w-4 h-4" aria-hidden="true" /> Added to Day {cardAdd.addedDay ?? 1}
                                 </>

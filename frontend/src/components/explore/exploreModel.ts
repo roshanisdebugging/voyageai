@@ -3,6 +3,7 @@ import type { ActivityItem, EventItem } from '../../types';
 import type { Trip } from '../../features/trip/types';
 import { tripCoverFrom, type ImageCreditInfo } from '../../utils/imageSources';
 import { formatDateRange } from '../home/tripDates';
+import { knownAmount, priceText } from '../../utils/price';
 
 export const CATEGORIES = ['All', 'Food', 'Sights', 'Events', 'Nightlife', 'Culture', 'Adventure'] as const;
 
@@ -29,12 +30,15 @@ const NOUNS: Record<string, string> = {
 export const emptyTitle = (category: string, place: string, nearMe: boolean): string =>
   `No ${NOUNS[category] ?? category.toLowerCase()} found${place ? ` ${nearMe ? 'near' : 'in'} ${place}` : ''}`;
 
-const rupees = (n: number): string => `₹${n.toLocaleString('en-IN')}`;
-const known = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
-
-/** "Free entry" only when the cost is known to be 0; unknown costs say nothing. */
-export const placePrice = (cost: unknown): string | null => (!known(cost) ? null : cost === 0 ? 'Free entry' : `Est. ${rupees(cost)}`);
-export const eventPrice = (price: unknown): string | null => (!known(price) ? null : price === 0 ? 'Free entry' : `${rupees(price)} per ticket`);
+/** "Free entry" only when the cost is known to be 0; an unknown one is "Price not listed". */
+export const placePrice = (cost: unknown): string => {
+  const n = knownAmount(cost);
+  return n ? `Est. ${priceText(n)}` : priceText(n, 'Free entry');
+};
+export const eventPrice = (price: unknown): string => {
+  const n = knownAmount(price);
+  return n ? `${priceText(n)} per ticket` : priceText(n, 'Free entry');
+};
 
 /** "9 Dec"; text that is not a date stays as it came. */
 export const eventDate = (date?: string): string | null => (date ? formatDateRange(date, date) || date : null);

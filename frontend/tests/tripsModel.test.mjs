@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { loadTs } from './tsload.mjs';
 
-const { tripsForTab, desktopTripsForTab, defaultDesktopTab, orderedForTab, featuredTripId, tripPhase, statusChip, countdown, distinctTitle, tripsSummary } =
+const { tripsForTab, defaultTripTab, orderedForTab, featuredTripId, tripPhase, statusChip, countdown, distinctTitle, tripsSummary } =
   await loadTs(fileURLToPath(new URL('../src/components/trips/tripsModel.ts', import.meta.url)));
 
 const today = '2026-12-04';
@@ -19,16 +19,16 @@ const trips = [
 const ids = (list) => list.map((t) => t.id);
 const [later, now, soon, old, recent, shelved] = trips;
 
-assert.deepEqual(ids(tripsForTab(trips, 'ACTIVE', today)), ['later', 'now', 'soon']);
-assert.deepEqual(ids(orderedForTab(trips, 'ACTIVE', today)), ['now'], 'desktop: only trips that have started');
+assert.deepEqual(ids(tripsForTab(trips, 'ACTIVE', today)), ['now'], 'only trips that have started');
+assert.deepEqual(ids(orderedForTab(trips, 'ACTIVE', today)), ['now'], 'desktop shows the same trips');
 assert.deepEqual(ids(orderedForTab(trips, 'UPCOMING', today)), ['soon', 'later'], 'desktop: soonest first');
-assert.deepEqual(ids(desktopTripsForTab([trip('today', today, today), trip('undated', '', '')], 'ACTIVE', today)), ['today', 'undated']);
-assert.deepEqual(ids(desktopTripsForTab([trip('confirmed', '2026-12-01', '2026-12-08', 'CONFIRMED')], 'ACTIVE', today)), ['confirmed']);
-assert.equal(defaultDesktopTab(trips, today), 'ACTIVE');
-assert.equal(defaultDesktopTab([soon, later].filter(Boolean), today), 'UPCOMING');
-assert.equal(defaultDesktopTab([], today), 'ACTIVE');
+assert.deepEqual(ids(tripsForTab([trip('today', today, today), trip('undated', '', '')], 'ACTIVE', today)), ['today', 'undated']);
+assert.deepEqual(ids(tripsForTab([trip('confirmed', '2026-12-01', '2026-12-08', 'CONFIRMED')], 'ACTIVE', today)), ['confirmed']);
+assert.equal(defaultTripTab(trips, today), 'ACTIVE');
+assert.equal(defaultTripTab([soon, later].filter(Boolean), today), 'UPCOMING');
+assert.equal(defaultTripTab([], today), 'ACTIVE');
 assert.deepEqual(ids(orderedForTab(trips, 'PAST', today)), ['recent', 'old'], 'newest first');
-assert.deepEqual(ids(tripsForTab(trips, 'UPCOMING', today)), []);
+assert.deepEqual(ids(tripsForTab(trips, 'UPCOMING', today)), ['later', 'soon'], 'a planning trip ahead is upcoming');
 assert.deepEqual(ids(tripsForTab(trips, 'ARCHIVED', today)), ['shelved']);
 
 // selectCurrentTripId reads the real date, so these two sit far in the future.

@@ -6,6 +6,7 @@ import { checkPlaceSaved } from '../../services/savedPlacesApi';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchSavedPlaces, savePlaceThunk, unsavePlaceThunk, selectIsPlaceSaved } from '../../store/reducers/savedPlacesSlice';
 import { useDialogKeys } from '../../hooks/useDialogKeys';
+import { priceText } from '../../utils/price';
 
 export interface PlaceDetailItem {
   id: string;
@@ -89,7 +90,7 @@ const PlaceDetailSheetBody: React.FC<{ item: PlaceDetailItem; onClose: () => voi
           coordinates: hasCoordinates ? [item.latitude!, item.longitude!] : undefined,
           distance_text: item.distanceText,
           duration_text: item.durationText,
-          cost_text: item.estimatedCost == null ? undefined : item.estimatedCost > 0 ? `₹${item.estimatedCost}` : 'Free',
+          cost_text: item.estimatedCost == null ? undefined : priceText(item.estimatedCost),
           description: item.description,
         })).unwrap();
         if (!fromUndo) showToast({ message: 'Saved to your places', undo: () => handleToggleSaveRef.current(true) });
@@ -211,7 +212,7 @@ const PlaceDetailSheetBody: React.FC<{ item: PlaceDetailItem; onClose: () => voi
           <div className="p-3 rounded-2xl bg-[var(--color-surface-elevated)] border border-[var(--color-border)] text-center">
             <span className="text-[10px] font-bold text-[var(--color-text-secondary)] uppercase block">Est. Cost</span>
             <span className="text-sm font-extrabold text-[var(--color-primary)]">
-              {item.estimatedCost == null ? '—' : item.estimatedCost > 0 ? `₹${item.estimatedCost}` : 'Free'}
+              {priceText(item.estimatedCost)}
             </span>
           </div>
         </div>

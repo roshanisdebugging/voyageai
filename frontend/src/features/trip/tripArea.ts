@@ -63,7 +63,11 @@ export function coordsFromPair(pair: readonly number[] | null | undefined): Plac
   return Array.isArray(pair) && pair.length === 2 ? { latitude: pair[0], longitude: pair[1] } : {};
 }
 
-/** The day a place is already on (added earlier with this ID and name), or undefined. */
-export function itineraryDayOf(placeId: string, title: string, itinerary: AreaItinerary): number | undefined {
-  return itinerary?.days?.find((d) => d.activities?.some((a) => a.id === placeId && a.title === title))?.dayNumber;
+/**
+ * The day a place is already on, or undefined: the same name, under a stop ID made from this place's ID
+ * (placeKey.stopIdFor), or the plain ID that older additions used.
+ */
+export function itineraryDayOf(placeId: string, title: string, itinerary: AreaItinerary, legacyId?: string): number | undefined {
+  const mine = (id: string) => id === placeId || id.startsWith(`${placeId}--`) || id === legacyId;
+  return itinerary?.days?.find((d) => d.activities?.some((a) => a.title === title && mine(a.id)))?.dayNumber;
 }

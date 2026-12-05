@@ -3,6 +3,7 @@ import { X, Calendar, Clock, Sparkles, Check, Loader2, MapPin, Sunrise, Sun, Sun
 import { Portal } from '../common/Portal';
 import './itineraryDialog.css';
 import { useDialogKeys } from '../../hooks/useDialogKeys';
+import { knownAmount, priceText } from '../../utils/price';
 
 export interface ItineraryDayOption {
   id: string;
@@ -73,7 +74,9 @@ export const AddToItineraryModal: React.FC<AddToItineraryModalProps> = ({
   const displayTitle = itemTitle || place?.title || place?.name || 'Selected Activity';
   const displayCategory = category || place?.tag || place?.category || 'Activity';
   const displayLocation = location || place?.location || place?.address || '';
-  const displayPrice = price ?? place?.price ?? (place?.cost ? `₹${place.cost}` : place?.price_approx);
+  const rawPrice = price ?? place?.price ?? place?.cost ?? place?.price_approx;
+  // Price text ("₹500 - ₹1,500") shows as it is; a number, or nothing, goes through the one rule.
+  const displayPrice = typeof rawPrice === 'string' && rawPrice.trim() && knownAmount(rawPrice) === null ? rawPrice : priceText(rawPrice);
 
   // Fallback days if days array is empty
   const effectiveDays: ItineraryDayOption[] = React.useMemo(() => {
@@ -147,11 +150,9 @@ export const AddToItineraryModal: React.FC<AddToItineraryModalProps> = ({
               <span className="itinerary-dialog__label px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide">
                 {displayCategory}
               </span>
-              {displayPrice && (
-                <span className="itinerary-dialog__price px-2 py-0.5 rounded-md text-[11px] font-bold tabular-nums">
-                  {typeof displayPrice === 'number' ? `₹${displayPrice}` : displayPrice}
-                </span>
-              )}
+              <span className="itinerary-dialog__price px-2 py-0.5 rounded-md text-[11px] font-bold tabular-nums">
+                {displayPrice}
+              </span>
             </div>
 
             <h3
