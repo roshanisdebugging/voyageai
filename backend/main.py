@@ -197,10 +197,15 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 from trip_area import PlaceOutsideTripArea, require_place_in_trip_area, require_replacement_in_trip_area
+from billing import limits  # noqa: E402
 
 @app.exception_handler(PlaceOutsideTripArea)
 async def place_outside_trip_area_handler(request: Request, exc: PlaceOutsideTripArea):
     return JSONResponse(status_code=422, content={"detail": exc.message, "error_code": exc.code})
+
+@app.exception_handler(limits.PlanLimitError)
+async def plan_limit_handler(request: Request, exc: limits.PlanLimitError):
+    return JSONResponse(status_code=402, content=exc.payload())
 
 from rate_limiter import (
     NetworkRateLimiter,
@@ -218,7 +223,6 @@ auth_login_limiter = NetworkRateLimiter(requests=5, window_seconds=60, key_prefi
 auth_register_limiter = NetworkRateLimiter(requests=5, window_seconds=60, key_prefix="rl:auth:register", fail_closed=True)
 
 ai_trip_limiter = UserRateLimiter(requests=10, window_seconds=60, key_prefix="rl:ai:trip", fail_closed=True)
-ai_chat_limiter = UserRateLimiter(requests=20, window_seconds=60, key_prefix="rl:ai:chat", fail_closed=True)
 tts_limiter = UserRateLimiter(requests=15, window_seconds=60, key_prefix="rl:ai:tts", fail_closed=True)
 
 places_limiter = UserRateLimiter(requests=60, window_seconds=60, key_prefix="rl:places", allow_guest=True)
@@ -1046,9 +1050,6 @@ WS_TRIP_ACTIONS = {
 # (bucket, requests per minute) per action. Anything not listed uses "general".
 WS_RATE_LIMITS = {
     "auth:login": ("login", 5),
-    "tour_guide:chat": ("chat", 20),
-    "concierge:chat": ("chat", 20),
-    "ai:concierge": ("chat", 20),
     "tts:synthesize": ("tts", 15),
     "trips:create": ("ai_trip", 10),
     "trips:regenerate_itinerary": ("ai_trip", 10),
@@ -1231,6 +1232,8 @@ async def process_ws_action(
         dest_name = data.get("destination_name") or data.get("destinationName") or data.get("destination")
         lat = data.get("latitude") or data.get("lat")
         lng = data.get("longitude") or data.get("lng")
+
+        await run_in_threadpool(limits.chat_message_gate, db, user.id)
 
         if target_trip_id or target_mode == "trip":
             trip_model = (
@@ -1664,13 +1667,15 @@ def _ws_error_status(err: Exception) -> int:
         return 404
     if isinstance(err, PlaceOutsideTripArea):
         return 422
+    if isinstance(err, limits.PlanLimitError):
+        return 402
     return 400
 
 
 def _ws_error_message(err: Exception) -> str:
     if isinstance(err, HTTPException):
         return str(err.detail)
-    if isinstance(err, (PermissionError, LookupError, ValueError)):
+    if isinstance(err, (PermissionError, LookupError, ValueError, limits.PlanLimitError)):
         return str(err)
     return "Request failed"
 
@@ -1734,9 +1739,10 @@ async def websocket_tour_app_endpoint(websocket: WebSocket):
                     "id": req_id,
                     "action": f"{action}:reply",
                     "status": status_code,
-                    "data": None,
+                    "data": err.payload() if isinstance(err, limits.PlanLimitError) else None,
                     "error": _ws_error_message(err),
-                    "error_code": err.code if isinstance(err, PlaceOutsideTripArea) else None,
+                    "error_code": (err.code if isinstance(err, PlaceOutsideTripArea)
+                                   else "PLAN_LIMIT" if isinstance(err, limits.PlanLimitError) else None),
                     "type": "response",
                     "reqname": f"{action}:response",
                     "requestId": req_id
@@ -1804,13 +1810,24 @@ async def location_reverse(lat: float, lng: float):
     return await reverse_geocode(lat, lng)
 
 
+def _require_place_details(token: Optional[str]) -> None:
+    """Raises PlanLimitError unless the plan includes place details. Guests count as free."""
+    if not limits.limits_enabled():
+        return
+    with SessionLocal() as db:
+        session = resolve_ws_session(db, token)
+        limits.require(db, session[0].id if session else None, "place_details")
+
+
 @app.get("/api/places/details", dependencies=[Depends(places_limiter)])
-async def places_details(place_id: str):
+async def places_details(place_id: str, request: Request, authorization: Optional[str] = Header(None)):
     """Place details for the map's details page (Google Places, full fields, cached). Bad IDs -> 404 without a Google call."""
     from services.google_maps_service import GoogleQuotaError, get_place_details, is_valid_place_id
     place_id = (place_id or "").strip()
     if not is_valid_place_id(place_id):
         raise HTTPException(status_code=404, detail="Place details not found.")
+    # Before the Google call: a plan without place details never costs one.
+    await run_in_threadpool(_require_place_details, extract_token_optional(request, authorization))
     try:
         detail = await get_place_details(place_id, full=True)
     except GoogleQuotaError:
@@ -2650,8 +2667,8 @@ class TourGuideChatRequest(BaseModel):
     longitude: Optional[float] = None
     recent_history: Optional[List[HistoryItem]] = []
 
-@app.post("/api/tour-guide/chat", dependencies=[Depends(ai_chat_limiter)])
-@app.post("/api/chat", dependencies=[Depends(ai_chat_limiter)])
+@app.post("/api/tour-guide/chat")
+@app.post("/api/chat")
 def chat_with_concierge(
     payload: TourGuideChatRequest,
     current_user: AuthUser = Depends(get_current_user),
@@ -2661,6 +2678,7 @@ def chat_with_concierge(
     eff_lat = payload.lat if payload.lat is not None else payload.latitude
     eff_lng = payload.lng if payload.lng is not None else payload.longitude
     recent_hist_dicts = [h.dict() for h in (payload.recent_history or [])]
+    limits.chat_message_gate(db, current_user.id)
     return process_concierge_message(
         user_id=current_user.id,
         message=payload.message,
@@ -2676,19 +2694,27 @@ def chat_with_concierge(
         device_lng=eff_lng,
     )
 
-@app.post("/api/tour-guide/chat/stream", dependencies=[Depends(ai_chat_limiter)])
+def _gate_chat_message(user_id: str) -> None:
+    """chat_message_gate with its own session, for a route that holds none."""
+    with SessionLocal() as db:
+        limits.chat_message_gate(db, user_id)
+
+
+@app.post("/api/tour-guide/chat/stream")
 async def chat_with_concierge_stream(
     payload: TourGuideChatRequest,
     request: Request,
     current_user: AuthUser = Depends(get_current_user),
 ):
-    """Same body, login and rate limit as /api/tour-guide/chat, answered as Server-Sent Events:
+    """Same body, login and limits as /api/tour-guide/chat, answered as Server-Sent Events:
     start -> token* -> done (reply, chips, card, mode, gate, grounded, provider, error), or error."""
     from fastapi.responses import StreamingResponse
     from tour_guide_service import stream_concierge_events
     mode = payload.mode or "local"
     eff_lat = payload.lat if payload.lat is not None else payload.latitude
     eff_lng = payload.lng if payload.lng is not None else payload.longitude
+    # Before the first byte, so a refusal is an ordinary 429 or 402 and not a broken stream.
+    await run_in_threadpool(_gate_chat_message, current_user.id)
     events = stream_concierge_events(
         user_id=current_user.id,
         message=payload.message,
@@ -2758,6 +2784,25 @@ class TripUpdateSchema(BaseModel):
     class Config:
         extra = "allow"
 
+def _trip_days(start, end) -> Optional[int]:
+    try:
+        first, last = (datetime.strptime(str(v)[:10], "%Y-%m-%d").date() for v in (start, end))
+    except ValueError:
+        return None
+    return (last - first).days + 1
+
+
+def _check_new_length(db: Session, user_id: str, trip, start: Optional[str], end: Optional[str]) -> None:
+    """A date edit may not make a trip longer than the plan allows. A trip already longer can still be moved."""
+    if not (start or end) or not limits.limits_enabled():
+        return
+    new_days = _trip_days(start or trip.start_date, end or trip.end_date)
+    if new_days is None:
+        raise HTTPException(status_code=400, detail="Dates must be in YYYY-MM-DD format.")
+    if new_days > (_trip_days(trip.start_date, trip.end_date) or 0):
+        limits.check_cap(db, user_id, "trip_max_days", new_days)
+
+
 @app.patch("/trips/{trip_id}", dependencies=[Depends(general_limiter)])
 @app.patch("/api/trips/{trip_id}", dependencies=[Depends(general_limiter)])
 @app.put("/trips/{trip_id}", dependencies=[Depends(general_limiter)])
@@ -2769,6 +2814,8 @@ def update_trip_endpoint(
     db: Session = Depends(get_db)
 ):
     trip = require_owned_trip(db, trip_id, current_user.id)
+    _check_new_length(db, current_user.id, trip,
+                      payload.start_date or payload.startDate, payload.end_date or payload.endDate)
 
     if payload.status:
         trip.status = payload.status.upper()
@@ -3542,7 +3589,7 @@ class DayOptimizationRequest(BaseModel):
 class RefinementExecutionRequest(BaseModel):
     actions: List[Dict[str, Any]]
 
-@app.post("/api/ai/concierge", dependencies=[Depends(ai_limiter)])
+@app.post("/api/ai/concierge")
 def ai_concierge(
     req: ConciergeRequest,
     current_user: AuthUser = Depends(get_current_user),
@@ -3552,6 +3599,7 @@ def ai_concierge(
     if not user_msg or not user_msg.strip():
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
     req.message = user_msg
+    limits.chat_message_gate(db, current_user.id)
 
     effective_user_id = current_user.id
     user_email_log = getattr(current_user, "email", None) or f"user:{effective_user_id}"

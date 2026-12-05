@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 import database
-from billing import razorpay_api, service
+from billing import limits, razorpay_api, service
 from database import get_db
 from models import AuthUser
 from payment_models import WebhookEvent
@@ -64,7 +64,9 @@ def build_billing_router(get_current_user: Callable[..., AuthUser]) -> APIRouter
 
     @router.get("/status")
     def status(user: AuthUser = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
-        return asdict(service.get_status(db, user.id))
+        result = service.get_status(db, user.id)
+        result.usage = limits.usage_summary(db, user.id)
+        return asdict(result)
 
     @router.post("/subscribe")
     def subscribe(req: PlanRequest, user: AuthUser = Depends(paying_user), db: Session = Depends(get_db)):

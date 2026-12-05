@@ -33,7 +33,11 @@ import database  # noqa: E402
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'app.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 import models_db, models_trip, models_itinerary, models_package, models_place  # noqa: E401,E402,F401
+import payment_models  # noqa: E402,F401  (trip creation reads the plan tables)
 database.Base.metadata.create_all(bind=database.engine)
+from billing.seed import seed_plans  # noqa: E402
+with database.SessionLocal() as _db:
+    seed_plans(_db)
 
 import pilgrimage  # noqa: E402
 import plan_card_itinerary as PCI  # noqa: E402

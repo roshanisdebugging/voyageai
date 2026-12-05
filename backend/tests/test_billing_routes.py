@@ -67,7 +67,16 @@ check("subscribing while active is 409", sub(cy, "STANDARD_MONTHLY").status_code
 response = post("cancel", cy)
 check("cancel keeps access until period end", response.json()["status"] == "ACTIVE"
       and response.json()["cancel_at_period_end"] and (cy_sub, True) in fake.cancels)
-check("change-plan after cancel 409", post("change-plan", cy, plan_code="PRO_MONTHLY").status_code == 409)
+response = post("change-plan", cy, plan_code="STANDARD_MONTHLY")
+check("after cancel the same plan can be lined up", response.status_code == 200
+      and rows("cy")[-1].status == "SCHEDULED")
+check("it is not announced before approval", status(cy)["scheduled_plan_code"] is None)
+response = post("change-plan", cy, plan_code="PRO_MONTHLY")
+other_next = response.json()["gateway_subscription_id"]
+check("or another plan instead", response.status_code == 200)
+deliver("subscription.authenticated", other_next)
+check("announced once approved", status(cy)["scheduled_plan_code"] == "PRO_MONTHLY")
+check("a second one is 409", post("change-plan", cy, plan_code="STANDARD_ANNUAL").status_code == 409)
 check("cancel with no plan 409", post("cancel", bo).status_code == 409)
 
 # change plan

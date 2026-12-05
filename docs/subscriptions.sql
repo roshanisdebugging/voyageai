@@ -12,3 +12,6 @@
 -- DROP TABLE IF EXISTS user_subscriptions;
 -- DROP TABLE IF EXISTS plan_features;
 -- DROP TABLE IF EXISTS subscription_plans;
+
+-- ---------- rollback of complimentary plans only (backend/scripts/grant_complimentary.py)
+-- DELETE FROM user_subscriptions WHERE gateway = 'MANUAL';

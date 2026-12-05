@@ -62,6 +62,33 @@ with database.SessionLocal() as db:
             ok = False
         check(f"{second} row allowed={allowed}", ok == allowed)
 
+# Two requests for the last free trip at once: the row lock lets exactly one through.
+os.environ["LIMITS_ENABLED"] = "true"
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+
+from billing import limits  # noqa: E402
+
+with database.SessionLocal() as db:
+    db.query(pm.UserSubscription).filter_by(user_id="billing_pg_user").delete()
+    db.commit()
+    for i in range(4):
+        limits.consume(db, "billing_pg_user", "trips", f"used-{i}")
+        db.commit()
+
+
+def take_last(request_id):
+    with database.SessionLocal() as db:
+        try:
+            limits.consume(db, "billing_pg_user", "trips", request_id)
+            db.commit()
+            return True
+        except limits.PlanLimitError:
+            return False
+
+
+with ThreadPoolExecutor(2) as pool:
+    check("parallel consume: exactly one gets the last slot", sorted(pool.map(take_last, ["a", "b"])) == [False, True])
+
 sql = (BACKEND_DIR.parent / "docs" / "subscriptions.sql").read_text(encoding="utf-8")
 with database.engine.begin() as conn:
     for line in sql.splitlines():

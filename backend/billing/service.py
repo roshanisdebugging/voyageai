@@ -29,6 +29,7 @@ SWEEP_AFTER = timedelta(seconds=60)
 MAX_RETRIES = 5
 OVER_AT_GATEWAY = ("cancelled", "completed", "expired")
 SHOWN_REASONS = ("PAYMENT_FAILED", "MANDATE_PAUSED", "MANDATE_CANCELLED")
+MANUAL_GATEWAY = "MANUAL"                          # a complimentary plan: no Razorpay subscription behind it
 
 
 class BillingError(Exception):
@@ -50,6 +51,9 @@ class PlanStatus:
     end_reason: str | None = None
     failure_message: str | None = None
     features: dict = field(default_factory=dict)
+    plan_started_at: datetime | None = None      # usage counts from here (billing/limits.py)
+    usage: dict = field(default_factory=dict)    # filled by /api/billing/status
+    complimentary: bool = False
 
 
 @dataclass
@@ -103,6 +107,21 @@ def _lapsed(row: UserSubscription) -> bool:
     return bool(row.cancel_at_period_end and end and end <= _now())
 
 
+def _approved(row: UserSubscription) -> bool:
+    """A SCHEDULED row whose mandate the user approved. current_period_start is set on approval;
+    activation later overwrites it with Razorpay's real period."""
+    return row.current_period_start is not None
+
+
+def _refuse_complimentary(row: UserSubscription | None) -> None:
+    if not row or row.gateway != MANUAL_GATEWAY or _lapsed(row):
+        return
+    end = _utc(row.current_period_end)
+    if end:
+        raise BillingError(409, f"Your complimentary plan runs until {end:%d %b %Y}. Subscribe after that.")
+    raise BillingError(409, "Your plan is complimentary and never expires.")
+
+
 def _paid_row(db: Session, user_id: str) -> UserSubscription | None:
     active = _row(db, user_id, "ACTIVE")
     if active and not _lapsed(active):
@@ -113,19 +132,35 @@ def _paid_row(db: Session, user_id: str) -> UserSubscription | None:
     return None
 
 
+def _last_paid_end(db: Session, user_id: str) -> datetime | None:
+    """When a free user's most recent paid plan stopped. None if they never had one."""
+    row = (db.query(UserSubscription)
+           .filter(UserSubscription.user_id == user_id, UserSubscription.current_period_end.is_not(None))
+           .order_by(UserSubscription.current_period_end.desc()).first())
+    if not row:
+        return None
+    end = _utc(row.current_period_end)
+    if row.status == "EXPIRED":                       # a failed or revoked plan stops before its period end
+        end = min(end, _utc(row.updated_at))
+    return min(end, _now())
+
+
 def get_status(db: Session, user_id: str) -> PlanStatus:
     row = _paid_row(db, user_id)
     if row:
         result = PlanStatus(row.plan.code, row.plan.name, row.status, _utc(row.current_period_end),
-                            row.cancel_at_period_end, features=features_of(row.plan))
+                            row.cancel_at_period_end, features=features_of(row.plan),
+                            plan_started_at=_utc(row.scheduled_start_at),
+                            complimentary=row.gateway == MANUAL_GATEWAY)
         scheduled = _row(db, user_id, "SCHEDULED")
-        if scheduled and row.cancel_at_period_end:        # only an approved switch is announced
+        if scheduled and _approved(scheduled):            # only an approved switch is announced
             result.scheduled_plan_code = scheduled.plan.code
             result.scheduled_start_at = _utc(scheduled.scheduled_start_at)
         return result
 
     free = db.query(SubscriptionPlan).filter(SubscriptionPlan.code == FREE_PLAN_CODE).one()
-    result = PlanStatus(free.code, free.name, "FREE", features=features_of(free))
+    result = PlanStatus(free.code, free.name, "FREE", features=features_of(free),
+                        plan_started_at=_last_paid_end(db, user_id))
     last = (db.query(UserSubscription)
             .filter(UserSubscription.user_id == user_id, UserSubscription.status != "PENDING",
                     (UserSubscription.end_reason.is_(None)) | (UserSubscription.end_reason != "REPLACED"))
@@ -216,6 +251,7 @@ def _reusable(db: Session, row: UserSubscription, plan: SubscriptionPlan) -> boo
 def start_subscription(db: Session, user, plan_code: str) -> SubscribeResult:
     plan = _purchasable_plan(db, plan_code)
     active = _row(db, user.id, "ACTIVE")
+    _refuse_complimentary(active)
     if active:
         if not _lapsed(active):
             if active.cancel_at_period_end:
@@ -236,20 +272,23 @@ def start_subscription(db: Session, user, plan_code: str) -> SubscribeResult:
 
 
 def schedule_plan_change(db: Session, user, plan_code: str) -> SubscribeResult:
-    current = _row(db, user.id, "ACTIVE")
-    if not current or _lapsed(current):
+    """Line up the next plan from the current period end. A cancelled plan that is still running may
+    pick any plan, its own included."""
+    current = _paid_row(db, user.id)
+    if not current:
         raise BillingError(409, "There is no active plan to change")
-    if current.cancel_at_period_end:
-        end = _utc(current.current_period_end)
-        raise BillingError(409, f"Your current plan is already set to end on {end:%d %b %Y}")
+    _refuse_complimentary(current)
     plan = _purchasable_plan(db, plan_code)
-    if plan.id == current.plan_id:
+    ending = current.status == "CANCELLED" or current.cancel_at_period_end
+    if plan.id == current.plan_id and not ending:
         raise BillingError(400, "You are already on that plan")
     end = _utc(current.current_period_end)
     if not end or end <= _now():
         raise BillingError(409, "Your renewal is being processed. Try again shortly.")
 
-    scheduled = _row(db, user.id, "SCHEDULED")           # not yet approved, or the plan would be ending
+    scheduled = _row(db, user.id, "SCHEDULED")
+    if scheduled and _approved(scheduled):
+        raise BillingError(409, f"You already have a plan starting on {end:%d %b %Y}. Cancel it first.")
     if scheduled:
         if _utc(scheduled.scheduled_start_at) != end:
             _drop(db, scheduled)
@@ -272,6 +311,7 @@ def cancel_scheduled_change(db: Session, user) -> PlanStatus:
 
 def cancel_at_period_end(db: Session, user) -> PlanStatus:
     current = _row(db, user.id, "ACTIVE")
+    _refuse_complimentary(current)
     if not current or _lapsed(current):
         raise BillingError(409, "There is no active plan to cancel")
     try:
@@ -312,6 +352,7 @@ def _approve_switch(db: Session, row: UserSubscription) -> None:
     if old and old.status == "ACTIVE" and not old.cancel_at_period_end:
         razorpay_api.cancel_subscription(old.gateway_subscription_id, at_cycle_end=True)
         old.cancel_at_period_end = True
+    row.current_period_start = row.current_period_start or row.scheduled_start_at     # see _approved
 
 
 def _activate(db: Session, row: UserSubscription, entity: dict) -> None:
@@ -326,6 +367,9 @@ def _activate(db: Session, row: UserSubscription, entity: dict) -> None:
     db.flush()                       # free the one-current-row index before this row takes it
     row.status = "ACTIVE"
     row.end_reason = row.last_failure_code = row.last_failure_message = None
+    # When this plan started: set once, on first activation (a switch already carries its planned date).
+    if not row.scheduled_start_at or _utc(row.scheduled_start_at) > _now():
+        row.scheduled_start_at = _now()
     start, end = _from_unix(entity.get("current_start")), _from_unix(entity.get("current_end"))
     if end and (not row.current_period_end or end >= _utc(row.current_period_end)):
         row.current_period_start, row.current_period_end = start, end
@@ -336,7 +380,7 @@ def _fail(db: Session, row: UserSubscription, reason: str) -> None:
     if row.status == "ACTIVE":
         scheduled = _row(db, row.user_id, "SCHEDULED")
         # An approved switch is a separate mandate and still starts on its date; an unapproved one is dropped.
-        if scheduled and not row.cancel_at_period_end:
+        if scheduled and not _approved(scheduled):
             _stop_at_gateway(scheduled)
             _expire(scheduled, "REPLACED")
     _expire(row, reason)
@@ -346,7 +390,8 @@ def _cancelled(db: Session, row: UserSubscription) -> None:
     if row.cancel_at_period_end:                          # we asked for it
         switching = db.query(UserSubscription.id).filter(
             UserSubscription.replaces_subscription_id == row.id,
-            UserSubscription.status.in_(("SCHEDULED", "ACTIVE"))).first()
+            (UserSubscription.status == "ACTIVE")
+            | ((UserSubscription.status == "SCHEDULED") & UserSubscription.current_period_start.is_not(None))).first()
         row.status = "CANCELLED"
         row.end_reason = "REPLACED" if switching else "USER_CANCELLED"
     else:
