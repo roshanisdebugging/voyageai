@@ -838,10 +838,12 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
             )}
           </div>
           <div ref={micSlotRef} className="shrink-0 empty:hidden" />
+          {/* Two different elements: if Stop became Send under the same tap, the tap would send the question again. */}
           {loading ? (
           <button
+            key="stop"
             type="button"
-            onClick={stopStreaming}
+            onClick={(e) => { e.preventDefault(); stopStreaming(); }}
             aria-label="Stop answer"
             title="Stop"
             className="guide-control size-11 shrink-0 rounded-lg flex items-center justify-center transition-colors"
@@ -850,6 +852,7 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
           </button>
           ) : (
           <button
+            key="send"
             type="submit"
             onClick={(e) => {
               if (isExceeded) {
