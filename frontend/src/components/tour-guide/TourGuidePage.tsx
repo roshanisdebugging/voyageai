@@ -500,39 +500,117 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
     }
   };
 
+  // The Pro screen shown for a too-long message; the same one on every width.
+  const upgradeModal = showUpgradeModal && (
+        <Portal>
+          <div
+          ref={upgradeDialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="upgrade-modal-title"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[var(--z-modal)] flex items-center-safe justify-center p-4 animate-fadeIn overflow-y-auto"
+          onClick={() => setShowUpgradeModal(false)}
+        >
+          <div
+            className="guide-theme guide-limit-dialog p-6 max-w-md max-h-full overflow-y-auto w-full shadow-2xl text-center rounded-2xl relative"
+            style={{ fontFamily: FONT_STACK }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Close Button */}
+            <button
+              type="button"
+              onClick={() => setShowUpgradeModal(false)}
+              className="absolute top-4 right-4 text-[var(--guide-muted)] hover:text-[var(--guide-ink)] p-1 rounded-lg hover:bg-[var(--guide-raised)] transition-colors"
+              aria-label="Close dialog"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            {/* Icon / Badge */}
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--guide-warning-panel)] text-[var(--guide-warning)] text-xs font-semibold mb-3">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Pro Feature</span>
+            </div>
+
+            {/* Headline */}
+            <h3 id="upgrade-modal-title" className="text-xl font-bold tracking-tight">
+              Message Limit Exceeded
+            </h3>
+
+            {/* Body Copy */}
+            <p className="mt-2.5 text-[var(--guide-muted)] text-sm leading-relaxed">
+              Your message exceeds the 1,000 character limit for the standard tier. Please shorten your message or upgrade to Cruiser Pro for unlimited long-form travel planning and priority LLM routing.
+            </p>
+
+            {/* Character Overflow Info Box */}
+            {isExceeded && (
+              <div className="mt-4 py-2.5 px-3.5 rounded-lg bg-[var(--guide-raised)] border border-[var(--guide-border)] flex flex-wrap items-center justify-between gap-1 text-xs text-[var(--guide-muted)]">
+                <span>Message character count:</span>
+                <span className="font-semibold text-[var(--guide-error)] tabular-nums">
+                  {input.length} / {MAX_CHARS} ({remaining} characters)
+                </span>
+              </div>
+            )}
+
+            {/* Actions */}
+            <div className="mt-6 flex flex-col sm:flex-row items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowUpgradeModal(false)}
+                className="w-full sm:flex-1 guide-action font-medium px-4 py-2.5 rounded-lg transition-colors text-sm cursor-pointer"
+              >
+                Upgrade Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUpgradeModal(false)}
+                className="w-full sm:flex-1 px-4 py-2.5 rounded-lg guide-control transition-colors text-sm font-medium cursor-pointer"
+              >
+                Edit Message
+              </button>
+            </div>
+          </div>
+        </div>
+        </Portal>
+  );
+
   if (isDesktop) {
     return (
-      <GuideDesktop
-        page={/^\/(?:guide|tour-guide)\/?$/i.test(location.pathname)}
-        micSlotRef={micSlotRef}
-        messages={messages}
-        historyLoading={isHistoryLoading}
-        input={input}
-        onInput={setInput}
-        loading={loading}
-        onSend={(text, retryOf) => void handleSend(text, retryOf)}
-        onStop={stopStreaming}
-        mode={mode}
-        onMode={setMode}
-        hasTrip={Boolean(activeTrip)}
-        tripName={activeTrip?.destination?.name || ''}
-        locationName={userLocationName || ''}
-        conversationRef={conversationRef}
-        followRef={keepLatestVisible}
-        onShowPlace={showPlaceOnMap}
-        onShowPlaces={showPlacesOnMap}
-        cardState={(card) => {
-          const key = placeKey(destinationName, card.id, card.title);
-          return {
-            add: mode === 'trip' && activeTrip ? addToTrip({ id: key, legacyId: card.id, name: card.title, latitude: card.latitude, longitude: card.longitude }) : null,
-            adding: addingCardId === key,
-            justAdded: addedSuccessId === key,
-          };
-        }}
-        onAddCard={(card) => void handleAddToItinerary(card)}
-        onUseLocation={askWithMyLocation}
-        locating={askAfterLocation !== null}
-      />
+      <>
+        <GuideDesktop
+          page={/^\/(?:guide|tour-guide)\/?$/i.test(location.pathname)}
+          micSlotRef={micSlotRef}
+          messages={messages}
+          historyLoading={isHistoryLoading}
+          input={input}
+          onInput={setInput}
+          loading={loading}
+          onSend={(text, retryOf) => void handleSend(text, retryOf)}
+          onStop={stopStreaming}
+          mode={mode}
+          onMode={setMode}
+          hasTrip={Boolean(activeTrip)}
+          tripName={activeTrip?.destination?.name || ''}
+          locationName={userLocationName || ''}
+          conversationRef={conversationRef}
+          followRef={keepLatestVisible}
+          onShowPlace={showPlaceOnMap}
+          onShowPlaces={showPlacesOnMap}
+          cardState={(card) => {
+            const key = placeKey(destinationName, card.id, card.title);
+            return {
+              add: mode === 'trip' && activeTrip ? addToTrip({ id: key, legacyId: card.id, name: card.title, latitude: card.latitude, longitude: card.longitude }) : null,
+              adding: addingCardId === key,
+              justAdded: addedSuccessId === key,
+            };
+          }}
+          onAddCard={(card) => void handleAddToItinerary(card)}
+          onUseLocation={askWithMyLocation}
+          locating={askAfterLocation !== null}
+          onUpgrade={() => setShowUpgradeModal(true)}
+        />
+        {upgradeModal}
+      </>
     );
   }
 
@@ -870,79 +948,7 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
         </form>
       </div>
 
-      {/* Upgrade Plan Warning Popup (Mock Modal) */}
-      {showUpgradeModal && (
-        <Portal>
-          <div
-          ref={upgradeDialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="upgrade-modal-title"
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[var(--z-modal)] flex items-center-safe justify-center p-4 animate-fadeIn overflow-y-auto"
-          onClick={() => setShowUpgradeModal(false)}
-        >
-          <div
-            className="guide-theme guide-limit-dialog p-6 max-w-md max-h-full overflow-y-auto w-full shadow-2xl text-center rounded-2xl relative"
-            style={{ fontFamily: FONT_STACK }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Close Button */}
-            <button
-              type="button"
-              onClick={() => setShowUpgradeModal(false)}
-              className="absolute top-4 right-4 text-[var(--guide-muted)] hover:text-[var(--guide-ink)] p-1 rounded-lg hover:bg-[var(--guide-raised)] transition-colors"
-              aria-label="Close dialog"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            {/* Icon / Badge */}
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--guide-warning-panel)] text-[var(--guide-warning)] text-xs font-semibold mb-3">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Pro Feature</span>
-            </div>
-
-            {/* Headline */}
-            <h3 id="upgrade-modal-title" className="text-xl font-bold tracking-tight">
-              Message Limit Exceeded
-            </h3>
-
-            {/* Body Copy */}
-            <p className="mt-2.5 text-[var(--guide-muted)] text-sm leading-relaxed">
-              Your message exceeds the 1,000 character limit for the standard tier. Please shorten your message or upgrade to Cruiser Pro for unlimited long-form travel planning and priority LLM routing.
-            </p>
-
-            {/* Character Overflow Info Box */}
-            {isExceeded && (
-              <div className="mt-4 py-2.5 px-3.5 rounded-lg bg-[var(--guide-raised)] border border-[var(--guide-border)] flex flex-wrap items-center justify-between gap-1 text-xs text-[var(--guide-muted)]">
-                <span>Message character count:</span>
-                <span className="font-semibold text-[var(--guide-error)] tabular-nums">
-                  {input.length} / {MAX_CHARS} ({remaining} characters)
-                </span>
-              </div>
-            )}
-
-            {/* Actions */}
-            <div className="mt-6 flex flex-col sm:flex-row items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setShowUpgradeModal(false)}
-                className="w-full sm:flex-1 guide-action font-medium px-4 py-2.5 rounded-lg transition-colors text-sm cursor-pointer"
-              >
-                Upgrade Plan
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowUpgradeModal(false)}
-                className="w-full sm:flex-1 px-4 py-2.5 rounded-lg guide-control transition-colors text-sm font-medium cursor-pointer"
-              >
-                Edit Message
-              </button>
-            </div>
-          </div>
-        </div>
-        </Portal>
-      )}
+      {upgradeModal}
     </div>
   );
 };

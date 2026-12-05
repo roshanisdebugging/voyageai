@@ -56,7 +56,7 @@ export function openState(open: boolean | null | undefined): OpenState {
 export function lengthNote(length: number): { text: string; over: boolean } | null {
   if (length > MAX_CHARS) {
     const n = length - MAX_CHARS;
-    return { text: `${n} ${n === 1 ? 'character' : 'characters'} over the 1,000 limit. Shorten your message to send it.`, over: true };
+    return { text: `${n} ${n === 1 ? 'character' : 'characters'} over the free plan’s 1,000 limit. Shorten your message to send it.`, over: true };
   }
   return length >= COUNT_FROM ? { text: `${MAX_CHARS - length} characters left`, over: false } : null;
 }

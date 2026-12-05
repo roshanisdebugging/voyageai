@@ -135,6 +135,7 @@
   .d-gc-hint { padding-top: 6px; font-size: 11px; line-height: 16px; text-align: center; color: var(--color-text-secondary); }
   .d-gc-hint[data-over] { font-weight: 700; color: #be123c; }
   .dark .d-gc-hint[data-over] { color: #fb7185; }
+  .d-gc-upgrade { margin-left: 6px; border-radius: 4px; font-weight: 800; color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
 
   /* ---- the mic in the composer: small and flat (the elements are the app's one mic button) ---- */
   .d-guide.d-guide [data-voice-orb='composer'] { width: 40px; height: 40px; --orb: 40px; --orb-icon: 18px; }

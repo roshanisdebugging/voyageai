@@ -36,6 +36,8 @@ export interface GuideDesktopProps {
   onAddCard: (card: ActionCardData) => void;
   onUseLocation: (question?: string) => void;
   locating: boolean;
+  /** Opens the Pro screen, offered beside the too-long note. */
+  onUpgrade: () => void;
 }
 
 const SUGGESTION_ICONS: Record<SuggestionKind, React.ElementType> = {
@@ -83,7 +85,7 @@ const Dots: React.FC<{ label: string }> = ({ label }) => (
 
 export const GuideDesktop: React.FC<GuideDesktopProps> = ({
   page, micSlotRef, messages, historyLoading, input, onInput, loading, onSend, onStop, mode, onMode, hasTrip, tripName,
-  locationName, conversationRef, followRef, onShowPlace, onShowPlaces, cardState, onAddCard, onUseLocation, locating,
+  locationName, conversationRef, followRef, onShowPlace, onShowPlaces, cardState, onAddCard, onUseLocation, locating, onUpgrade,
 }) => {
   const shown = messages.filter(isRealMessage);
   const empty = shown.length === 0;
@@ -259,7 +261,12 @@ export const GuideDesktop: React.FC<GuideDesktopProps> = ({
             </form>
           </div>
           {note
-            ? <p className="d-gc-hint" data-over={note.over || undefined} role="status">{note.text}</p>
+            ? (
+              <p className="d-gc-hint" data-over={note.over || undefined} role="status">
+                {note.text}
+                {note.over && <button type="button" className="d-gc-upgrade" onClick={onUpgrade}>Upgrade</button>}
+              </p>
+            )
             : <p className="d-gc-hint">Jarvis can be wrong. Check hours before you go.</p>}
         </div>
       </div>
