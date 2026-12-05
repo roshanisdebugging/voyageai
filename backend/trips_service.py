@@ -322,7 +322,3 @@ def attach_highlight_images(data: Dict[str, Any], destination: str) -> Dict[str,
     except Exception as e:
         print(f"[IMAGES] highlights pictures skipped: {type(e).__name__}", flush=True)
     return data
-
-# Alias for backward compatibility
-def get_destination_spotlight(dest_name: str, redis_client=None) -> Dict[str, Any]:
-    return generate_live_destination_highlights(dest_name)
