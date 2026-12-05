@@ -6,6 +6,9 @@ import { ImageCredit } from '../common/ImageCredit';
 import { SafeImage } from '../common/SafeImage';
 import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
 import { TripsDesktop } from './desktop/TripsDesktop';
+import { TripsLoadError } from './TripsLoadError';
+import { useAppDispatch, useAppSelector } from '../../store/hooks';
+import { fetchUserTrips } from '../../store/reducers/tripsSlice';
 import { defaultDesktopTab, tripsForTab, type TripTab } from './tripsModel';
 import { formatDateRange } from '../home/tripDates';
 import type { Trip } from '../../features/trip/types';
@@ -23,6 +26,14 @@ export const MyTripsPage: React.FC = () => {
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const activeTab: TripTab = chosenTab ?? (isDesktop ? defaultDesktopTab(trips) : 'ACTIVE');
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // Phones: the list failed to load (or is being retried after failing). Desktop handles this itself.
+  const dispatch = useAppDispatch();
+  const { isInitialized, loading, error } = useAppSelector((s) => s.trips);
+  const [retried, setRetried] = useState(false);
+  const retrying = retried && loading;
+  const loadFailed = !isInitialized && (Boolean(error) || retrying);
+  const retryLoad = () => { setRetried(true); dispatch(fetchUserTrips({ force: true })); };
 
   // Deletion / Cancellation Bottom Sheet Confirmation
   const [confirmActionModal, setConfirmActionModal] = useState<{
@@ -206,7 +217,9 @@ export const MyTripsPage: React.FC = () => {
 
       {/* Trip List */}
       <div className="space-y-4">
-        {filteredTrips.length === 0 ? (
+        {loadFailed ? (
+          <TripsLoadError onRetry={retryLoad} retrying={retrying} />
+        ) : filteredTrips.length === 0 ? (
           <div className="bg-(--color-surface) border border-(--color-border) rounded-3xl p-8 text-center space-y-3 shadow-xs">
             <div className="w-12 h-12 rounded-2xl bg-(--color-surface-elevated) text-(--color-text-secondary) flex items-center justify-center mx-auto">
               <Calendar className="w-6 h-6" />

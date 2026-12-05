@@ -1,10 +1,11 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Archive, ArrowRight, History, Luggage, Plus, RefreshCw, CalendarClock } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowRight, History, Luggage, Plus, CalendarClock } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '../../../store/hooks';
 import { fetchUserTrips } from '../../../store/reducers/tripsSlice';
 import type { Trip } from '../../../features/trip/types';
 import { TRIP_TABS, desktopTripsForTab, featuredTripId, orderedForTab, tripsSummary, type TripTab } from '../tripsModel';
+import { TripsLoadError } from '../TripsLoadError';
 import { TripCard } from './TripCard';
 import '../../../styles/desktop-trips.css';
 
@@ -67,16 +68,7 @@ export const TripsDesktop: React.FC<Props> = ({ trips, tab, onTab, onOpen, onArc
 
   let body: React.ReactNode;
   if (failed) {
-    body = (
-      <div role="alert" className="d-card mt-6 flex flex-col items-center gap-3 px-8 py-16 text-center">
-        <span className="d-trip-state-icon" data-danger><AlertTriangle className="size-6" aria-hidden="true" /></span>
-        <h2 className="text-lg font-extrabold text-[var(--color-text-primary)]">Couldn't load your trips</h2>
-        <p className="text-sm text-[var(--color-text-secondary)]">Check your connection and try again.</p>
-        <button type="button" onClick={retry} className="d-btn d-btn-soft mt-3 !min-h-12 !px-8">
-          <RefreshCw className="size-4" aria-hidden="true" /> Retry
-        </button>
-      </div>
-    );
+    body = <TripsLoadError onRetry={retry} className="mt-6" />;
   } else if (loading) {
     body = <Skeleton />;
   } else if (trips.length === 0 && tab === 'ACTIVE') {
