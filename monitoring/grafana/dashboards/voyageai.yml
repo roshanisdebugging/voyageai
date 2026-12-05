@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: voyageai
+    type: file
+    options:
+      path: $VOYAGEAI_DASHBOARDS
