@@ -253,6 +253,36 @@ with H.TestClient(H.app) as c:
     check("a plain command with nothing open: 'hyan dekhao' is read in Bangla script",
           H.LLM["last"][-1]["content"] == "হ্যাঁ দেখাও", H.LLM["last"] and H.LLM["last"][-1])
 
+print("\n== 5c. an EXACT cancel phrase cancels even at a free-text step; a name that merely holds the word never does")
+CANCEL = "বাতিল করো"
+with H.TestClient(H.app) as c:
+    for qid in ("traveller_1_name", "phone", "email", "hotel_area"):
+        for said in ("batil koro", "Batil koro.", "cancel koro", "cancel korun", "cancel kore din", "bad dao", "bad din",
+                     "baad dao", "batil", "cancel", "ekhon na", "বাতিল করুন", "বাদ দিন", "বাদ দাও", "ক্যানসেল করো",
+                     "এখন না"):
+            seen, b = at_booking(qid, said)
+            check(f"booking {qid}: {said!r} cancels", seen == [CANCEL], seen)
+        for said in ("Dao", "Bad", "Bad Roy", "Rahul Bad", "Amar nam Batil", "Batil Koro Ali", "Cancel Sharma",
+                     "Thak Dao", "Bad Dao Roy", "Ravi cancel koro", "আমার নাম বাদ", "বাতিল আলী", "Ekhon Na Sen", "Thak", "থাক"):
+            seen, b = at_booking(qid, said)
+            check(f"booking {qid}: the name {said!r} reaches the booking as said", seen == [said], seen)
+    check("the cancel text is one the booking reads as cancel", BV.is_cancel(CANCEL))
+    cid = conv()
+    D.save(R, H.OWNER, cid, D.TripDraftState(destination=None))
+    llm()
+    b = turn(c, "batil koro", cid)
+    check("trip draft asking for a place: 'batil koro' cancels the draft, no model call",
+          D.load(R, H.OWNER, cid) is None and H.LLM["calls"] == 0, (b["reply"]["reply_text"], H.LLM["calls"]))
+    cid = conv()
+    D.save(R, H.OWNER, cid, D.TripDraftState(destination=None))
+    llm()
+    turn(c, "Batil Koro Ali", cid)
+    check("trip draft: the name 'Batil Koro Ali' does not cancel it", D.load(R, H.OWNER, cid) is not None
+          and H.LLM["last"][-1]["content"] == "Batil Koro Ali", H.LLM["last"] and H.LLM["last"][-1])
+    llm()
+    seen, b = [], turn(c, "batil koro", conv(), language="hi-IN", voice_language="auto", trip=H.OWN_TRIP)
+    check("a hi-IN turn: 'batil koro' is left alone", H.LLM["last"][-1]["content"] == "batil koro", H.LLM["last"][-1])
+
 print("\n== 6. the shared word lists (also /ws/voice) as before")
 check("yes_or_no is unchanged for Roman Bengali outside LiveKit", agent.yes_or_no("hyan dekhao") is None)
 check("yes_or_no is unchanged for Bangla / Hindi / English", agent.yes_or_no("হ্যাঁ") == "yes"

@@ -28,6 +28,7 @@ logger = logging.getLogger("voice")
 MAX_COMMAND_WORDS = 8
 MAX_ANSWER_WORDS = 4      # a longer sentence at a trip question is a correction: the model handles it (it can't confirm)
 MAX_BOOKING_WORDS = 6     # booking_voice.yes_no takes any yes word in up to 6 words
+CANCEL_TEXT = "বাতিল করো"   # what an exact cancel phrase is handed over as: every cancel check reads it
 BANGLA_SHARE = 0.3        # of a reply's letters: Bengali with English place names still counts
 
 # Roman spelling(s) -> the Bangla word the existing lists hold.
@@ -63,6 +64,25 @@ def _table(groups) -> dict:
 _COMMAND_MAP, _DELETE_MAP, _EDIT_MAP = _table(_COMMAND), _table(_DELETE), _table(_EDIT)
 _YES_TOKENS = {w for t in ("হ্যাঁ", "হুঁ", "ঠিক", "সঠিক", "অবশ্যই") for s in (t, *_COMMAND[t].split()) for w in words(s)}
 _YES_TOKENS |= {w for w in words("ok okay yes yeah yep sure haan haanji han ha ji hain sahi bilkul হ্যা হাঁ ওকে চলবে")}
+
+
+def _cancel_phrases() -> frozenset:
+    heads, tails = ("batil", "baatil", "cancel", "বাতিল", "ক্যানসেল"), ("", "koro", "korun", "kore din", "kore dao",
+                                                                      "করো", "করুন", "করে দিন", "করে দাও")
+    phrases = {f"{h} {t}" for h in heads for t in tails}
+    phrases |= {f"{h} {t}" for h in ("bad", "baad", "বাদ") for t in ("dao", "daw", "din", "দাও", "দিন")}
+    # "thak" / থাক (with or without dao / din) is NOT here: it may be a surname (Thakur said short, "Thak Dao"), so at a
+    # free-text step it stays a name; "batil koro" and the others above cancel
+    phrases |= {"ekhon na", "akhon na", "এখন না"}
+    return frozenset(" ".join(words(p)) for p in phrases)
+
+
+_CANCEL_PHRASES = _cancel_phrases()
+
+
+def is_exact_cancel(text: str) -> bool:
+    """The WHOLE utterance is a cancel phrase. A name that holds one of the words ("Bad Roy", "Batil Koro Ali") is not."""
+    return " ".join(words(text)) in _CANCEL_PHRASES and not any(ch.isdigit() for ch in text)
 
 
 def is_bengali_turn(language: Optional[str], voice_language: Optional[str]) -> bool:
@@ -142,8 +162,8 @@ def prepare(redis_conn, user_id: str, conversation_id: str, text: str, trip) -> 
     try:
         from voice import booking_voice as BV
         asked, booking, edit, free = _question_open(redis_conn, user_id, conversation_id, trip)
-        if free:
-            return text, False        # words wanted: a name, phone, place, ... never read as a command
+        if free:   # words wanted: a name, phone, place, ... never read as a command (except a whole cancel phrase)
+            return (CANCEL_TEXT if is_exact_cancel(text) else text), False
         waiting = asked or booking or edit
         sent = to_command(text)
         if sent == text:
