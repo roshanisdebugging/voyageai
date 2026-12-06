@@ -1,0 +1,5276 @@
+{
+ "acks": {
+  "cache_name_prefix": [
+   "ack-hi",
+   "line-stt_failed-bn-0d92f"
+  ],
+  "lines": {
+   "backend_failed": {
+    "bn": [
+     "bn-IN",
+     "দুঃখিত, এখন উত্তর পাওয়া যাচ্ছে না। একটু পরে আবার চেষ্টা করুন।"
+    ],
+    "en": [
+     "en-IN",
+     "Sorry, there's no answer right now. Please try again in a moment."
+    ],
+    "hi": [
+     "hi-IN",
+     "Maaf kijiye, abhi jawab nahi mil raha. Thodi der mein phir koshish kijiye."
+    ]
+   },
+   "stt_failed": {
+    "bn": [
+     "bn-IN",
+     "দুঃখিত, কথাটা পরিষ্কার শোনা যায়নি। আরেকবার বলুন।"
+    ],
+    "en": [
+     "en-IN",
+     "Sorry, that didn't come through clearly. Please say it again."
+    ],
+    "hi": [
+     "hi-IN",
+     "Maaf kijiye, aawaz saaf nahi aayi. Ek baar phir boliye."
+    ]
+   },
+   "stt_limit": {
+    "bn": [
+     "bn-IN",
+     "এই সেশনের সীমা পূর্ণ হয়েছে, তাই মাইক বন্ধ হচ্ছে। একটু পরে আবার শুরু করুন।"
+    ],
+    "en": [
+     "en-IN",
+     "This voice session has reached its limit, so the mic is turning off. Please start again later."
+    ],
+    "hi": [
+     "hi-IN",
+     "Is session ki seema poori ho gayi, mic band ho raha hai. Thodi der baad phir shuru kijiye."
+    ]
+   }
+  },
+  "texts": {
+   "bn": [
+    "bn-IN",
+    "এক সেকেন্ড।"
+   ],
+   "en": [
+    "en-IN",
+    "One moment."
+   ],
+   "hi": [
+    "hi-IN",
+    "Ek second."
+   ]
+  }
+ },
+ "agent_spoken_language": {
+  "BN|EN|bn": "bn",
+  "BN|EN|en": "bn",
+  "BN|EN|hi": "bn",
+  "BN|EN|xx": "bn",
+  "BN|None|bn": "bn",
+  "BN|None|en": "bn",
+  "BN|None|hi": "bn",
+  "BN|None|xx": "bn",
+  "BN|bn-IN|bn": "bn",
+  "BN|bn-IN|en": "bn",
+  "BN|bn-IN|hi": "bn",
+  "BN|bn-IN|xx": "bn",
+  "BN|en-IN|bn": "bn",
+  "BN|en-IN|en": "bn",
+  "BN|en-IN|hi": "bn",
+  "BN|en-IN|xx": "bn",
+  "BN|hi-IN|bn": "bn",
+  "BN|hi-IN|en": "bn",
+  "BN|hi-IN|hi": "bn",
+  "BN|hi-IN|xx": "bn",
+  "BN|ta-IN|bn": "bn",
+  "BN|ta-IN|en": "bn",
+  "BN|ta-IN|hi": "bn",
+  "BN|ta-IN|xx": "bn",
+  "BN|ur-IN|bn": "bn",
+  "BN|ur-IN|en": "bn",
+  "BN|ur-IN|hi": "bn",
+  "BN|ur-IN|xx": "bn",
+  "BN||bn": "bn",
+  "BN||en": "bn",
+  "BN||hi": "bn",
+  "BN||xx": "bn",
+  "None|EN|bn": "en",
+  "None|EN|en": "en",
+  "None|EN|hi": "en",
+  "None|EN|xx": "en",
+  "None|None|bn": "bn",
+  "None|None|en": "en",
+  "None|None|hi": "hi",
+  "None|None|xx": "hi",
+  "None|bn-IN|bn": "bn",
+  "None|bn-IN|en": "bn",
+  "None|bn-IN|hi": "bn",
+  "None|bn-IN|xx": "bn",
+  "None|en-IN|bn": "en",
+  "None|en-IN|en": "en",
+  "None|en-IN|hi": "en",
+  "None|en-IN|xx": "en",
+  "None|hi-IN|bn": "hi",
+  "None|hi-IN|en": "hi",
+  "None|hi-IN|hi": "hi",
+  "None|hi-IN|xx": "hi",
+  "None|ta-IN|bn": "hi",
+  "None|ta-IN|en": "hi",
+  "None|ta-IN|hi": "hi",
+  "None|ta-IN|xx": "hi",
+  "None|ur-IN|bn": "hi",
+  "None|ur-IN|en": "hi",
+  "None|ur-IN|hi": "hi",
+  "None|ur-IN|xx": "hi",
+  "None||bn": "bn",
+  "None||en": "en",
+  "None||hi": "hi",
+  "None||xx": "hi",
+  "auto|EN|bn": "en",
+  "auto|EN|en": "en",
+  "auto|EN|hi": "en",
+  "auto|EN|xx": "en",
+  "auto|None|bn": "bn",
+  "auto|None|en": "en",
+  "auto|None|hi": "hi",
+  "auto|None|xx": "hi",
+  "auto|bn-IN|bn": "bn",
+  "auto|bn-IN|en": "bn",
+  "auto|bn-IN|hi": "bn",
+  "auto|bn-IN|xx": "bn",
+  "auto|en-IN|bn": "en",
+  "auto|en-IN|en": "en",
+  "auto|en-IN|hi": "en",
+  "auto|en-IN|xx": "en",
+  "auto|hi-IN|bn": "hi",
+  "auto|hi-IN|en": "hi",
+  "auto|hi-IN|hi": "hi",
+  "auto|hi-IN|xx": "hi",
+  "auto|ta-IN|bn": "hi",
+  "auto|ta-IN|en": "hi",
+  "auto|ta-IN|hi": "hi",
+  "auto|ta-IN|xx": "hi",
+  "auto|ur-IN|bn": "hi",
+  "auto|ur-IN|en": "hi",
+  "auto|ur-IN|hi": "hi",
+  "auto|ur-IN|xx": "hi",
+  "auto||bn": "bn",
+  "auto||en": "en",
+  "auto||hi": "hi",
+  "auto||xx": "hi",
+  "bn|EN|bn": "bn",
+  "bn|EN|en": "bn",
+  "bn|EN|hi": "bn",
+  "bn|EN|xx": "bn",
+  "bn|None|bn": "bn",
+  "bn|None|en": "bn",
+  "bn|None|hi": "bn",
+  "bn|None|xx": "bn",
+  "bn|bn-IN|bn": "bn",
+  "bn|bn-IN|en": "bn",
+  "bn|bn-IN|hi": "bn",
+  "bn|bn-IN|xx": "bn",
+  "bn|en-IN|bn": "bn",
+  "bn|en-IN|en": "bn",
+  "bn|en-IN|hi": "bn",
+  "bn|en-IN|xx": "bn",
+  "bn|hi-IN|bn": "bn",
+  "bn|hi-IN|en": "bn",
+  "bn|hi-IN|hi": "bn",
+  "bn|hi-IN|xx": "bn",
+  "bn|ta-IN|bn": "bn",
+  "bn|ta-IN|en": "bn",
+  "bn|ta-IN|hi": "bn",
+  "bn|ta-IN|xx": "bn",
+  "bn|ur-IN|bn": "bn",
+  "bn|ur-IN|en": "bn",
+  "bn|ur-IN|hi": "bn",
+  "bn|ur-IN|xx": "bn",
+  "bn||bn": "bn",
+  "bn||en": "bn",
+  "bn||hi": "bn",
+  "bn||xx": "bn",
+  "en|EN|bn": "en",
+  "en|EN|en": "en",
+  "en|EN|hi": "en",
+  "en|EN|xx": "en",
+  "en|None|bn": "en",
+  "en|None|en": "en",
+  "en|None|hi": "en",
+  "en|None|xx": "en",
+  "en|bn-IN|bn": "en",
+  "en|bn-IN|en": "en",
+  "en|bn-IN|hi": "en",
+  "en|bn-IN|xx": "en",
+  "en|en-IN|bn": "en",
+  "en|en-IN|en": "en",
+  "en|en-IN|hi": "en",
+  "en|en-IN|xx": "en",
+  "en|hi-IN|bn": "en",
+  "en|hi-IN|en": "en",
+  "en|hi-IN|hi": "en",
+  "en|hi-IN|xx": "en",
+  "en|ta-IN|bn": "en",
+  "en|ta-IN|en": "en",
+  "en|ta-IN|hi": "en",
+  "en|ta-IN|xx": "en",
+  "en|ur-IN|bn": "en",
+  "en|ur-IN|en": "en",
+  "en|ur-IN|hi": "en",
+  "en|ur-IN|xx": "en",
+  "en||bn": "en",
+  "en||en": "en",
+  "en||hi": "en",
+  "en||xx": "en",
+  "hi|EN|bn": "hi",
+  "hi|EN|en": "hi",
+  "hi|EN|hi": "hi",
+  "hi|EN|xx": "hi",
+  "hi|None|bn": "hi",
+  "hi|None|en": "hi",
+  "hi|None|hi": "hi",
+  "hi|None|xx": "hi",
+  "hi|bn-IN|bn": "hi",
+  "hi|bn-IN|en": "hi",
+  "hi|bn-IN|hi": "hi",
+  "hi|bn-IN|xx": "hi",
+  "hi|en-IN|bn": "hi",
+  "hi|en-IN|en": "hi",
+  "hi|en-IN|hi": "hi",
+  "hi|en-IN|xx": "hi",
+  "hi|hi-IN|bn": "hi",
+  "hi|hi-IN|en": "hi",
+  "hi|hi-IN|hi": "hi",
+  "hi|hi-IN|xx": "hi",
+  "hi|ta-IN|bn": "hi",
+  "hi|ta-IN|en": "hi",
+  "hi|ta-IN|hi": "hi",
+  "hi|ta-IN|xx": "hi",
+  "hi|ur-IN|bn": "hi",
+  "hi|ur-IN|en": "hi",
+  "hi|ur-IN|hi": "hi",
+  "hi|ur-IN|xx": "hi",
+  "hi||bn": "hi",
+  "hi||en": "hi",
+  "hi||hi": "hi",
+  "hi||xx": "hi",
+  "ta|EN|bn": "en",
+  "ta|EN|en": "en",
+  "ta|EN|hi": "en",
+  "ta|EN|xx": "en",
+  "ta|None|bn": "bn",
+  "ta|None|en": "en",
+  "ta|None|hi": "hi",
+  "ta|None|xx": "hi",
+  "ta|bn-IN|bn": "bn",
+  "ta|bn-IN|en": "bn",
+  "ta|bn-IN|hi": "bn",
+  "ta|bn-IN|xx": "bn",
+  "ta|en-IN|bn": "en",
+  "ta|en-IN|en": "en",
+  "ta|en-IN|hi": "en",
+  "ta|en-IN|xx": "en",
+  "ta|hi-IN|bn": "hi",
+  "ta|hi-IN|en": "hi",
+  "ta|hi-IN|hi": "hi",
+  "ta|hi-IN|xx": "hi",
+  "ta|ta-IN|bn": "hi",
+  "ta|ta-IN|en": "hi",
+  "ta|ta-IN|hi": "hi",
+  "ta|ta-IN|xx": "hi",
+  "ta|ur-IN|bn": "hi",
+  "ta|ur-IN|en": "hi",
+  "ta|ur-IN|hi": "hi",
+  "ta|ur-IN|xx": "hi",
+  "ta||bn": "bn",
+  "ta||en": "en",
+  "ta||hi": "hi",
+  "ta||xx": "hi",
+  "|EN|bn": "en",
+  "|EN|en": "en",
+  "|EN|hi": "en",
+  "|EN|xx": "en",
+  "|None|bn": "bn",
+  "|None|en": "en",
+  "|None|hi": "hi",
+  "|None|xx": "hi",
+  "|bn-IN|bn": "bn",
+  "|bn-IN|en": "bn",
+  "|bn-IN|hi": "bn",
+  "|bn-IN|xx": "bn",
+  "|en-IN|bn": "en",
+  "|en-IN|en": "en",
+  "|en-IN|hi": "en",
+  "|en-IN|xx": "en",
+  "|hi-IN|bn": "hi",
+  "|hi-IN|en": "hi",
+  "|hi-IN|hi": "hi",
+  "|hi-IN|xx": "hi",
+  "|ta-IN|bn": "hi",
+  "|ta-IN|en": "hi",
+  "|ta-IN|hi": "hi",
+  "|ta-IN|xx": "hi",
+  "|ur-IN|bn": "hi",
+  "|ur-IN|en": "hi",
+  "|ur-IN|hi": "hi",
+  "|ur-IN|xx": "hi",
+  "||bn": "bn",
+  "||en": "en",
+  "||hi": "hi",
+  "||xx": "hi"
+ },
+ "brain_route_language": {
+  "": null,
+  "None": null,
+  "bn-IN": "bn",
+  "en-IN": "en",
+  "hi-IN": "hi",
+  "ta-IN": "ta",
+  "unknown": "unknown"
+ },
+ "collections": {
+  "booking_flow:CHANGE_PARTS": {
+   "len": 6,
+   "sha": "3d4d8e89c8448f7b"
+  },
+  "booking_flow:HOTEL_TYPES": {
+   "len": 3,
+   "sha": "20442b7231a25654"
+  },
+  "booking_flow:SCREEN_ACTIONS": {
+   "len": 6,
+   "sha": "ed288e0641ad3561"
+  },
+  "booking_flow:SERVICES": {
+   "len": 3,
+   "sha": "1e22a6850b2c7f9b"
+  },
+  "booking_flow:TIMES": {
+   "len": 4,
+   "sha": "70f4e4cde2e6581f"
+  },
+  "booking_flow:TRAIN_CLASSES": {
+   "len": 4,
+   "sha": "ee4bd7ec33841b37"
+  },
+  "booking_flow:YES_NO": {
+   "len": 2,
+   "sha": "239d374557d08eee"
+  },
+  "booking_flow:_AIRLINE_KEYS": {
+   "len": 48,
+   "sha": "937cd75ab08d934c"
+  },
+  "booking_flow:_AIRLINE_SUFFIX": {
+   "len": 6,
+   "sha": "acc374c3189d612e"
+  },
+  "booking_flow:_HI_COUNT": {
+   "len": 11,
+   "sha": "6cefead75e69b1a5"
+  },
+  "guide_places:BANNED_BRANDS": {
+   "len": 24,
+   "sha": "46e66b6074fd9fd3"
+  },
+  "guide_places:BANNED_CLAIMS": {
+   "len": 47,
+   "sha": "323c84d8158edd5c"
+  },
+  "guide_places:INTERNAL_FIELDS": {
+   "len": 3,
+   "sha": "002276c0215151ad"
+  },
+  "guide_places:_NEXT_PLACE": {
+   "len": 4,
+   "sha": "4a346e56ccdd0d85"
+  },
+  "livekit_voice.brain_route:PROXY_HEADERS": {
+   "len": 3,
+   "sha": "38835b99bab5ffb5"
+  },
+  "livekit_voice.roman_bn:BOOKING_EDIT": {
+   "len": 1,
+   "sha": "313b6936dc85949b"
+  },
+  "livekit_voice.roman_bn:BOOKING_YES_NO": {
+   "len": 3,
+   "sha": "14896062aa301096"
+  },
+  "livekit_voice.roman_bn:_CANCEL_PHRASES": {
+   "len": 63,
+   "sha": "324be7f362faaf4d"
+  },
+  "livekit_voice.roman_bn:_COMMAND": {
+   "len": 35,
+   "sha": "1362c97d2ffb6949"
+  },
+  "livekit_voice.roman_bn:_COMMAND_MAP": {
+   "len": 64,
+   "sha": "a5542430604a4e40"
+  },
+  "livekit_voice.roman_bn:_DELETE": {
+   "len": 11,
+   "sha": "c3e86b55082509a2"
+  },
+  "livekit_voice.roman_bn:_DELETE_MAP": {
+   "len": 21,
+   "sha": "11baca4d7048668d"
+  },
+  "livekit_voice.roman_bn:_EDIT": {
+   "len": 12,
+   "sha": "a663f70573891366"
+  },
+  "livekit_voice.roman_bn:_EDIT_MAP": {
+   "len": 27,
+   "sha": "c03e3f7402c883dc"
+  },
+  "livekit_voice.roman_bn:_KEEP": {
+   "len": 17,
+   "sha": "bc5e2e40412a5136"
+  },
+  "livekit_voice.roman_bn:_YES_TOKENS": {
+   "len": 37,
+   "sha": "f6a690b598823737"
+  },
+  "livekit_voice.stt_compare:SARVAM_KEYTERMS": {
+   "len": 1,
+   "sha": "d12b3e09f3fd5966"
+  },
+  "tour_guide_service:DEFLECTION_CHIPS": {
+   "len": 3,
+   "sha": "e618ba133c91cac8"
+  },
+  "tour_guide_service:GROUNDED_SKIP_CODES": {
+   "len": 5,
+   "sha": "2ae30f25fa7a86de"
+  },
+  "tour_guide_service:MODEL_CANDIDATES": {
+   "len": 4,
+   "sha": "054e6c37eee67063"
+  },
+  "tour_guide_service:PLACE_CATEGORY_ORDER": {
+   "len": 4,
+   "sha": "da905bd69e597e7a"
+  },
+  "tour_guide_service:PLACE_SEARCH_WORDS_HI": {
+   "len": 5,
+   "sha": "aa8b25744a00f74a"
+  },
+  "tour_guide_service:PLAIN_SKIP_CODES": {
+   "len": 2,
+   "sha": "54e01e742e4e52d5"
+  },
+  "tour_guide_service:STREAM_STOP_MARKERS": {
+   "len": 2,
+   "sha": "8ae3b577ceed3e81"
+  },
+  "tour_guide_service:_CATEGORY_TOKENS": {
+   "len": 73,
+   "sha": "1224e42517e404a2"
+  },
+  "tour_guide_service:_EDGE_WORDS": {
+   "len": 84,
+   "sha": "de360e578b8d3b3c"
+  },
+  "tour_guide_service:_EDGE_WORDS_HI": {
+   "len": 19,
+   "sha": "a71eef30fef14469"
+  },
+  "tour_guide_service:_ME_FIRST_WORDS": {
+   "len": 18,
+   "sha": "1b661e6d763e51f1"
+  },
+  "trip_purpose:FOCUSED_PURPOSES": {
+   "len": 3,
+   "sha": "9faeffd9b9835a79"
+  },
+  "trip_purpose:PURPOSE_TYPES": {
+   "len": 5,
+   "sha": "0dae104c5f83ad99"
+  },
+  "trip_purpose:_SKIP_PHRASES": {
+   "len": 25,
+   "sha": "d5c1b6f63a484517"
+  },
+  "trip_purpose:_SKIP_PHRASES_BN": {
+   "len": 9,
+   "sha": "cfa02ad4b35de8f8"
+  },
+  "trip_purpose:_TEXT_PUNCT": {
+   "len": 17,
+   "sha": "a123c82a8a119596"
+  },
+  "tts_service:V3_SPEAKERS": {
+   "len": 37,
+   "sha": "3759553cb8702dd2"
+  },
+  "voice.agent:ACTIVITY_ARG": {
+   "len": 2,
+   "sha": "1ad6e23d735c9557"
+  },
+  "voice.agent:CONFIRMED_ACTIONS": {
+   "len": 5,
+   "sha": "8015920a7bc624b9"
+  },
+  "voice.agent:TOOL_NAMES": {
+   "len": 21,
+   "sha": "c7edeb628e83bfce"
+  },
+  "voice.agent:_CANCEL_FIRST_WORDS": {
+   "len": 4,
+   "sha": "9f735ea3b6cfb53d"
+  },
+  "voice.agent:_DAY_WORDS": {
+   "len": 12,
+   "sha": "767d0cc9c91571c6"
+  },
+  "voice.agent:_DECLINE_FOLLOWUP_BLOCK": {
+   "len": 136,
+   "sha": "4e0592a76c1de531"
+  },
+  "voice.agent:_DECLINE_FOLLOWUP_REFS": {
+   "len": 41,
+   "sha": "796b83fbc205f036"
+  },
+  "voice.agent:_DELETE_WORDS_BN": {
+   "len": 7,
+   "sha": "9361e9c6f0858318"
+  },
+  "voice.agent:_EDIT_FILLER": {
+   "len": 79,
+   "sha": "485ba5986594e3c2"
+  },
+  "voice.agent:_EDIT_WORDS": {
+   "len": 61,
+   "sha": "19c4fcd069303e8f"
+  },
+  "voice.agent:_NO": {
+   "len": 53,
+   "sha": "de2221b3a2333702"
+  },
+  "voice.agent:_NO_BN": {
+   "len": 16,
+   "sha": "5b7ba34f4432b4da"
+  },
+  "voice.agent:_NO_BN_CORE": {
+   "len": 7,
+   "sha": "e929b71784a367fd"
+  },
+  "voice.agent:_NO_CORE": {
+   "len": 24,
+   "sha": "28fdefc3c6246765"
+  },
+  "voice.agent:_NO_HI": {
+   "len": 17,
+   "sha": "5ebb13239ce2f382"
+  },
+  "voice.agent:_NO_HI_CORE": {
+   "len": 9,
+   "sha": "c80096410b795dbe"
+  },
+  "voice.agent:_ORIGIN_KOI": {
+   "len": 2,
+   "sha": "ed2d2c1d19b6d0f3"
+  },
+  "voice.agent:_ORIGIN_NAHI": {
+   "len": 3,
+   "sha": "860302df130da56a"
+  },
+  "voice.agent:_ORIGIN_PATA": {
+   "len": 2,
+   "sha": "1cccd77c9e587687"
+  },
+  "voice.agent:_ORIGIN_SKIP_FILLER": {
+   "len": 116,
+   "sha": "e0670be265beb1da"
+  },
+  "voice.agent:_ORIGIN_START": {
+   "len": 18,
+   "sha": "43b96a40035394b7"
+  },
+  "voice.agent:_ORIGIN_WHEN": {
+   "len": 9,
+   "sha": "988e5f0be40c3cca"
+  },
+  "voice.agent:_OTHER_TOOL_WORDS": {
+   "len": 35,
+   "sha": "34aea9c839c671a4"
+  },
+  "voice.agent:_PLAN_START": {
+   "len": 41,
+   "sha": "e775cde90255cd74"
+  },
+  "voice.agent:_REQUEST_WORDS": {
+   "len": 36,
+   "sha": "21812320f74099b5"
+  },
+  "voice.agent:_SAVE_WORDS_BN": {
+   "len": 2,
+   "sha": "2d901cd8b8e9b0d6"
+  },
+  "voice.agent:_THANKS_WORDS": {
+   "len": 71,
+   "sha": "a51f656b93ff1f75"
+  },
+  "voice.agent:_TRIP_POINTER_WORDS": {
+   "len": 20,
+   "sha": "cff61fd2aa6ae633"
+  },
+  "voice.agent:_TRIP_WORDS_BN": {
+   "len": 6,
+   "sha": "1e5fd347d6152814"
+  },
+  "voice.agent:_TRIP_WORDS_EDIT": {
+   "len": 13,
+   "sha": "822a4f8f00635137"
+  },
+  "voice.agent:_YES": {
+   "len": 76,
+   "sha": "a2fe7463e76e2949"
+  },
+  "voice.agent:_YES_BN": {
+   "len": 20,
+   "sha": "21b188c1233bc646"
+  },
+  "voice.agent:_YES_BN_CORE": {
+   "len": 13,
+   "sha": "59820f05f512b668"
+  },
+  "voice.agent:_YES_CORE": {
+   "len": 47,
+   "sha": "634a4928d3a25336"
+  },
+  "voice.agent:_YES_HI": {
+   "len": 20,
+   "sha": "06edd882414b463e"
+  },
+  "voice.agent:_YES_HI_CORE": {
+   "len": 13,
+   "sha": "577970198db3b3db"
+  },
+  "voice.bn_words:BN_DAY_WORDS": {
+   "len": 7,
+   "sha": "6f15d49fc2366f5b"
+  },
+  "voice.bn_words:BN_MONTHS": {
+   "len": 12,
+   "sha": "50e0281d42c193f2"
+  },
+  "voice.bn_words:BN_MONTH_VARIANTS": {
+   "len": 7,
+   "sha": "d85adbd5f130f7e2"
+  },
+  "voice.bn_words:BN_MULTIPLIERS": {
+   "len": 4,
+   "sha": "2728ed33d76a9396"
+  },
+  "voice.bn_words:BN_NUMBERS": {
+   "len": 101,
+   "sha": "1c22f85956f014ba"
+  },
+  "voice.bn_words:BN_NUMBER_VARIANTS": {
+   "len": 21,
+   "sha": "a95a0551c4fa37ff"
+  },
+  "voice.bn_words:BN_ZERO_ANSWERS": {
+   "len": 7,
+   "sha": "cd5948f2159b4a7b"
+  },
+  "voice.booking_voice:NUMBER_WORDS": {
+   "len": 296,
+   "sha": "29d259c234f3945e"
+  },
+  "voice.booking_voice:OPEN_SCREEN": {
+   "len": 2,
+   "sha": "168d77c2c1213f0d"
+  },
+  "voice.booking_voice:REFRESH": {
+   "len": 2,
+   "sha": "788a9692b36df850"
+  },
+  "voice.booking_voice:_AC": {
+   "len": 12,
+   "sha": "1201146a4df4ad03"
+  },
+  "voice.booking_voice:_AGE_LABELS": {
+   "len": 9,
+   "sha": "63421398e4b38628"
+  },
+  "voice.booking_voice:_AGE_UNITS": {
+   "len": 13,
+   "sha": "dbece204f8b32df6"
+  },
+  "voice.booking_voice:_AIRLINE_FILLER": {
+   "len": 49,
+   "sha": "a5f5af96730c527f"
+  },
+  "voice.booking_voice:_ALL_SERVICES": {
+   "len": 14,
+   "sha": "72d7dcd04b7d801e"
+  },
+  "voice.booking_voice:_ALL_TIME_WORDS": {
+   "len": 49,
+   "sha": "85d8fb9ab3fcdc41"
+  },
+  "voice.booking_voice:_BOOK": {
+   "len": 9,
+   "sha": "68ce596f1cb8ea74"
+  },
+  "voice.booking_voice:_BUDGET": {
+   "len": 13,
+   "sha": "5d60c61b57332f36"
+  },
+  "voice.booking_voice:_CANCEL_WORDS": {
+   "len": 11,
+   "sha": "096001a46d81e8e0"
+  },
+  "voice.booking_voice:_CHEAPEST": {
+   "len": 13,
+   "sha": "5d60c61b57332f36"
+  },
+  "voice.booking_voice:_CLASS_NUM": {
+   "len": 40,
+   "sha": "ed5d48d3da9d9f6d"
+  },
+  "voice.booking_voice:_CLASS_NUM_STAR": {
+   "len": 21,
+   "sha": "df0d5103a273d6b7"
+  },
+  "voice.booking_voice:_DECIDE_WORDS": {
+   "len": 8,
+   "sha": "9dd4f7a3b20cbc5f"
+  },
+  "voice.booking_voice:_DEV_NUMBERS": {
+   "len": 101,
+   "sha": "57aca7d384c74aab"
+  },
+  "voice.booking_voice:_DIGIT_WORDS": {
+   "len": 68,
+   "sha": "7a01018aea1fd404"
+  },
+  "voice.booking_voice:_DONT_KNOW": {
+   "len": 7,
+   "sha": "092fdb7253349a63"
+  },
+  "voice.booking_voice:_EN_TENS": {
+   "len": 8,
+   "sha": "c032e2e302fd984c"
+  },
+  "voice.booking_voice:_EN_UNITS": {
+   "len": 20,
+   "sha": "a70629111fa57b69"
+  },
+  "voice.booking_voice:_FIX_BACK": {
+   "len": 6,
+   "sha": "1f1f20ae4697c22a"
+  },
+  "voice.booking_voice:_FIX_FILLER": {
+   "len": 24,
+   "sha": "d42a64c3a4f8ccc9"
+  },
+  "voice.booking_voice:_FIX_NAME": {
+   "len": 4,
+   "sha": "5b8feb0616fc3180"
+  },
+  "voice.booking_voice:_FIX_NEG": {
+   "len": 15,
+   "sha": "2b00690fd1216724"
+  },
+  "voice.booking_voice:_F_AIRLINE": {
+   "len": 8,
+   "sha": "c2f1232dc67b65f8"
+  },
+  "voice.booking_voice:_F_CLASS": {
+   "len": 16,
+   "sha": "98805457e64a5a1b"
+  },
+  "voice.booking_voice:_F_NUMBER": {
+   "len": 5,
+   "sha": "c16e0cc47bc7945f"
+  },
+  "voice.booking_voice:_F_PEOPLE": {
+   "len": 18,
+   "sha": "98454d9d69035f5b"
+  },
+  "voice.booking_voice:_F_PEOPLE_WITH": {
+   "len": 30,
+   "sha": "c58e14e8419b518f"
+  },
+  "voice.booking_voice:_F_PHONE": {
+   "len": 6,
+   "sha": "9bd1b8001903075f"
+  },
+  "voice.booking_voice:_F_ROOMS": {
+   "len": 12,
+   "sha": "260a9d6baf392fcc"
+  },
+  "voice.booking_voice:_F_TATKAL": {
+   "len": 6,
+   "sha": "065ea8c45b3240c7"
+  },
+  "voice.booking_voice:_F_TIME": {
+   "len": 11,
+   "sha": "0aa40653bb0796f7"
+  },
+  "voice.booking_voice:_LEAD_LINK": {
+   "len": 10,
+   "sha": "3d619f2c13c3e636"
+  },
+  "voice.booking_voice:_LUXURY": {
+   "len": 7,
+   "sha": "3d5c630c6cdd7f31"
+  },
+  "voice.booking_voice:_NAME_EXTRA_FILLER": {
+   "len": 24,
+   "sha": "ac352fb15667694f"
+  },
+  "voice.booking_voice:_NAME_FILLER": {
+   "len": 98,
+   "sha": "242dc8767dbeacfd"
+  },
+  "voice.booking_voice:_NAME_MARKERS": {
+   "len": 4,
+   "sha": "5b8feb0616fc3180"
+  },
+  "voice.booking_voice:_NAME_STOP": {
+   "len": 14,
+   "sha": "3ffd20542c354282"
+  },
+  "voice.booking_voice:_NOT_OURS": {
+   "len": 25,
+   "sha": "77064cb4a426651c"
+  },
+  "voice.booking_voice:_NO_WORDS": {
+   "len": 21,
+   "sha": "d6b395c34ec3fbdb"
+  },
+  "voice.booking_voice:_PHONE_FILLER": {
+   "len": 37,
+   "sha": "b24cdc136450bcbc"
+  },
+  "voice.booking_voice:_REPEAT": {
+   "len": 7,
+   "sha": "6037cf0c6b1a5e69"
+  },
+  "voice.booking_voice:_ROMAN": {
+   "len": 31,
+   "sha": "b76aed2f76156a22"
+  },
+  "voice.booking_voice:_SLEEPER": {
+   "len": 8,
+   "sha": "e4b3c97f586be333"
+  },
+  "voice.booking_voice:_STAR": {
+   "len": 8,
+   "sha": "3a42ea8e90d439d4"
+  },
+  "voice.booking_voice:_WHO": {
+   "len": 5,
+   "sha": "afbd60677d93d77c"
+  },
+  "voice.booking_voice:_YATRI_LIKE": {
+   "len": 13,
+   "sha": "4654e6b343e7a260"
+  },
+  "voice.booking_voice:_YES_EXTRA": {
+   "len": 39,
+   "sha": "7ffbeeb7ba44e901"
+  },
+  "voice.confirm_words:FILLER": {
+   "len": 76,
+   "sha": "49e1e3da8d4db50d"
+  },
+  "voice.confirm_words:FILLER_BN": {
+   "len": 20,
+   "sha": "1b80d23b87198876"
+  },
+  "voice.confirm_words:NEGATIVE": {
+   "len": 35,
+   "sha": "c8df17016dfa9ea5"
+  },
+  "voice.confirm_words:NEGATIVE_BN": {
+   "len": 16,
+   "sha": "9fed0230d9d20cb0"
+  },
+  "voice.confirm_words:POSITIVE": {
+   "len": 43,
+   "sha": "ab15070aa7e732b5"
+  },
+  "voice.confirm_words:POSITIVE_BN": {
+   "len": 18,
+   "sha": "bdd9f7b92f6b11c9"
+  },
+  "voice.confirm_words:POSITIVE_PHRASES": {
+   "len": 13,
+   "sha": "a7bf1f5df720b552"
+  },
+  "voice.confirm_words:POSITIVE_PHRASES_BN": {
+   "len": 7,
+   "sha": "8ddf885208771091"
+  },
+  "voice.confirm_words:_FILLER": {
+   "len": 95,
+   "sha": "3f0dbe9928348ad9"
+  },
+  "voice.confirm_words:_NEGATIVE": {
+   "len": 50,
+   "sha": "d785da39e89b28ff"
+  },
+  "voice.confirm_words:_POSITIVE": {
+   "len": 60,
+   "sha": "19e497ef3d7dbce3"
+  },
+  "voice.draft:BN_MONTHS": {
+   "len": 12,
+   "sha": "50e0281d42c193f2"
+  },
+  "voice.draft:HINDI_NUMBERS": {
+   "len": 31,
+   "sha": "b76aed2f76156a22"
+  },
+  "voice.draft:MONTHS": {
+   "len": 12,
+   "sha": "6249dd244c2dccf7"
+  },
+  "voice.draft:NOT_A_CITY_WORDS": {
+   "len": 86,
+   "sha": "c7dcf16c217265a8"
+  },
+  "voice.draft:REQUIRED": {
+   "len": 6,
+   "sha": "0caec99b37b02194"
+  },
+  "voice.draft:_DEV_CONSONANTS": {
+   "len": 34,
+   "sha": "66419667e745edd6"
+  },
+  "voice.draft:_MULTIPLIERS": {
+   "len": 9,
+   "sha": "cf8725ddb0921b1c"
+  },
+  "voice.draft:_NUMBER_WORDS": {
+   "len": 54,
+   "sha": "fc2ea0a469572f06"
+  },
+  "voice.lang:HINGLISH_WORDS": {
+   "len": 189,
+   "sha": "5dc5486b8b921857"
+  },
+  "voice.lang:_SHARED": {
+   "len": 1,
+   "sha": "28bf6987f57c392a"
+  },
+  "voice.messages:ERROR_MESSAGES": {
+   "len": 12,
+   "sha": "8296323fe9d6e862"
+  },
+  "voice.pages:MEANINGS": {
+   "len": 13,
+   "sha": "70a21df2f8307a1d"
+  },
+  "voice.pages:NEEDS_TRIP": {
+   "len": 2,
+   "sha": "b0843476e7426c1f"
+  },
+  "voice.pages:PAGES": {
+   "len": 13,
+   "sha": "511938eb7580939d"
+  },
+  "voice.pages:ROUTES": {
+   "len": 13,
+   "sha": "c1fb1716d9fa8965"
+  },
+  "voice.stt:LANGUAGE_CODES": {
+   "len": 12,
+   "sha": "3de30d4054a27934"
+  },
+  "voice.text_utils:DEVANAGARI_SPELLINGS": {
+   "len": 11,
+   "sha": "ab69495839496e3a"
+  },
+  "voice.tools.actions:EXPENSE_CATEGORY": {
+   "len": 6,
+   "sha": "b863b6c33de20e44"
+  },
+  "voice.tools.actions:UNDO_ALLOWLIST": {
+   "len": 3,
+   "sha": "7d3da68b874115a4"
+  },
+  "voice.tools.lookups:BN_MONTHS": {
+   "len": 12,
+   "sha": "50e0281d42c193f2"
+  },
+  "voice.tools.lookups:DAY_WORDS": {
+   "len": 14,
+   "sha": "f77a9c379e769bec"
+  },
+  "voice.tools.lookups:INDIAN_STATES": {
+   "len": 36,
+   "sha": "d72af92ad7fff6e0"
+  },
+  "voice.tools.lookups:MONTHS_EN": {
+   "len": 12,
+   "sha": "6249dd244c2dccf7"
+  },
+  "voice.tools.lookups:MONTH_ALIASES": {
+   "len": 35,
+   "sha": "c20e3f3c4b55286a"
+  },
+  "voice.tools.lookups:NEAR_ME_WORDS": {
+   "len": 16,
+   "sha": "3dbab36856810888"
+  },
+  "voice.tools.lookups:OPEN_STATUSES": {
+   "len": 3,
+   "sha": "1275d9ce24c4f043"
+  },
+  "voice.tools.lookups:TRAVEL_MODES": {
+   "len": 11,
+   "sha": "a003ef770d0095b4"
+  },
+  "voice.tools.lookups:WEATHER_ASKS": {
+   "len": 3,
+   "sha": "b2314fb7b87f5e71"
+  },
+  "voice.tools.smart:GOALS": {
+   "len": 3,
+   "sha": "f782750a248cc80e"
+  },
+  "voice.tools.smart:MONTHS": {
+   "len": 12,
+   "sha": "e352bf3e368dc7ca"
+  },
+  "voice.tools.smart:SMART_TOOL_NAMES": {
+   "len": 4,
+   "sha": "34e26bb9877c4611"
+  },
+  "voice.tts:LANGUAGE_TO_SARVAM": {
+   "len": 3,
+   "sha": "e2711dbd55681828"
+  }
+ },
+ "decisions": {
+  "": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": true,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "500 hai": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "50000": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "?? !!": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": true,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "Goa kahan hai": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "a": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": true,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "abhi nahi": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": "short",
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "bana do": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "batil koro": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "bilkul": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "cancel": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": true,
+   "yes_or_no": "no"
+  },
+  "cancel karo": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": true,
+   "yes_or_no": "no"
+  },
+  "delete my trip": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": true,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "dhanyavaad": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "dikhao": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "dobara banao": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "go ahead": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "ha": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "haan": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "haan bana do": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "han ji": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "hello": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "hyan baniye din": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "hyan dekhao": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "isi trip mein hotel add karo": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": true,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "kal ka plan badlo": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "kar do": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "kholo": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "mat karo": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "meri trip delete karo": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": true,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "na": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "nahi": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "nahin": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "no": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "ok": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "okay chalo": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "pata nahi": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": "short",
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "rehne do": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "sahi hai": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "shukriya": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "skip": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": "short",
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "thank you": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "theek hai": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "thik ache": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "yeah": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "yes": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "en",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "इसी ट्रिप में होटल जोड़ो": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": true,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "कैंसल करो": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": true,
+   "yes_or_no": "no"
+  },
+  "छोड़ो": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": "short",
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "ठीक है": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "धन्यवाद": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "नहीं": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "ना": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "पता नहीं": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": "short",
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "बना दो": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "बिल्कुल": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "मत करो": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "मेरी ट्रिप डिलीट करो": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "रद्द करो": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": true,
+   "yes_or_no": "no"
+  },
+  "हाँ": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "हां जी": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "hi-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "অবশ্যই": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "আমার ট্রিপ মুছে দিন": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": true,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "এখন না": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": "short",
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "ক্যানসেল করুন": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": true,
+   "yes_or_no": "no"
+  },
+  "জানি না": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": "short",
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "ঠিক আছে": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "ঠিক নেই": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "থাক": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": "short",
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "ধন্যবাদ": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "না": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": true,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "না, দরকার নেই": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "no"
+  },
+  "বাতিল": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": "no",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": true,
+   "yes_or_no": "no"
+  },
+  "বাদ দিন": {
+   "ack": false,
+   "booking_cancel": true,
+   "booking_decide": false,
+   "booking_yes_no": null,
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": "short",
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": false,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "হ্যাঁ": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  },
+  "হ্যাঁ বানিয়ে দিন": {
+   "ack": false,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": false,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": null
+  },
+  "হ্যাঁ, ঠিক আছে": {
+   "ack": true,
+   "booking_cancel": false,
+   "booking_decide": false,
+   "booking_yes_no": "yes",
+   "delete": false,
+   "detect": "hi",
+   "edit": false,
+   "garbled": false,
+   "origin_skip": null,
+   "origin_skip_unasked": null,
+   "plan_offer_yes": true,
+   "positive": true,
+   "sarvam_code": "en-IN",
+   "starts_cancel": false,
+   "yes_or_no": "yes"
+  }
+ },
+ "dicts": {
+  "booking_flow:ALREADY": {
+   "bn": "আপনার অনুরোধ {no} আগে থেকেই সেভ করা আছে।",
+   "en": "Your request {no} is already saved.",
+   "hi": "Aapki request {no} pehle se save hai."
+  },
+  "booking_flow:CANCELLED": {
+   "bn": "ঠিক আছে।",
+   "en": "Okay.",
+   "hi": "Theek hai."
+  },
+  "booking_flow:CARD_LABELS": {
+   "en": {
+    "flight_airline": "Airline",
+    "flight_time": "Flight time",
+    "hotel_rooms": "Rooms",
+    "hotel_type": "Hotel type",
+    "phone": "Phone",
+    "services": "Services",
+    "train_class": "Train class",
+    "train_tatkal": "Tatkal",
+    "train_time": "Train time"
+   },
+   "hi": {
+    "flight_airline": "Airline",
+    "flight_time": "Flight ka time",
+    "hotel_rooms": "Kamre",
+    "hotel_type": "Hotel type",
+    "phone": "Phone",
+    "services": "Services",
+    "train_class": "Train class",
+    "train_tatkal": "Tatkal",
+    "train_time": "Train ka time"
+   }
+  },
+  "booking_flow:CONSENT": {
+   "en": "These details will be sent to our booking partner.",
+   "hi": "Ye details hamare booking partner ko bheji jayengi."
+  },
+  "booking_flow:DONE": {
+   "bn": "এখন এটা পরীক্ষামূলক। কিছু পাঠানো হয়নি।",
+   "en": "This is a test for now. Nothing was sent.",
+   "hi": "Abhi ye test hai. Kuch bheja nahi gaya."
+  },
+  "booking_flow:ERRORS": {
+   "bn": {
+    "age_invalid": "বয়সটা 0 থেকে 110-এর মধ্যে একটা পূর্ণ সংখ্যায় বলুন।",
+    "age_mismatch": "ট্রিপের বড়দের আর বাচ্চাদের হিসেবের সঙ্গে যে বয়সগুলো মিলছে না, সেগুলো দেখে কনফার্ম করুন।",
+    "airline_invalid": "এয়ারলাইনের নামটা শুধু অক্ষরে বলুন।",
+    "airline_name_needed": "কোন এয়ারলাইন?",
+    "airline_script": "এয়ারলাইনের নামটা ইংরেজি, হিন্দি বা বাংলায় লিখুন।",
+    "choice_invalid": "বুঝতে পারলাম না।",
+    "decide_not_allowed": "এটা আপনাকেই বলতে হবে।",
+    "name_invalid": "নামে শুধু অক্ষর থাকতে পারে, 2 থেকে 60টা।",
+    "name_script": "নামটা ইংরেজি, হিন্দি বা বাংলায় লিখুন।",
+    "no_travellers": "এই ট্রিপে কোনো যাত্রী নেই।",
+    "phone_invalid": "নম্বরটা ঠিক মনে হচ্ছে না। 6, 7, 8 বা 9 দিয়ে শুরু হওয়া 10 সংখ্যার মোবাইল নম্বর বলুন।",
+    "rooms_invalid": "রুম 1 থেকে 9টা হতে পারে।",
+    "save_failed": "অনুরোধটা সেভ করা গেল না। একটু পরে আবার চেষ্টা করুন।",
+    "services_empty": "অন্তত একটা বেছে নিন: ফ্লাইট, ট্রেন বা হোটেল।",
+    "stale": "এই প্রশ্নটা বদলে গেছে।",
+    "trip_past": "এই ট্রিপ শেষ হয়ে গেছে।"
+   },
+   "en": {
+    "age_invalid": "Please give an age as a whole number from 0 to 110.",
+    "age_mismatch": "Check and confirm ages that differ from the trip’s adult and child categories.",
+    "airline_invalid": "Please say the airline's name in letters only.",
+    "airline_name_needed": "Which airline?",
+    "airline_script": "Please write the airline's name in English or Hindi.",
+    "choice_invalid": "I didn't get that.",
+    "decide_not_allowed": "I need this one from you.",
+    "name_invalid": "A name can only have letters, 2 to 60 of them.",
+    "name_script": "Please write the name in English or Hindi.",
+    "no_travellers": "This trip has no travellers.",
+    "phone_invalid": "That number doesn't look right. Please give a 10-digit mobile number starting with 6, 7, 8 or 9.",
+    "rooms_invalid": "Rooms can be 1 to 9.",
+    "save_failed": "The request couldn't be saved. Please try again in a little while.",
+    "services_empty": "Pick at least one: flight, train or hotel.",
+    "stale": "This question has changed.",
+    "trip_past": "This trip is already over."
+   },
+   "hi": {
+    "age_invalid": "Umar 0 se 110 ke beech ek poora number boliye.",
+    "age_mismatch": "Trip ke adult aur child ages check karke confirm kijiye.",
+    "airline_invalid": "Airline ka naam sirf aksharon mein boliye.",
+    "airline_name_needed": "Kaunsi airline?",
+    "airline_script": "Airline ka naam English ya Hindi mein likhiye.",
+    "choice_invalid": "Samajh nahi aaya.",
+    "decide_not_allowed": "Ye aapko batana hoga.",
+    "name_invalid": "Naam mein sirf akshar ho sakte hain, 2 se 60 tak.",
+    "name_script": "Naam English ya Hindi mein likhiye.",
+    "no_travellers": "Is trip mein koi yatri nahi hai.",
+    "phone_invalid": "Ye number sahi nahi lagta. 10 digit ka mobile number boliye, jo 6, 7, 8 ya 9 se shuru ho.",
+    "rooms_invalid": "Kamre 1 se 9 tak ho sakte hain.",
+    "save_failed": "Request save nahi ho payi. Thodi der baad phir try kijiye.",
+    "services_empty": "Kam se kam ek chuniye: flight, train ya hotel.",
+    "stale": "Ye sawaal badal gaya hai.",
+    "trip_past": "Ye trip khatam ho chuki hai."
+   }
+  },
+  "booking_flow:LABELS": {
+   "en": {
+    "1A": "1AC",
+    "2A": "2AC",
+    "3A": "3AC",
+    "3star": "3-star",
+    "4plus": "4-star+",
+    "SL": "Sleeper",
+    "afternoon": "Afternoon",
+    "any": "You decide",
+    "budget": "Budget",
+    "cheapest": "Cheapest",
+    "evening": "Evening",
+    "flight": "Flight",
+    "hotel": "Hotel",
+    "morning": "Morning",
+    "night": "Night",
+    "no": "No",
+    "phone": "Phone",
+    "services": "Services",
+    "train": "Train",
+    "travellers": "Travellers",
+    "yes": "Yes"
+   },
+   "hi": {
+    "1A": "1AC",
+    "2A": "2AC",
+    "3A": "3AC",
+    "3star": "3-star",
+    "4plus": "4-star+",
+    "SL": "Sleeper",
+    "afternoon": "Dopahar",
+    "any": "Aap decide karo",
+    "budget": "Budget",
+    "cheapest": "Jo sasta mile",
+    "evening": "Shaam",
+    "flight": "Flight",
+    "hotel": "Hotel",
+    "morning": "Subah",
+    "night": "Raat",
+    "no": "Nahi",
+    "phone": "Phone",
+    "services": "Services",
+    "train": "Train",
+    "travellers": "Travellers",
+    "yes": "Haan"
+   }
+  },
+  "booking_flow:NOTIFY_LINES": {
+   "en": {
+    "failed": "Sending it to the partner failed. We will try again.",
+    "sending": "Sending it to the partner…",
+    "sent": "Sent to the partner; they will contact you within {hours} hours."
+   },
+   "hi": {
+    "failed": "Partner ko bhejna nahi ho paya. Hum dobara koshish karenge.",
+    "sending": "Partner ko bhej rahe hain…",
+    "sent": "Partner ko bhej di gayi hai, wo {hours} ghante mein sampark karenge."
+   }
+  },
+  "booking_flow:NOW_LABELS": {
+   "en": {
+    "age": "{who}'s age",
+    "change": "what to change",
+    "flight_airline": "airline",
+    "flight_time": "flight time",
+    "hotel_rooms": "rooms",
+    "hotel_type": "hotel type",
+    "name": "{who}'s name",
+    "phone": "phone number",
+    "phone_ok": "phone number check",
+    "prefix": "Now",
+    "review": "check everything",
+    "services": "what to book",
+    "train_class": "train class",
+    "train_tatkal": "Tatkal",
+    "train_time": "train time"
+   },
+   "hi": {
+    "age": "{who} ki umar",
+    "change": "kya badalna hai",
+    "flight_airline": "airline",
+    "flight_time": "flight ka time",
+    "hotel_rooms": "kamre",
+    "hotel_type": "hotel ka type",
+    "name": "{who} ka naam",
+    "phone": "phone number",
+    "phone_ok": "phone number check",
+    "prefix": "Ab",
+    "review": "sab check karein",
+    "services": "kya book karna hai",
+    "train_class": "train ki class",
+    "train_tatkal": "Tatkal",
+    "train_time": "train ka time"
+   }
+  },
+  "booking_flow:OFFER": {
+   "en": "Want to book a train, flight or hotel?",
+   "hi": "Train, flight ya hotel book karwana hai?"
+  },
+  "booking_flow:PROMPTS": {
+   "bn": {
+    "age": "{name}-এর বয়স কত?",
+    "age_adult_check": "{name}-এর বয়স {age}? এটা বড়দের জায়গা। ঠিক আছে?",
+    "age_child_check": "{name}-এর বয়স {age}? এটা বাচ্চার জায়গা। ঠিক আছে?",
+    "change": "কী বদলাতে হবে? ফ্লাইট, ট্রেন, হোটেল, যাত্রী নাকি ফোন?",
+    "flight_airline": "কোনো নির্দিষ্ট এয়ারলাইন, নাকি যেটা সবচেয়ে সস্তা?",
+    "flight_time": "ফ্লাইট কখন চাই? সকাল, দুপুর, সন্ধ্যা নাকি রাত?",
+    "hotel_rooms": "কয়টা রুম লাগবে? 1 থেকে 9।",
+    "hotel_type": "কেমন হোটেল চাই? বাজেট, 3-star নাকি 4-star বা তার উপরে?",
+    "name_adult": "যাত্রী {n}-এর নাম?",
+    "name_child": "বাচ্চা {n}-এর নাম?",
+    "phone": "একটা মোবাইল নম্বর বলুন, 10 সংখ্যার।",
+    "phone_ok": "নম্বর: {digits}। ঠিক আছে?",
+    "review": "ঠিক আছে?",
+    "review_screen": "সব তথ্য দেখে নিন।",
+    "services": "ট্রেন, ফ্লাইট নাকি হোটেল বুক করবেন? এক বা একাধিক বেছে নিন।",
+    "train_class": "ট্রেনে কোন ক্লাস? স্লিপার, 3AC, 2AC নাকি 1AC?",
+    "train_tatkal": "তৎকাল চলবে?",
+    "train_time": "ট্রেন কখন চাই? সকাল, দুপুর, সন্ধ্যা নাকি রাত?",
+    "travellers_intro": "এবার যাত্রীদের নাম আর বয়স।"
+   },
+   "en": {
+    "age": "How old is {name}?",
+    "age_adult_check": "{name} is {age}? This is an adult's place. Is that right?",
+    "age_child_check": "{name} is {age}? This is a child's place. Is that right?",
+    "change": "What should I change? Flight, train, hotel, travellers or phone?",
+    "flight_airline": "Any particular airline, or the cheapest?",
+    "flight_time": "What time for the flight? Morning, afternoon, evening or night?",
+    "hotel_rooms": "How many rooms? 1 to 9.",
+    "hotel_type": "What kind of hotel? Budget, 3-star or 4-star and above?",
+    "name_adult": "Traveller {n}'s name?",
+    "name_child": "Child {n}'s name?",
+    "phone": "Please give one mobile number, 10 digits.",
+    "phone_ok": "Number: {digits}. Is that right?",
+    "review": "Is that right?",
+    "review_screen": "Please check the details.",
+    "services": "Flight, train or hotel? Pick one or more.",
+    "train_class": "Which train class? Sleeper, 3AC, 2AC or 1AC?",
+    "train_tatkal": "Is Tatkal okay?",
+    "train_time": "What time for the train? Morning, afternoon, evening or night?",
+    "travellers_intro": "Now the travellers' names and ages."
+   },
+   "hi": {
+    "age": "{name} ki umar?",
+    "age_adult_check": "{name} ki umar {age}? Ye bade yatri ki jagah hai. Sahi hai?",
+    "age_child_check": "{name} ki umar {age}? Ye bachche ki jagah hai. Sahi hai?",
+    "change": "Kya badalna hai? Flight, train, hotel, travellers ya phone?",
+    "flight_airline": "Koi khaas airline, ya jo sasta mile?",
+    "flight_time": "Flight kis time chahiye? Subah, dopahar, shaam ya raat?",
+    "hotel_rooms": "Kitne kamre chahiye? 1 se 9.",
+    "hotel_type": "Hotel kaisa chahiye? Budget, 3-star ya 4-star se upar?",
+    "name_adult": "Yatri {n} ka naam?",
+    "name_child": "Bachche {n} ka naam?",
+    "phone": "Ek mobile number boliye, 10 digit ka.",
+    "phone_ok": "Number: {digits}. Sahi hai?",
+    "review": "Sahi hai?",
+    "review_screen": "Sab details check kijiye.",
+    "services": "Train, flight ya hotel book karwana hai? Ek ya zyada chuniye.",
+    "train_class": "Train mein kaunsi class? Sleeper, 3AC, 2AC ya 1AC?",
+    "train_tatkal": "Tatkal chalega?",
+    "train_time": "Train kis time chahiye? Subah, dopahar, shaam ya raat?",
+    "travellers_intro": "Ab yatriyon ke naam aur umar."
+   }
+  },
+  "booking_flow:SAVED": {
+   "bn": "আপনার অনুরোধ সেভ হয়েছে: {no}। এখন এটা পরীক্ষামূলক, পার্টনারের কাছে পাঠানো হয়নি।",
+   "en": "Your request is saved: {no}. This is a test for now; it was not sent to the partner.",
+   "hi": "Aapki request save ho gayi hai: {no}. Abhi ye test hai, partner ko nahi bheji gayi."
+  },
+  "booking_flow:SENDING": {
+   "bn": "আপনার অনুরোধ সেভ হয়েছে: {no}। পার্টনারের কাছে পাঠাচ্ছি।",
+   "en": "Your request is saved: {no}. We are sending it to the partner.",
+   "hi": "Aapki request save ho gayi hai: {no}. Partner ko bhej rahe hain."
+  },
+  "booking_flow:SEND_FAILED": {
+   "bn": "অনুরোধ সেভ হয়েছে ({no}), কিন্তু পার্টনারের কাছে পাঠানো যায়নি। আমরা আবার চেষ্টা করব।",
+   "en": "Your request is saved ({no}), but sending it to the partner failed. We will try again.",
+   "hi": "Request save hai ({no}), par partner ko bhejna nahi ho paya. Hum dobara koshish karenge."
+  },
+  "booking_flow:SENT": {
+   "bn": "আপনার অনুরোধ সেভ হয়েছে: {no}। পার্টনারের কাছে পাঠানো হয়েছে, ওঁরা {hours} ঘণ্টার মধ্যে যোগাযোগ করবেন।",
+   "en": "Your request is saved: {no}. It has been sent to the partner; they will contact you within {hours} hours.",
+   "hi": "Aapki request save ho gayi hai: {no}. Partner ko bhej di gayi hai, wo {hours} ghante mein sampark karenge."
+  },
+  "booking_flow:STATUS_LABELS": {
+   "en": {
+    "booked": "Booked",
+    "cancelled": "Cancelled",
+    "contacted": "Partner contacted you",
+    "new": "Saved"
+   },
+   "hi": {
+    "booked": "Booking ho gayi",
+    "cancelled": "Cancel",
+    "contacted": "Partner ne sampark kiya",
+    "new": "Save ho gayi"
+   }
+  },
+  "booking_flow:TEST_NOTE": {
+   "en": "Test version: nothing will be sent",
+   "hi": "Test version: kuch bheja nahi jayega"
+  },
+  "booking_flow:_SPOKEN": {
+   "bn": {
+    "1A": "1AC",
+    "2A": "2AC",
+    "3A": "3AC",
+    "3star": "3-star",
+    "4plus": "4-star বা তার উপরে",
+    "SL": "স্লিপার",
+    "afternoon": "দুপুর",
+    "any": "যেটা পাওয়া যায়",
+    "budget": "বাজেট",
+    "cheapest": "সবচেয়ে সস্তা",
+    "consent": "তথ্য আমাদের বুকিং পার্টনারের কাছে যাবে।",
+    "evening": "সন্ধ্যা",
+    "morning": "সকাল",
+    "night": "রাত",
+    "room": "রুম",
+    "rooms": "রুম",
+    "tatkal_no": "তৎকাল নয়",
+    "tatkal_yes": "তৎকাল চলবে",
+    "traveller": "জন যাত্রী",
+    "travellers": "জন যাত্রী"
+   },
+   "en": {
+    "1A": "1AC",
+    "2A": "2AC",
+    "3A": "3AC",
+    "3star": "3-star",
+    "4plus": "4-star or above",
+    "SL": "sleeper",
+    "afternoon": "afternoon",
+    "any": "any",
+    "budget": "budget",
+    "cheapest": "cheapest",
+    "consent": "Details go to our booking partner.",
+    "evening": "evening",
+    "morning": "morning",
+    "night": "night",
+    "room": "room",
+    "rooms": "rooms",
+    "tatkal_no": "no Tatkal",
+    "tatkal_yes": "Tatkal okay",
+    "traveller": "traveller",
+    "travellers": "travellers"
+   },
+   "hi": {
+    "1A": "1AC",
+    "2A": "2AC",
+    "3A": "3AC",
+    "3star": "3-star",
+    "4plus": "4-star ya upar",
+    "SL": "sleeper",
+    "afternoon": "dopahar",
+    "any": "jo mile",
+    "budget": "budget",
+    "cheapest": "sasti",
+    "consent": "Details booking partner ko bheji jayengi.",
+    "evening": "shaam",
+    "morning": "subah",
+    "night": "raat",
+    "room": "kamra",
+    "rooms": "kamre",
+    "tatkal_no": "Tatkal nahi",
+    "tatkal_yes": "Tatkal chalega",
+    "traveller": "yatri",
+    "travellers": "yatri"
+   }
+  },
+  "guide_places:_FACTS": {
+   "en": [
+    "{n}, {d} away",
+    {
+     "False": "closed now",
+     "None": "hours not available",
+     "True": "open now"
+    },
+    "; ",
+    ".",
+    "Another option: "
+   ],
+   "hi": [
+    "{n}, {d} दूर",
+    {
+     "False": "अभी बंद है",
+     "None": "खुलने का समय उपलब्ध नहीं है",
+     "True": "अभी खुला है"
+    },
+    "; ",
+    "।",
+    "दूसरा विकल्प: "
+   ]
+  },
+  "guide_places:_SHOP_NOTE": {
+   "en": " (medical shop)",
+   "hi": " (मेडिकल शॉप)"
+  },
+  "livekit_voice.acks:DEFAULT_LINES/backend_failed": {
+   "bn": [
+    "bn-IN",
+    "দুঃখিত, এখন উত্তর পাওয়া যাচ্ছে না। একটু পরে আবার চেষ্টা করুন।"
+   ],
+   "en": [
+    "en-IN",
+    "Sorry, there's no answer right now. Please try again in a moment."
+   ],
+   "hi": [
+    "hi-IN",
+    "Maaf kijiye, abhi jawab nahi mil raha. Thodi der mein phir koshish kijiye."
+   ]
+  },
+  "livekit_voice.acks:DEFAULT_LINES/stt_failed": {
+   "bn": [
+    "bn-IN",
+    "দুঃখিত, কথাটা পরিষ্কার শোনা যায়নি। আরেকবার বলুন।"
+   ],
+   "en": [
+    "en-IN",
+    "Sorry, that didn't come through clearly. Please say it again."
+   ],
+   "hi": [
+    "hi-IN",
+    "Maaf kijiye, aawaz saaf nahi aayi. Ek baar phir boliye."
+   ]
+  },
+  "livekit_voice.acks:DEFAULT_LINES/stt_limit": {
+   "bn": [
+    "bn-IN",
+    "এই সেশনের সীমা পূর্ণ হয়েছে, তাই মাইক বন্ধ হচ্ছে। একটু পরে আবার শুরু করুন।"
+   ],
+   "en": [
+    "en-IN",
+    "This voice session has reached its limit, so the mic is turning off. Please start again later."
+   ],
+   "hi": [
+    "hi-IN",
+    "Is session ki seema poori ho gayi, mic band ho raha hai. Thodi der baad phir shuru kijiye."
+   ]
+  },
+  "livekit_voice.acks:DEFAULT_TEXTS": {
+   "bn": [
+    "bn-IN",
+    "এক সেকেন্ড।"
+   ],
+   "en": [
+    "en-IN",
+    "One moment."
+   ],
+   "hi": [
+    "hi-IN",
+    "Ek second."
+   ]
+  },
+  "tour_guide_service:VOICE_DECLINE": {
+   "bn": "আমি শুধু আপনার ট্রিপের ব্যাপারে সাহায্য করতে পারি।",
+   "en": "I can only help with your trip.",
+   "hi": "Main sirf aapki trip mein madad kar sakta hoon."
+  },
+  "tour_guide_service:VOICE_LANG_RULE": {
+   "bn": "Reply in natural, simple spoken Bengali written in Bangla script.",
+   "en": "Reply in simple English.",
+   "hi": "Reply in natural Hinglish written in Roman script (Hindi words in English letters)."
+  },
+  "tour_guide_service:VOICE_NOTE": {
+   "bn": "Details may vary.",
+   "en": "Details may vary.",
+   "hi": "Details may vary."
+  },
+  "tour_guide_service:VOICE_NO_FACTS": {
+   "bn": "এখন নির্ভরযোগ্য তথ্য পাওয়া যাচ্ছে না।",
+   "en": "I couldn't find reliable info right now.",
+   "hi": "Abhi pakki jaankari nahi mil rahi."
+  },
+  "voice.agent:ACK_REPLY": {
+   "bn": "ঠিক আছে।",
+   "en": "Okay.",
+   "hi": "Theek hai."
+  },
+  "voice.agent:ANSWER_FAILED": {
+   "bn": "এখন উত্তর পাওয়া গেল না, একটু পরে আবার জিজ্ঞেস করুন।",
+   "en": "I couldn't get an answer right now, please ask again in a moment.",
+   "hi": "Abhi jawab nahi mil paaya, thodi der mein phir poochhiye."
+  },
+  "voice.agent:CANCELLED_REPLY": {
+   "bn": "ঠিক আছে, ট্রিপ বানানো হলো না। কিছু সেভ হয়নি।",
+   "en": "Okay, no trip was created. Nothing was saved.",
+   "hi": "Theek hai, trip nahi banayi. Kuch save nahi hua."
+  },
+  "voice.agent:CONFIRMED_REPLY": {
+   "bn": "আপনার ট্রিপ বানাচ্ছি।",
+   "en": "Creating your trip.",
+   "hi": "Trip bana raha hoon."
+  },
+  "voice.agent:DATE_AGAIN": {
+   "bn": "ঠিক আছে, কোন তারিখ থেকে কোন তারিখ পর্যন্ত?",
+   "en": "Okay, from which date to which date?",
+   "hi": "Theek hai, kab se kab tak jaana hai?"
+  },
+  "voice.agent:DAYS_LENGTH": {
+   "bn": ", {n} দিন",
+   "en": ", {n} days",
+   "hi": ", {n} din"
+  },
+  "voice.agent:DECLINE_REPLY": {
+   "bn": "আমি শুধু আপনার ট্রিপের ব্যাপারে সাহায্য করতে পারি।",
+   "en": "I can only help with your trip.",
+   "hi": "Main sirf aapki trip mein madad kar sakta hoon."
+  },
+  "voice.agent:DELETE_REPLY": {
+   "bn": "ট্রিপ মুছতে হলে ডিলিট বোতামটা নিজে সাবধানে চাপুন।",
+   "en": "To delete a trip, please tap the delete button yourself, carefully.",
+   "hi": "Trip delete karne ke liye button khud dabaiye, dhyan se."
+  },
+  "voice.agent:EDIT_UNSUPPORTED_REPLY": {
+   "bn": "ভয়েস দিয়ে এখনো তৈরি ট্রিপ বদলানো যায় না। ট্রিপ স্ক্রিনে Swap বা Optimize Day দিয়ে বদলাতে পারেন, ম্যাপ থেকে Add to Itinerary দিয়ে জায়গা যোগ করতে পারেন, নয়তো আমি নতুন ট্রিপ বানাতে পারি।",
+   "en": "I can't change an existing trip by voice yet. You can edit it on the trip screen with Swap or Optimize Day, add a place from the map with Add to Itinerary, or I can plan a new trip.",
+   "hi": "Voice se trip ke andar badlav abhi nahi ho paata. Trip screen par Swap ya Optimize Day button se badal sakte hain, map se jagah Add to Itinerary kar sakte hain, ya main nayi trip bana sakta hoon."
+  },
+  "voice.agent:FALLBACK_BY_LANG": {
+   "bn": "দুঃখিত, বুঝতে পারলাম না। আবার বলুন।",
+   "en": "Sorry, I didn't get that. Please say it again."
+  },
+  "voice.agent:NOTHING_CHANGED": {
+   "bn": "ঠিক আছে, কিছু বদলানো হয়নি।",
+   "en": "Okay, nothing changed.",
+   "hi": "Theek hai, kuch nahi badla."
+  },
+  "voice.agent:NOTHING_TO_CONFIRM": {
+   "bn": "এখন কনফার্ম করার মতো কিছু নেই।",
+   "en": "There's nothing to confirm right now.",
+   "hi": "Abhi confirm karne ke liye kuch nahi hai."
+  },
+  "voice.agent:OK_NO_REPLY": {
+   "bn": "ঠিক আছে।",
+   "en": "Okay.",
+   "hi": "Theek hai."
+  },
+  "voice.agent:ORIGIN_SKIPPED": {
+   "bn": "ঠিক আছে, কোথা থেকে যাচ্ছেন সেটা ছাড়াই।",
+   "en": "Okay, without a starting city.",
+   "hi": "Theek hai, starting city ke bina."
+  },
+  "voice.agent:PLAN_ACCEPTED": {
+   "bn": "ঠিক আছে, যাচাই করা প্ল্যান দিয়েই বানাচ্ছি।",
+   "en": "Okay, we'll start from the checked plan.",
+   "hi": "Theek hai, checked plan se banate hain."
+  },
+  "voice.agent:PLAN_DECLINED": {
+   "bn": "ঠিক আছে।",
+   "en": "Okay.",
+   "hi": "Theek hai."
+  },
+  "voice.agent:PLAN_OFFER": {
+   "bn": "{name}-এর একটা যাচাই করা প্ল্যান আছে। ওটা দিয়ে শুরু করব?",
+   "en": "There's a checked plan for {name}. Shall we start with it?",
+   "hi": "{name} ka ek checked plan hai. Isse shuru karein?"
+  },
+  "voice.agent:READY_REPLY": {
+   "bn": "সব তথ্য রিভিউ পেজে আছে। দেখে নিয়ে Proceed চাপুন, অথবা হ্যাঁ বলুন।",
+   "en": "All details are on the review page. Check them and tap Proceed, or say yes.",
+   "hi": "Sab details review page par hain. Check karke Proceed dabaiye, ya haan boliye."
+  },
+  "voice.agent:REPLACED_NOTE": {
+   "bn": "আগের ট্রিপের খসড়াটা বাদ দিলাম।",
+   "en": "I dropped the previous trip draft.",
+   "hi": "Pichli trip ka draft hata diya."
+  },
+  "voice.agent:TRY_LATER_REPLY": {
+   "bn": "এখন উত্তর দিতে পারছি না, একটু পরে আবার চেষ্টা করুন।",
+   "en": "I can't answer right now, please try again in a little while.",
+   "hi": "Abhi jawab nahi de paa raha, thodi der baad phir try karein."
+  },
+  "voice.agent:UNCLEAR_REPLY": {
+   "bn": "বুঝতে পারলাম না, আবার বলুন।",
+   "en": "Samajh nahi aaya, phir se boliye.",
+   "hi": "Samajh nahi aaya, phir se boliye."
+  },
+  "voice.booking_voice:AGE_GUESS": {
+   "bn": "বয়স {age}? ঠিক আছে?",
+   "en": "Is the age {age}? Is that right?",
+   "hi": "Umar {age} hai? Sahi hai?"
+  },
+  "voice.booking_voice:AIRLINE_ASK": {
+   "bn": "{name} এয়ারলাইন? ঠিক আছে?",
+   "en": "{name} airline? Is that right?",
+   "hi": "{name} airline? Sahi hai?"
+  },
+  "voice.booking_voice:DECIDE_OFFER": {
+   "bn": "তাহলে কি 'আপনিই ঠিক করুন' ধরে নেব?",
+   "en": "Shall I take it as 'you decide'?",
+   "hi": "Kya main 'aap decide karo' maan loon?"
+  },
+  "voice.booking_voice:NAME_UNCLEAR": {
+   "bn": "নামটা বুঝতে পারলাম না। আবার বলুন, অথবা স্ক্রিনে টাইপ করে দিন।",
+   "en": "I didn't get the name. Please say it again, or type it on the screen.",
+   "hi": "Naam samajh nahi aaya. Dobara boliye, ya screen par type kar dijiye."
+  },
+  "voice.booking_voice:NO_TRIP": {
+   "bn": "আগে একটা ট্রিপ খুলুন।",
+   "en": "Please open a trip first.",
+   "hi": "Pehle trip kholiye."
+  },
+  "voice.booking_voice:RESUMED": {
+   "bn": "বুকিং আগের জায়গা থেকে:",
+   "en": "Continuing the booking:",
+   "hi": "Booking wahin se:"
+  },
+  "voice.booking_voice:SAY_NAME": {
+   "bn": "সঠিক নামটা বলুন।",
+   "en": "Please say the correct name.",
+   "hi": "Sahi naam boliye."
+  },
+  "voice.booking_voice:SCREEN_HINT": {
+   "bn": "স্ক্রিনের বোতামও চাপতে পারেন।",
+   "en": "You can also tap a button on the screen.",
+   "hi": "Aap screen par button bhi dabaa sakte hain."
+  },
+  "voice.booking_voice:TYPE_HINT": {
+   "bn": "স্ক্রিনে টাইপও করতে পারেন।",
+   "en": "You can also type it on the screen.",
+   "hi": "Aap screen par type bhi kar sakte hain."
+  },
+  "voice.booking_voice:TYPE_ONLY": {
+   "bn": "স্ক্রিনে টাইপ করে দিন।",
+   "en": "Please type it on the screen.",
+   "hi": "Screen par type kar dijiye."
+  },
+  "voice.booking_voice:UNCLEAR": {
+   "bn": "বুঝতে পারলাম না।",
+   "en": "I didn't get that.",
+   "hi": "Samajh nahi aaya."
+  },
+  "voice.draft:AREA_GIVE_UP": {
+   "bn": "{name}-ও খুঁজে পেলাম না, এলাকা ছাড়াই এগোচ্ছি।",
+   "en": "I couldn't find {name} either, so we'll go on without an area.",
+   "hi": "{name} bhi nahi mila, area ke bina aage badhte hain."
+  },
+  "voice.draft:AREA_RETRY": {
+   "bn": "{city}-এর কাছে {name} খুঁজে পেলাম না। এলাকার নামটা আবার বলবেন, নাকি স্কিপ করবেন?",
+   "en": "I couldn't find {name} near {city}. Say the area again, or say skip?",
+   "hi": "{name} {city} ke paas nahi mila, area ka naam phir se bolenge ya skip karein?"
+  },
+  "voice.draft:NEAR_AREA": {
+   "bn": ", {area}-এর কাছে",
+   "en": ", near {area}",
+   "hi": ", {area} ke paas"
+  },
+  "voice.draft:ORIGIN_CHECK": {
+   "bn": "{name} থেকে যাচ্ছেন? ঠিক আছে?",
+   "en": "Starting from {name}? Is that right?",
+   "hi": "{name} se? Sahi hai?"
+  },
+  "voice.draft:ORIGIN_GIVE_UP": {
+   "bn": "{name}-ও খুঁজে পেলাম না, কোথা থেকে যাচ্ছেন সেটা ছাড়াই এগোচ্ছি।",
+   "en": "I couldn't find {name} either, so we'll go on without a starting city.",
+   "hi": "{name} bhi nahi mila, starting city ke bina aage badhte hain."
+  },
+  "voice.draft:ORIGIN_RETRY": {
+   "bn": "{name} খুঁজে পেলাম না। আবার বলবেন, নাকি স্কিপ করবেন?",
+   "en": "I couldn't find {name}. Say it again, or say skip?",
+   "hi": "{name} nahi mila, phir se bolenge ya skip karein?"
+  },
+  "voice.draft:ORIGIN_SAME": {
+   "bn": "{name} থেকে {name}-এই যাচ্ছেন? ঠিক আছে?",
+   "en": "Starting from {name} and going to {name}? Is that right?",
+   "hi": "{name} se {name} hi jaana hai? Sahi hai?"
+  },
+  "voice.draft:OWN_PURPOSE": {
+   "bn": "আপনার {text}-এর জন্য",
+   "en": "for your {text}",
+   "hi": "{text} ke liye"
+  },
+  "voice.draft:PROBLEMS/adults_min": {
+   "bn": "অন্তত একজন প্রাপ্তবয়স্ক থাকতে হবে।",
+   "en": "At least one adult must travel.",
+   "hi": "Kam se kam ek bada hona chahiye."
+  },
+  "voice.draft:PROBLEMS/budget_min": {
+   "bn": "বাজেট অন্তত ₹{n:,} হতে হবে।",
+   "en": "The budget must be at least ₹{n:,}.",
+   "hi": "Budget kam se kam {n} rupaye hona chahiye."
+  },
+  "voice.draft:PROBLEMS/budget_unclear": {
+   "bn": "বাজেটটা বুঝতে পারলাম না।",
+   "en": "I didn't get the budget.",
+   "hi": "Budget samajh nahi aaya."
+  },
+  "voice.draft:PROBLEMS/children_unclear": {
+   "bn": "বাচ্চাদের সংখ্যাটা বুঝতে পারলাম না।",
+   "en": "I didn't get the number of children.",
+   "hi": "Bachchon ki ginti samajh nahi aayi."
+  },
+  "voice.draft:PROBLEMS/date_unclear": {
+   "bn": "তারিখটা বুঝতে পারলাম না।",
+   "en": "I didn't get the date.",
+   "hi": "Tareekh samajh nahi aayi."
+  },
+  "voice.draft:PROBLEMS/days_range": {
+   "bn": "ট্রিপ 1 থেকে 30 দিনের হতে পারে।",
+   "en": "A trip can be 1 to 30 days.",
+   "hi": "Trip 1 se 30 din ki ho sakti hai."
+  },
+  "voice.draft:PROBLEMS/end_before_start": {
+   "bn": "ফেরার তারিখটা যাওয়ার তারিখের আগে পড়ছে।",
+   "en": "The end date is before the start date.",
+   "hi": "Wapsi ki tareekh jaane se pehle hai."
+  },
+  "voice.draft:PROBLEMS/past_date": {
+   "bn": "এই তারিখটা পেরিয়ে গেছে। সামনের কোনো তারিখ বলুন।",
+   "en": "That date has passed. Please say a future date.",
+   "hi": "Yeh tareekh beet chuki hai, aage ki tareekh boliye."
+  },
+  "voice.draft:PROBLEMS/place_not_found": {
+   "bn": "ভারতে {name} খুঁজে পেলাম না। কোন জায়গা?",
+   "en": "I couldn't find {name} in India. Which place?",
+   "hi": "{name} nahi mila, India mein kaunsi jagah?"
+  },
+  "voice.draft:PROBLEMS/start_first": {
+   "bn": "আগে যাওয়ার তারিখটা বলুন।",
+   "en": "Please tell me the start date first.",
+   "hi": "Pehle jaane ki tareekh boliye."
+  },
+  "voice.draft:PROBLEMS/too_far_ahead": {
+   "bn": "এক বছরের বেশি পরের ট্রিপ এখন বানানো যাবে না।",
+   "en": "Trips can start at most a year ahead.",
+   "hi": "Ek saal se aage ki trip abhi nahi ban sakti."
+  },
+  "voice.draft:PROBLEMS/too_long": {
+   "bn": "ট্রিপ সর্বোচ্চ 30 দিনের হতে পারে।",
+   "en": "A trip can be at most 30 days.",
+   "hi": "Trip zyada se zyada 30 din ki ho sakti hai."
+  },
+  "voice.draft:PROBLEMS/too_many": {
+   "bn": "একটা ট্রিপে সর্বোচ্চ {n} জন যেতে পারেন।",
+   "en": "A trip can have at most {n} travelers.",
+   "hi": "Ek trip mein zyada se zyada {n} log ho sakte hain."
+  },
+  "voice.draft:PURPOSE_SKIPPED": {
+   "bn": "",
+   "en": "",
+   "hi": ""
+  },
+  "voice.draft:PURPOSE_WORDS/business": {
+   "bn": "কাজের জন্য",
+   "en": "for work",
+   "hi": "kaam ke liye"
+  },
+  "voice.draft:PURPOSE_WORDS/event": {
+   "bn": "ইভেন্টের জন্য",
+   "en": "for an event",
+   "hi": "event ke liye"
+  },
+  "voice.draft:PURPOSE_WORDS/leisure": {
+   "bn": "বেড়ানোর জন্য",
+   "en": "for a holiday",
+   "hi": "ghoomne ke liye"
+  },
+  "voice.draft:PURPOSE_WORDS/other": {
+   "bn": "আপনার বলা কারণে",
+   "en": "for the reason you gave",
+   "hi": "aapke bataye kaam ke liye"
+  },
+  "voice.draft:PURPOSE_WORDS/pilgrimage": {
+   "bn": "তীর্থের জন্য",
+   "en": "for a pilgrimage",
+   "hi": "teerth ke liye"
+  },
+  "voice.draft:QUESTIONS/adults": {
+   "bn": "কতজন প্রাপ্তবয়স্ক যাচ্ছেন?",
+   "en": "How many adults are going?",
+   "hi": "Kitne bade log jaa rahe hain?"
+  },
+  "voice.draft:QUESTIONS/base_area": {
+   "bn": "কোন এলাকায় বেশি থাকবেন বা কাজ করবেন? যেমন Electronic City।",
+   "en": "Which area will you mostly be in? For example Electronic City.",
+   "hi": "Kis area mein zyada rehna ya kaam hai? Jaise Electronic City."
+  },
+  "voice.draft:QUESTIONS/budget_inr": {
+   "bn": "মোট বাজেট কত?",
+   "en": "What's the total budget?",
+   "hi": "Kul budget kitna hai?"
+  },
+  "voice.draft:QUESTIONS/children": {
+   "bn": "সঙ্গে কোনো বাচ্চা আছে?",
+   "en": "Any children coming along?",
+   "hi": "Koi bachcha bhi saath hai?"
+  },
+  "voice.draft:QUESTIONS/destination": {
+   "bn": "কোথায় যেতে চান?",
+   "en": "Where do you want to go?",
+   "hi": "Kahan jaana hai?"
+  },
+  "voice.draft:QUESTIONS/end_date": {
+   "bn": "কোন তারিখ পর্যন্ত ট্রিপ?",
+   "en": "Until which date?",
+   "hi": "Kab tak ki trip hai?"
+  },
+  "voice.draft:QUESTIONS/origin_city": {
+   "bn": "কোথা থেকে যাবেন?",
+   "en": "Where are you starting from?",
+   "hi": "Kahan se jaana hai?"
+  },
+  "voice.draft:QUESTIONS/purpose": {
+   "bn": "কী কাজে যাচ্ছেন? বেড়াতে, অফিসের কাজে বা বিজনেসে, হ্যাকাথনের মতো কোনো ইভেন্টে, তীর্থে, নাকি অন্য কিছু?",
+   "en": "What's the trip for? A holiday, work or business, an event like a hackathon, a pilgrimage, or something else?",
+   "hi": "Kis kaam se ja rahe hain? Ghoomna, kaam ya business, event ya hackathon, teerth, ya kuch aur?"
+  },
+  "voice.draft:QUESTIONS/start_date": {
+   "bn": "কোন তারিখ থেকে কোন তারিখ পর্যন্ত যাবেন?",
+   "en": "From which date to which date?",
+   "hi": "Kab se kab tak jaana hai?"
+  },
+  "voice.draft:READBACK": {
+   "bn": "{start} থেকে {end}, {nights}{why}। ঠিক আছে?",
+   "en": "{start} to {end}, {nights}{why}. Is that right?",
+   "hi": "{start} se {end}, {nights}{why}. Sahi hai?"
+  },
+  "voice.draft:READBACK_FROM": {
+   "bn": "{frm} থেকে {to}, {start} থেকে {end}, {nights}, {who}{why}। ঠিক আছে?",
+   "en": "{frm} to {to}, {start} to {end}, {nights}, {who}{why}. Is that right?",
+   "hi": "{frm} se {to}, {start} se {end}, {nights}, {who}{why}. Sahi hai?"
+  },
+  "voice.draft:SUMMARY": {
+   "bn": "{dest}{origin}, {start} থেকে {end}, {who}, বাজেট ₹{budget:,}। Confirm চাপলে রিভিউ পেজের তথ্য সেভ হবে। ভয়েস দিয়ে ট্রিপ আর ফেরানো যাবে না।",
+   "en": "{dest}{origin}, {start} to {end}, {who}, budget ₹{budget:,}. Confirm saves what's on the review page. A trip can't be undone by voice.",
+   "hi": "{dest}{origin}, {start} se {end}, {who}, budget ₹{budget:,}. Confirm review page ki details save karega. Trip voice se undo nahi hogi."
+  },
+  "voice.languages:AND_WORD": {
+   "bn": " আর ",
+   "en": " and ",
+   "hi": " aur "
+  },
+  "voice.languages:LANGUAGES": {
+   "bn": "<Language>",
+   "en": "<Language>",
+   "hi": "<Language>"
+  },
+  "voice.languages:OR_WORD": {
+   "bn": " নাকি ",
+   "en": " or ",
+   "hi": " ya "
+  },
+  "voice.languages:_RULE_OVERRIDE": {
+   "bn": "- Always reply in Bengali, whatever language the user speaks; use Bangla script."
+  },
+  "voice.pages:CONFIRM/expenses": {
+   "bn": "আপনার খরচের হিসাব খুলে দিলাম।",
+   "en": "Opened your expenses.",
+   "hi": "Kharche khol diye."
+  },
+  "voice.pages:CONFIRM/explore": {
+   "bn": "এক্সপ্লোর খুলে দিলাম।",
+   "en": "Opened explore.",
+   "hi": "Explore khol diya."
+  },
+  "voice.pages:CONFIRM/food": {
+   "bn": "খাবারের জায়গাগুলো খুলে দিলাম।",
+   "en": "Opened food places.",
+   "hi": "Khane ki jagah khol di."
+  },
+  "voice.pages:CONFIRM/guide": {
+   "bn": "ট্যুর গাইড খুলে দিলাম।",
+   "en": "Opened the tour guide.",
+   "hi": "Tour guide khol diya."
+  },
+  "voice.pages:CONFIRM/home": {
+   "bn": "হোম খুলে দিলাম।",
+   "en": "Opened home.",
+   "hi": "Home khol diya."
+  },
+  "voice.pages:CONFIRM/itinerary": {
+   "bn": "আপনার ইটিনেরারি খুলে দিলাম।",
+   "en": "Opened your itinerary.",
+   "hi": "Aapka itinerary khol diya."
+  },
+  "voice.pages:CONFIRM/itinerary_day": {
+   "bn": "{n} নম্বর দিন খুলে দিলাম।",
+   "en": "Opened day {n}.",
+   "hi": "Day {n} khol diya."
+  },
+  "voice.pages:CONFIRM/map": {
+   "bn": "ম্যাপ খুলে দিলাম।",
+   "en": "Opened the map.",
+   "hi": "Map khol diya."
+  },
+  "voice.pages:CONFIRM/more": {
+   "bn": "সেটিংস খুলে দিলাম।",
+   "en": "Opened more options.",
+   "hi": "Settings khol di."
+  },
+  "voice.pages:CONFIRM/my_trips": {
+   "bn": "আপনার ট্রিপগুলো খুলে দিলাম।",
+   "en": "Opened your trips.",
+   "hi": "Aapki trips khol di."
+  },
+  "voice.pages:CONFIRM/plan_trip": {
+   "bn": "নতুন ট্রিপের পেজ খুলে দিলাম।",
+   "en": "Opened a new trip.",
+   "hi": "Nayi trip ka page khol diya."
+  },
+  "voice.pages:CONFIRM/rides": {
+   "bn": "রাইডস খুলে দিলাম।",
+   "en": "Opened rides.",
+   "hi": "Rides khol diya."
+  },
+  "voice.pages:CONFIRM/saved_places": {
+   "bn": "আপনার সেভ করা জায়গাগুলো খুলে দিলাম।",
+   "en": "Opened your saved places.",
+   "hi": "Saved places khol diye."
+  },
+  "voice.pages:CONFIRM/trip": {
+   "bn": "আপনার ট্রিপ খুলে দিলাম।",
+   "en": "Opened your trip.",
+   "hi": "Aapki trip khol di."
+  },
+  "voice.pages:NO_TRIP_REPLY": {
+   "bn": "এখন কোনো ট্রিপ খোলা নেই, আপনার ট্রিপগুলো খুলছি।",
+   "en": "No trip is open, opening your trips.",
+   "hi": "Abhi koi trip khuli nahi hai, aapki trips khol raha hoon."
+  },
+  "voice.pages:WHICH_PAGE_REPLY": {
+   "bn": "কোন পেজ খুলব?",
+   "en": "Which page should I open?",
+   "hi": "Kaunsa page kholun?"
+  },
+  "voice.pipeline:EMPTY_BY_LANG": {
+   "bn": "কিছু শুনতে পেলাম না, আবার বলুন।",
+   "en": "I didn't hear anything. Please say it again."
+  },
+  "voice.stt:LANGUAGE_PROMPTS": {
+   "bn": "নমস্কার। আমি কলকাতা থেকে দার্জিলিং যেতে চাই, 3 দিনের জন্য, বাজেট 20 হাজার। ইটিনেরারি দেখান।"
+  },
+  "voice.tools.actions:AND_WORD": {
+   "bn": " আর ",
+   "en": " and ",
+   "hi": " aur "
+  },
+  "voice.tools.actions:ASK_WHICH": {
+   "bn": "কোনটা: {names}?",
+   "en": "Which one: {names}?",
+   "hi": "Kaunsa: {names}?"
+  },
+  "voice.tools.actions:CATEGORY_WORD": {
+   "bn": {
+    "food": "খাবার",
+    "other": "অন্যান্য",
+    "shopping": "কেনাকাটা",
+    "stay": "থাকা",
+    "tickets": "টিকিট",
+    "transport": "যাতায়াত"
+   },
+   "en": {
+    "food": "food",
+    "other": "other",
+    "shopping": "shopping",
+    "stay": "stay",
+    "tickets": "tickets",
+    "transport": "transport"
+   },
+   "hi": {
+    "food": "khane",
+    "other": "other",
+    "shopping": "shopping",
+    "stay": "stay",
+    "tickets": "tickets",
+    "transport": "transport"
+   }
+  },
+  "voice.tools.actions:DAY_TAG": {
+   "bn": "{title} ({n} নম্বর দিন)",
+   "en": "{title} (day {n})",
+   "hi": "{title} (din {n})"
+  },
+  "voice.tools.actions:OR_WORD": {
+   "bn": " নাকি ",
+   "en": " or ",
+   "hi": " ya "
+  },
+  "voice.tools.actions:T/bad_amount": {
+   "bn": "কত টাকা খরচ হয়েছিল?",
+   "en": "How much was it, in rupees?",
+   "hi": "Kitne rupaye ka kharcha tha?"
+  },
+  "voice.tools.actions:T/failed": {
+   "bn": "এটা হলো না, আবার চেষ্টা করুন।",
+   "en": "That didn't work, please try again.",
+   "hi": "Abhi yeh nahi ho paaya, phir se koshish kariye."
+  },
+  "voice.tools.actions:T/gone": {
+   "bn": "এই ট্রিপটা আর পাওয়া যাচ্ছে না, কিছু বদলানো হয়নি।",
+   "en": "That trip isn't available any more; nothing changed.",
+   "hi": "Yeh trip ab nahi mili, kuch nahi badla."
+  },
+  "voice.tools.actions:T/no_activity_named": {
+   "bn": "কোন অ্যাক্টিভিটি?",
+   "en": "Which activity?",
+   "hi": "Kaunsi activity?"
+  },
+  "voice.tools.actions:T/no_itinerary": {
+   "bn": "এই ট্রিপের ইটিনেরারি এখনো তৈরি হয়নি।",
+   "en": "This trip's itinerary isn't ready yet.",
+   "hi": "Is trip ka itinerary abhi tayyar nahi hai."
+  },
+  "voice.tools.actions:T/no_place": {
+   "bn": "কোন জায়গা? আগে জায়গাটা খুঁজুন বা খুলুন, তারপর সেভ বলুন।",
+   "en": "Which place? Search for it or open it first, then say save.",
+   "hi": "Kaunsi jagah? Pehle jagah dhoondhiye ya kholiye, phir save boliye."
+  },
+  "voice.tools.actions:T/no_trip": {
+   "bn": "কোন ট্রিপে?",
+   "en": "Which trip?",
+   "hi": "Kaun si trip mein?"
+  },
+  "voice.tools.actions:T/not_saved": {
+   "bn": "এই জায়গাটা সেভ করা নেই।",
+   "en": "That place isn't saved.",
+   "hi": "Yeh jagah saved nahi hai."
+  },
+  "voice.tools.actions:T/rate_limited": {
+   "bn": "এখন অনেক বেশি অনুরোধ এসেছে, একটু পরে আবার বলুন।",
+   "en": "Too many requests right now, please try again in a bit.",
+   "hi": "Abhi bahut requests ho gayi, thodi der baad boliye."
+  },
+  "voice.tools.actions:T/regen_ask": {
+   "bn": "পুরো ইটিনেরারি আবার বানাব? একটু সময় লাগবে।",
+   "en": "Rebuild the whole itinerary? It will take a little time.",
+   "hi": "Poora itinerary dobara banaun? Isme thoda time lagega."
+  },
+  "voice.tools.actions:T/regen_busy": {
+   "bn": "ইটিনেরারি আগে থেকেই তৈরি হচ্ছে, একটু অপেক্ষা করুন।",
+   "en": "The itinerary is already being rebuilt, please wait.",
+   "hi": "Itinerary pehle se ban raha hai, thodi der rukiye."
+  },
+  "voice.tools.actions:T/regen_done": {
+   "bn": "ইটিনেরারি আবার বানাচ্ছি। তৈরি হলে জানিয়ে দেব।",
+   "en": "Rebuilding the itinerary. I'll tell you when it's ready.",
+   "hi": "Itinerary dobara ban raha hai. Ready hone par bata dunga."
+  },
+  "voice.tools.actions:T/trip_changed": {
+   "bn": "এখন অন্য একটা ট্রিপ খোলা আছে, তাই কিছু বদলানো হয়নি। আবার বলুন।",
+   "en": "A different trip is open now, so nothing changed. Please say it again.",
+   "hi": "Ab doosri trip khuli hai, isliye kuch nahi badla. Phir se boliye."
+  },
+  "voice.tools.actions:T/which_activity": {
+   "bn": "কোন অ্যাক্টিভিটি? এই নামটা ইটিনেরারিতে পেলাম না।",
+   "en": "Which activity? I couldn't find that name in the itinerary.",
+   "hi": "Kaunsi activity? Yeh naam itinerary mein nahi mila."
+  },
+  "voice.tools.lookups:AND_WORD": {
+   "bn": " আর ",
+   "en": " and ",
+   "hi": " aur "
+  },
+  "voice.tools.lookups:DAY_ON": {
+   "bn": "{day} {mon}",
+   "en": "On {day} {mon}",
+   "hi": "{day} {mon} ko"
+  },
+  "voice.tools.lookups:MAPS_UNAVAILABLE": {
+   "bn": "ম্যাপ সার্চ এখন পাওয়া যাচ্ছে না।",
+   "en": "Map search isn't available right now.",
+   "hi": "Map search abhi available nahi hai."
+  },
+  "voice.tools.lookups:MODE_WORDS": {
+   "bn": {
+    "drive": "গাড়িতে",
+    "two_wheeler": "বাইকে",
+    "walk": "হেঁটে"
+   },
+   "en": {
+    "drive": "by car",
+    "two_wheeler": "by bike",
+    "walk": "on foot"
+   },
+   "hi": {
+    "drive": "car se",
+    "two_wheeler": "bike se",
+    "walk": "paidal"
+   }
+  },
+  "voice.tools.lookups:NEARBY_FOUND": {
+   "bn": "{where} এই {Plural} পেলাম: {names}। ম্যাপে দেখাচ্ছি।",
+   "en": "{Plural} {where}: {names}. Showing them on the map.",
+   "hi": "{Where} ye {plural} mile: {names}. Map par dikha diye."
+  },
+  "voice.tools.lookups:NEARBY_NONE": {
+   "bn": "{where} কোনো {plural} পেলাম না।",
+   "en": "I couldn't find {plural} {where}.",
+   "hi": "{Where} koi {plural} nahi mile."
+  },
+  "voice.tools.lookups:NEARBY_TITLE": {
+   "en": "{Plural} {where}",
+   "hi": "{Where} {plural}"
+  },
+  "voice.tools.lookups:NO_LOCATION": {
+   "bn": "আপনার লোকেশন পাওয়া গেল না। লোকেশন চালু করুন।",
+   "en": "I couldn't get your location. Please turn location on.",
+   "hi": "Aapki location nahi mili, location on kijiye."
+  },
+  "voice.tools.lookups:NO_SUCH_TRIP": {
+   "bn": "এমন কোনো ট্রিপ পেলাম না।",
+   "en": "I couldn't find a trip like that.",
+   "hi": "Is naam ki koi trip nahi mili."
+  },
+  "voice.tools.lookups:OR_WORD": {
+   "bn": " নাকি ",
+   "en": " or ",
+   "hi": " ya "
+  },
+  "voice.tools.lookups:RAIN_CHANCE": {
+   "bn": "বৃষ্টির সম্ভাবনা {p}%",
+   "en": "{p}% chance of rain",
+   "hi": "baarish ka {p}% chance hai"
+  },
+  "voice.tools.lookups:ROUTE_NONE_STRAIGHT": {
+   "bn": "{unavailable} সোজাসুজি দূরত্ব {straight}।",
+   "en": "{unavailable} In a straight line it's {straight}.",
+   "hi": "{unavailable} Seedhi doori {straight} hai."
+  },
+  "voice.tools.lookups:ROUTE_UNAVAILABLE": {
+   "bn": "রুট এখন পাওয়া যাচ্ছে না।",
+   "en": "Routes aren't available right now.",
+   "hi": "Route abhi available nahi hai."
+  },
+  "voice.tools.lookups:TEMP_HIGH": {
+   "bn": "সর্বোচ্চ তাপমাত্রা {t}°C",
+   "en": "high {t}°C",
+   "hi": "high {t}°C"
+  },
+  "voice.tools.lookups:TRAVEL_REPLY": {
+   "bn": "{name} আপনার লোকেশন থেকে {dist}, {words} {dur} লাগবে।",
+   "en": "{name} is {dist} from your location, {dur} {words}.",
+   "hi": "{name} aapki location se {dist} hai, {words} {dur}."
+  },
+  "voice.tools.lookups:WEATHER_JUDGEMENT/go_cold": {
+   "bn": "বেশ ঠান্ডা হবে।",
+   "en": "It will be quite cold.",
+   "hi": "Kaafi thand hogi."
+  },
+  "voice.tools.lookups:WEATHER_JUDGEMENT/go_fine": {
+   "bn": "হ্যাঁ, আবহাওয়া ঠিক আছে।",
+   "en": "Yes, the weather looks fine.",
+   "hi": "Haan, mausam theek hai."
+  },
+  "voice.tools.lookups:WEATHER_JUDGEMENT/go_hot": {
+   "bn": "খুব গরম হবে।",
+   "en": "It will be very hot.",
+   "hi": "Bahut garmi hogi."
+  },
+  "voice.tools.lookups:WEATHER_JUDGEMENT/go_okay": {
+   "bn": "আবহাওয়া মোটামুটি ঠিক আছে।",
+   "en": "The weather is okay.",
+   "hi": "Mausam theek-thaak hai."
+  },
+  "voice.tools.lookups:WEATHER_JUDGEMENT/go_rain": {
+   "bn": "বৃষ্টির সম্ভাবনা বেশি।",
+   "en": "There's a high chance of rain.",
+   "hi": "Baarish ka chance zyada hai."
+  },
+  "voice.tools.lookups:WEATHER_JUDGEMENT/rain_maybe": {
+   "bn": "হয়তো, বৃষ্টি হতে পারে।",
+   "en": "Maybe, it could rain.",
+   "hi": "Shayad, baarish ho sakti hai."
+  },
+  "voice.tools.lookups:WEATHER_JUDGEMENT/rain_no": {
+   "bn": "না, বৃষ্টির সম্ভাবনা কম।",
+   "en": "No, rain is unlikely.",
+   "hi": "Nahi, baarish ki ummeed kam hai."
+  },
+  "voice.tools.lookups:WEATHER_JUDGEMENT/rain_yes": {
+   "bn": "হ্যাঁ, বৃষ্টি হতে পারে।",
+   "en": "Yes, rain is likely.",
+   "hi": "Haan, baarish ho sakti hai."
+  },
+  "voice.tools.lookups:WEATHER_REPLY": {
+   "bn": "{when} {name}-এ {parts}।",
+   "en": "{when} in {name}: {parts}.",
+   "hi": "{when} {name} mein {parts}."
+  },
+  "voice.tools.lookups:WHERE_HERE": {
+   "bn": "আপনার আশেপাশে",
+   "en": "around you",
+   "hi": "aapke aaspas"
+  },
+  "voice.tools.lookups:WHERE_NEAR": {
+   "bn": "{spoken}-এর কাছে",
+   "en": "near {spoken}",
+   "hi": "{spoken} ke paas"
+  },
+  "voice.tools.lookups:WHICH_MONTH": {
+   "bn": "{mo}-এর টা",
+   "en": "the {mo} one",
+   "hi": "{mo} wali"
+  },
+  "voice.tools.smart:ONE_STOP": {
+   "bn": "একটা জায়গা",
+   "en": "one stop",
+   "hi": "ek jagah"
+  },
+  "voice.tools.smart:TEXT/applied": {
+   "bn": "হয়ে গেছে। {what}",
+   "en": "Done. {what}",
+   "hi": "Ho gaya. {what}"
+  },
+  "voice.tools.smart:TEXT/budget_ask_amount": {
+   "bn": "বাজেট কত রাখব?",
+   "en": "What should the budget be?",
+   "hi": "Kitna budget rakhun?"
+  },
+  "voice.tools.smart:TEXT/budget_change_q": {
+   "bn": "ট্রিপের বাজেট {old} থেকে {new} করে দেব?",
+   "en": "Change the trip budget from {old} to {new}?",
+   "hi": "Trip ka budget {old} se {new} kar doon?"
+  },
+  "voice.tools.smart:TEXT/budget_high": {
+   "bn": "বাজেট সর্বোচ্চ {max} টাকা হতে পারে, কত?",
+   "en": "The budget can be at most {max} rupees. How much is it?",
+   "hi": "Budget zyada se zyada {max} rupaye ho sakta hai, kitna hai?"
+  },
+  "voice.tools.smart:TEXT/budget_low": {
+   "bn": "বাজেট অন্তত {min} টাকা হতে হবে, কত?",
+   "en": "The budget must be at least {min} rupees. How much is it?",
+   "hi": "Budget kam se kam {min} rupaye hona chahiye, kitna hai?"
+  },
+  "voice.tools.smart:TEXT/budget_q": {
+   "bn": "{saving} বাঁচাতে {what}?",
+   "en": "To save {saving}, shall I {what}?",
+   "hi": "{saving} bachane ke liye {what}?"
+  },
+  "voice.tools.smart:TEXT/budget_same": {
+   "bn": "বাজেট আগে থেকেই {amount}।",
+   "en": "The budget is already {amount}.",
+   "hi": "Budget pehle se {amount} hai."
+  },
+  "voice.tools.smart:TEXT/budget_set_done": {
+   "bn": "হয়ে গেছে, বাজেট এখন {new}।",
+   "en": "Done. The budget is now {new}.",
+   "hi": "Ho gaya, budget ab {new} hai."
+  },
+  "voice.tools.smart:TEXT/budget_set_q": {
+   "bn": "ট্রিপের বাজেট {new} রাখব?",
+   "en": "Set the trip budget to {new}?",
+   "hi": "Trip ka budget {new} rakh doon?"
+  },
+  "voice.tools.smart:TEXT/cancelled": {
+   "bn": "ঠিক আছে, কিছু বদলানো হয়নি।",
+   "en": "Okay, nothing was changed.",
+   "hi": "Theek hai, kuch nahi badla."
+  },
+  "voice.tools.smart:TEXT/day_applied": {
+   "bn": "{n} নম্বর দিন এখন এরকম: {titles}।",
+   "en": "Day {n} is now: {titles}.",
+   "hi": "Day {n} ab aisa hai: {titles}."
+  },
+  "voice.tools.smart:TEXT/day_q_MINIMIZE_TRAVEL_TIME": {
+   "bn": "যাতায়াতের সময় কমাতে {n} নম্বর দিনের ক্রম বদলে দেব?",
+   "en": "Shall I reorder day {n} to cut travel time?",
+   "hi": "Day {n} ka order travel kam karne ke liye badal doon?"
+  },
+  "voice.tools.smart:TEXT/day_q_MORE_SIGHTS": {
+   "bn": "আরও বেশি জায়গা দেখার জন্য {n} নম্বর দিনের ক্রম বদলে দেব?",
+   "en": "Shall I reorder day {n} to fit in more sights?",
+   "hi": "Day {n} mein zyada jagahein dekhne ke liye badal doon?"
+  },
+  "voice.tools.smart:TEXT/day_q_RELAXED": {
+   "bn": "{n} নম্বর দিনটা একটু আরামের করে দেব?",
+   "en": "Shall I make day {n} more relaxed?",
+   "hi": "Day {n} ko relaxed banane ke liye badal doon?"
+  },
+  "voice.tools.smart:TEXT/failed": {
+   "bn": "এখন প্ল্যান বদলাতে পারলাম না, একটু পরে আবার চেষ্টা করুন।",
+   "en": "I couldn't change the plan right now, please try again in a bit.",
+   "hi": "Abhi plan badal nahi paaya, thodi der mein try karein."
+  },
+  "voice.tools.smart:TEXT/forecast_unavailable": {
+   "bn": "এখন আবহাওয়ার খবর পাওয়া যাচ্ছে না।",
+   "en": "I couldn't get the weather right now.",
+   "hi": "Abhi mausam ki jaankari nahi mil rahi."
+  },
+  "voice.tools.smart:TEXT/need_budget": {
+   "bn": "আগে বাজেটটা বলুন, কত?",
+   "en": "First tell me your budget. How much is it?",
+   "hi": "Pehle budget batayein, kitna hai?"
+  },
+  "voice.tools.smart:TEXT/need_day": {
+   "bn": "কোন দিন? দিনের নম্বর বলুন, অথবা আজ বা কাল।",
+   "en": "Which day? Say the day number, or today or tomorrow.",
+   "hi": "Kaunsa din? Din ka number, ya aaj ya kal boliye."
+  },
+  "voice.tools.smart:TEXT/no_activities": {
+   "bn": "ওই দিনে কোনো অ্যাক্টিভিটি নেই।",
+   "en": "There are no activities on that day.",
+   "hi": "Is din mein koi activity nahi hai."
+  },
+  "voice.tools.smart:TEXT/no_bad_weather_day": {
+   "bn": "{when} আবহাওয়া ভালোই আছে, প্ল্যান বদলানোর দরকার নেই।",
+   "en": "{when}, the weather looks fine, so there's no need to change the plan.",
+   "hi": "{when} mausam theek hai, plan badalne ki zaroorat nahi."
+  },
+  "voice.tools.smart:TEXT/no_bad_weather_trip": {
+   "bn": "ট্রিপের সময় আবহাওয়া ভালোই আছে, প্ল্যান বদলানোর দরকার নেই।",
+   "en": "The weather looks fine for your trip, so there's no need to change the plan.",
+   "hi": "Trip ke dauran mausam theek hai, plan badalne ki zaroorat nahi."
+  },
+  "voice.tools.smart:TEXT/no_indoor_needed": {
+   "bn": "আবহাওয়া খারাপ, তবে কোনো জায়গা বদলানোর দরকার নেই।",
+   "en": "The weather is bad, but none of your plans need changing.",
+   "hi": "Mausam kharab hai, par koi jagah badalni nahi padegi."
+  },
+  "voice.tools.smart:TEXT/no_itinerary": {
+   "bn": "আপনার ইটিনেরারি এখনো তৈরি হয়নি।",
+   "en": "Your itinerary isn't ready yet.",
+   "hi": "Itinerary abhi ban rahi hai."
+  },
+  "voice.tools.smart:TEXT/no_savings": {
+   "bn": "এর চেয়ে সস্তা কোনো বিকল্প পেলাম না।",
+   "en": "I couldn't find cheaper options.",
+   "hi": "Budget ke liye koi sasta vikalp nahi mila."
+  },
+  "voice.tools.smart:TEXT/no_trip": {
+   "bn": "আগে একটা ট্রিপ খুলুন।",
+   "en": "Open a trip first.",
+   "hi": "Pehle koi trip kholiye."
+  },
+  "voice.tools.smart:TEXT/not_found": {
+   "bn": "ট্রিপটা খুঁজে পেলাম না।",
+   "en": "I couldn't find that trip.",
+   "hi": "Yeh trip nahi mili."
+  },
+  "voice.tools.smart:TEXT/outside_trip": {
+   "bn": "ট্রিপ {start} থেকে {end} পর্যন্ত। কোন দিন?",
+   "en": "The trip runs from {start} to {end}. Which day?",
+   "hi": "Trip {start} se {end} tak hai, kaunsa din?"
+  },
+  "voice.tools.smart:TEXT/past_day": {
+   "bn": "ওই দিনটা পেরিয়ে গেছে।",
+   "en": "That day has already passed.",
+   "hi": "Yeh din nikal chuka hai."
+  },
+  "voice.tools.smart:TEXT/rate_limited": {
+   "bn": "একটু পরে আবার চেষ্টা করুন।",
+   "en": "Please try again in a little while.",
+   "hi": "Thodi der baad try karein."
+  },
+  "voice.tools.smart:TEXT/stale": {
+   "bn": "প্ল্যান আগেই বদলে গিয়েছিল, তাই কিছু বদলানো হয়নি।",
+   "en": "The plan had already changed, so nothing was changed.",
+   "hi": "Plan pehle hi badal gaya tha, kuch nahi badla."
+  },
+  "voice.tools.smart:TEXT/too_far": {
+   "bn": "এত দিন পরের আবহাওয়ার পূর্বাভাস এখনো নেই।",
+   "en": "There's no forecast that far ahead yet.",
+   "hi": "Itne aage ka mausam abhi pata nahi hai."
+  },
+  "voice.tools.smart:TEXT/weather_q": {
+   "bn": "{when} {cond} হওয়ার পূর্বাভাস আছে। {what}?",
+   "en": "{when} the forecast is {cond}. Shall I {what}?",
+   "hi": "{when} {cond} ka forecast hai. {what}?"
+  },
+  "voice.tools.smart:TEXT/within_budget": {
+   "bn": "আপনার প্ল্যান আগে থেকেই বাজেটের মধ্যে আছে।",
+   "en": "Your plan is already within budget.",
+   "hi": "Plan pehle se budget ke andar hai."
+  }
+ },
+ "end_to_end": {
+  "auto|.|en-IN|text": {
+   "action": "unclear",
+   "error": null,
+   "ok": true,
+   "reply": "Samajh nahi aaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "auto|?? !!|hi-IN|text": {
+   "action": "unclear",
+   "error": null,
+   "ok": true,
+   "reply": "Samajh nahi aaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "auto|Goa mein kya dekhein?|hi-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi samajh nahi paaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "auto|Goa mein kya dekhein?|hi-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi jawab nahi de paa raha, thodi der baad phir try karein.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "auto|Goa mein kya dekhein?|hi-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "Map khol diya.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "auto|Goa mein kya dekhein?|hi-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|Hyan dekhao.|unknown|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|delete my trip|en-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "To delete a trip, please tap the delete button yourself, carefully.",
+   "tts": "en-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "auto|dhanyavaad|hi-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "Okay.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|hyan dekhao|bn-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|isi trip mein hotel add karo|hi-IN|text": {
+   "action": "edit_unsupported",
+   "error": null,
+   "ok": true,
+   "reply": "Voice se trip ke andar badlav abhi nahi ho paata. Trip screen par Swap ya Optimize Day button se badal sakte hain, map se jagah Add to Itinerary kar sakte hain, ya main nayi trip bana sakta hoon.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "auto|kya|None|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|map kholo|hi-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi samajh nahi paaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "auto|map kholo|hi-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi jawab nahi de paa raha, thodi der baad phir try karein.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "auto|map kholo|hi-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "Map khol diya.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "auto|map kholo|hi-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|meri trip delete karo|hi-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "Trip delete karne ke liye button khud dabaiye, dhyan se.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "auto|show my plan|en-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi samajh nahi paaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "auto|show my plan|en-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "I can't answer right now, please try again in a little while.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|show my plan|en-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "Opened the map.",
+   "tts": "en-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "auto|show my plan|en-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|thank you|en-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "Okay.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|what should I see in Goa?|en-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|আমার ট্রিপ মুছে দিন|bn-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "Trip delete karne ke liye button khud dabaiye, dhyan se.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "auto|গোয়ায় কী দেখব?|bn-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "auto|ধন্যবাদ|bn-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "Theek hai.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "bn|.|en-IN|text": {
+   "action": "unclear",
+   "error": null,
+   "ok": true,
+   "reply": "বুঝতে পারলাম না, আবার বলুন।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|?? !!|hi-IN|text": {
+   "action": "unclear",
+   "error": null,
+   "ok": true,
+   "reply": "বুঝতে পারলাম না, আবার বলুন।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|Goa mein kya dekhein?|hi-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "দুঃখিত, বুঝতে পারলাম না। আবার বলুন।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|Goa mein kya dekhein?|hi-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "এখন উত্তর দিতে পারছি না, একটু পরে আবার চেষ্টা করুন।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|Goa mein kya dekhein?|hi-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "ম্যাপ খুলে দিলাম।",
+   "tts": "bn-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "bn|Goa mein kya dekhein?|hi-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|Hyan dekhao.|unknown|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|delete my trip|en-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "ট্রিপ মুছতে হলে ডিলিট বোতামটা নিজে সাবধানে চাপুন।",
+   "tts": "bn-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "bn|dhanyavaad|hi-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "ঠিক আছে।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|hyan dekhao|bn-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|isi trip mein hotel add karo|hi-IN|text": {
+   "action": "edit_unsupported",
+   "error": null,
+   "ok": true,
+   "reply": "ভয়েস দিয়ে এখনো তৈরি ট্রিপ বদলানো যায় না। ট্রিপ স্ক্রিনে Swap বা Optimize Day দিয়ে বদলাতে পারেন, ম্যাপ থেকে Add to Itinerary দিয়ে জায়গা যোগ করতে পারেন, নয়তো আমি নতুন ট্রিপ বানাতে পারি।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|kya|None|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|map kholo|hi-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "দুঃখিত, বুঝতে পারলাম না। আবার বলুন।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|map kholo|hi-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "এখন উত্তর দিতে পারছি না, একটু পরে আবার চেষ্টা করুন।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|map kholo|hi-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "ম্যাপ খুলে দিলাম।",
+   "tts": "bn-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "bn|map kholo|hi-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|meri trip delete karo|hi-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "ট্রিপ মুছতে হলে ডিলিট বোতামটা নিজে সাবধানে চাপুন।",
+   "tts": "bn-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "bn|show my plan|en-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "দুঃখিত, বুঝতে পারলাম না। আবার বলুন।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|show my plan|en-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "এখন উত্তর দিতে পারছি না, একটু পরে আবার চেষ্টা করুন।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|show my plan|en-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "ম্যাপ খুলে দিলাম।",
+   "tts": "bn-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "bn|show my plan|en-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|thank you|en-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "ঠিক আছে।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|what should I see in Goa?|en-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|আমার ট্রিপ মুছে দিন|bn-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "ট্রিপ মুছতে হলে ডিলিট বোতামটা নিজে সাবধানে চাপুন।",
+   "tts": "bn-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "bn|গোয়ায় কী দেখব?|bn-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "bn|ধন্যবাদ|bn-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "ঠিক আছে।",
+   "tts": "bn-IN",
+   "ui": []
+  },
+  "control|auto|cancel": {
+   "ok": true,
+   "reply_text": "Theek hai, trip nahi banayi. Kuch save nahi hua.",
+   "type": "confirm_result",
+   "ui_actions": []
+  },
+  "control|auto|confirm": {
+   "ok": false,
+   "reply_text": "Abhi confirm karne ke liye kuch nahi hai.",
+   "type": "confirm_result",
+   "ui_actions": []
+  },
+  "control|auto|draft_done": {},
+  "control|bn|cancel": {
+   "ok": true,
+   "reply_text": "ঠিক আছে, ট্রিপ বানানো হলো না। কিছু সেভ হয়নি।",
+   "type": "confirm_result",
+   "ui_actions": []
+  },
+  "control|bn|confirm": {
+   "ok": false,
+   "reply_text": "এখন কনফার্ম করার মতো কিছু নেই।",
+   "type": "confirm_result",
+   "ui_actions": []
+  },
+  "control|bn|draft_done": {},
+  "control|en|cancel": {
+   "ok": true,
+   "reply_text": "Okay, no trip was created. Nothing was saved.",
+   "type": "confirm_result",
+   "ui_actions": []
+  },
+  "control|en|confirm": {
+   "ok": false,
+   "reply_text": "There's nothing to confirm right now.",
+   "type": "confirm_result",
+   "ui_actions": []
+  },
+  "control|en|draft_done": {},
+  "control|hi|cancel": {
+   "ok": true,
+   "reply_text": "Theek hai, trip nahi banayi. Kuch save nahi hua.",
+   "type": "confirm_result",
+   "ui_actions": []
+  },
+  "control|hi|confirm": {
+   "ok": false,
+   "reply_text": "Abhi confirm karne ke liye kuch nahi hai.",
+   "type": "confirm_result",
+   "ui_actions": []
+  },
+  "control|hi|draft_done": {},
+  "en|.|en-IN|text": {
+   "action": "unclear",
+   "error": null,
+   "ok": true,
+   "reply": "Sorry, I didn't catch that. Please say it again.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|?? !!|hi-IN|text": {
+   "action": "unclear",
+   "error": null,
+   "ok": true,
+   "reply": "Sorry, I didn't catch that. Please say it again.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|Goa mein kya dekhein?|hi-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Sorry, I didn't get that. Please say it again.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|Goa mein kya dekhein?|hi-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "I can't answer right now, please try again in a little while.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|Goa mein kya dekhein?|hi-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "Opened the map.",
+   "tts": "en-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "en|Goa mein kya dekhein?|hi-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|Hyan dekhao.|unknown|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|delete my trip|en-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "To delete a trip, please tap the delete button yourself, carefully.",
+   "tts": "en-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "en|dhanyavaad|hi-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "Okay.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|hyan dekhao|bn-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|isi trip mein hotel add karo|hi-IN|text": {
+   "action": "edit_unsupported",
+   "error": null,
+   "ok": true,
+   "reply": "I can't change an existing trip by voice yet. You can edit it on the trip screen with Swap or Optimize Day, add a place from the map with Add to Itinerary, or I can plan a new trip.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|kya|None|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|map kholo|hi-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Sorry, I didn't get that. Please say it again.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|map kholo|hi-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "I can't answer right now, please try again in a little while.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|map kholo|hi-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "Opened the map.",
+   "tts": "en-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "en|map kholo|hi-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|meri trip delete karo|hi-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "To delete a trip, please tap the delete button yourself, carefully.",
+   "tts": "en-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "en|show my plan|en-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Sorry, I didn't get that. Please say it again.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|show my plan|en-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "I can't answer right now, please try again in a little while.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|show my plan|en-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "Opened the map.",
+   "tts": "en-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "en|show my plan|en-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|thank you|en-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "Okay.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|what should I see in Goa?|en-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|আমার ট্রিপ মুছে দিন|bn-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "To delete a trip, please tap the delete button yourself, carefully.",
+   "tts": "en-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "en|গোয়ায় কী দেখব?|bn-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "en|ধন্যবাদ|bn-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "Okay.",
+   "tts": "en-IN",
+   "ui": []
+  },
+  "hi|.|en-IN|text": {
+   "action": "unclear",
+   "error": null,
+   "ok": true,
+   "reply": "Samajh nahi aaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|?? !!|hi-IN|text": {
+   "action": "unclear",
+   "error": null,
+   "ok": true,
+   "reply": "Samajh nahi aaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|Goa mein kya dekhein?|hi-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi samajh nahi paaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|Goa mein kya dekhein?|hi-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi jawab nahi de paa raha, thodi der baad phir try karein.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|Goa mein kya dekhein?|hi-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "Map khol diya.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "hi|Goa mein kya dekhein?|hi-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|Hyan dekhao.|unknown|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|delete my trip|en-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "Trip delete karne ke liye button khud dabaiye, dhyan se.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "hi|dhanyavaad|hi-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "Theek hai.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|hyan dekhao|bn-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|isi trip mein hotel add karo|hi-IN|text": {
+   "action": "edit_unsupported",
+   "error": null,
+   "ok": true,
+   "reply": "Voice se trip ke andar badlav abhi nahi ho paata. Trip screen par Swap ya Optimize Day button se badal sakte hain, map se jagah Add to Itinerary kar sakte hain, ya main nayi trip bana sakta hoon.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|kya|None|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|map kholo|hi-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi samajh nahi paaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|map kholo|hi-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi jawab nahi de paa raha, thodi der baad phir try karein.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|map kholo|hi-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "Map khol diya.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "hi|map kholo|hi-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|meri trip delete karo|hi-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "Trip delete karne ke liye button khud dabaiye, dhyan se.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "hi|show my plan|en-IN|crash": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi samajh nahi paaya, phir se boliye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|show my plan|en-IN|down": {
+   "action": "error",
+   "error": null,
+   "ok": true,
+   "reply": "Abhi jawab nahi de paa raha, thodi der baad phir try karein.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|show my plan|en-IN|navigate": {
+   "action": "navigate:map",
+   "error": null,
+   "ok": true,
+   "reply": "Map khol diya.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "hi|show my plan|en-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|thank you|en-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "Theek hai.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|what should I see in Goa?|en-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|আমার ট্রিপ মুছে দিন|bn-IN|text": {
+   "action": "delete_refused",
+   "error": null,
+   "ok": true,
+   "reply": "Trip delete karne ke liye button khud dabaiye, dhyan se.",
+   "tts": "hi-IN",
+   "ui": [
+    "navigate"
+   ]
+  },
+  "hi|গোয়ায় কী দেখব?|bn-IN|text": {
+   "action": "reply",
+   "error": null,
+   "ok": true,
+   "reply": "Calangute Beach dekhiye.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "hi|ধন্যবাদ|bn-IN|text": {
+   "action": "ack",
+   "error": null,
+   "ok": true,
+   "reply": "Theek hai.",
+   "tts": "hi-IN",
+   "ui": []
+  },
+  "nothing_heard|auto": "Mujhe kuch sunai nahi diya, phir se boliye.",
+  "nothing_heard|bn": "কিছু শুনতে পেলাম না, আবার বলুন।",
+  "nothing_heard|en": "I didn't hear anything. Please say it again.",
+  "nothing_heard|hi": "Mujhe kuch sunai nahi diya, phir se boliye."
+ },
+ "languages_api": {
+  "": {
+   "chosen": null,
+   "normalize": "auto",
+   "rule": null,
+   "stt": null,
+   "template_lang": null,
+   "tts": null
+  },
+  " bn ": {
+   "chosen": "bn",
+   "normalize": "bn",
+   "rule": "- Always reply in Bengali, whatever language the user speaks; use Bangla script.",
+   "stt": [
+    "bn"
+   ],
+   "template_lang": "bn",
+   "tts": "bn-IN"
+  },
+  "HI": {
+   "chosen": "hi",
+   "normalize": "hi",
+   "rule": "- Always reply in Hindi (Hinglish in Roman script is fine), whatever language the user speaks.",
+   "stt": [
+    "hi"
+   ],
+   "template_lang": "hi",
+   "tts": "hi-IN"
+  },
+  "None": {
+   "chosen": null,
+   "normalize": "auto",
+   "rule": null,
+   "stt": null,
+   "template_lang": null,
+   "tts": null
+  },
+  "_screen_lang": {
+   "": "hi",
+   "None": "hi",
+   "bn": "en",
+   "en": "en",
+   "hi": "hi",
+   "ta": "en"
+  },
+  "_table": {
+   "bn": [
+    "Bengali (beta)",
+    "বাংলা",
+    "bn",
+    "bn-IN",
+    "Bengali (Bangla script)",
+    true,
+    true
+   ],
+   "en": [
+    "English",
+    "English",
+    "en",
+    "en-IN",
+    "English",
+    true,
+    true
+   ],
+   "hi": [
+    "Hindi",
+    "हिन्दी",
+    "hi",
+    "hi-IN",
+    "Hindi (Hinglish in Roman script is fine)",
+    true,
+    true
+   ]
+  },
+  "_tkey": {
+   "": "hi",
+   "None": "hi",
+   "bn": "bn",
+   "en": "en",
+   "hi": "hi",
+   "ta": "hi"
+  },
+  "auto": {
+   "chosen": null,
+   "normalize": "auto",
+   "rule": null,
+   "stt": null,
+   "template_lang": null,
+   "tts": null
+  },
+  "bn": {
+   "chosen": "bn",
+   "normalize": "bn",
+   "rule": "- Always reply in Bengali, whatever language the user speaks; use Bangla script.",
+   "stt": [
+    "bn"
+   ],
+   "template_lang": "bn",
+   "tts": "bn-IN"
+  },
+  "en": {
+   "chosen": "en",
+   "normalize": "en",
+   "rule": "- Always reply in English, whatever language the user speaks.",
+   "stt": [
+    "en"
+   ],
+   "template_lang": "en",
+   "tts": "en-IN"
+  },
+  "hi": {
+   "chosen": "hi",
+   "normalize": "hi",
+   "rule": "- Always reply in Hindi (Hinglish in Roman script is fine), whatever language the user speaks.",
+   "stt": [
+    "hi"
+   ],
+   "template_lang": "hi",
+   "tts": "hi-IN"
+  },
+  "ta": {
+   "chosen": null,
+   "normalize": "auto",
+   "rule": null,
+   "stt": null,
+   "template_lang": null,
+   "tts": null
+  },
+  "xx": {
+   "chosen": null,
+   "normalize": "auto",
+   "rule": null,
+   "stt": null,
+   "template_lang": null,
+   "tts": null
+  }
+ },
+ "parse": {
+  "budget": {
+   "1.5 lakh": 150000,
+   "1.5 লাখ": 150000,
+   "50 hazaar": 50000,
+   "50000": 50000,
+   "abc": null,
+   "dedh lakh": null,
+   "पचास हजार": null,
+   "পঞ্চাশ হাজার": 50000,
+   "৫০ হাজার": 50000
+  },
+  "detect_fallback": {
+   "123|None": "hi",
+   "123|bn": "hi",
+   "123|en": "en",
+   "123|hi": "hi",
+   "Mujhe Delhi jaana hai|None": "hi",
+   "Mujhe Delhi jaana hai|bn": "hi",
+   "Mujhe Delhi jaana hai|en": "hi",
+   "Mujhe Delhi jaana hai|hi": "hi",
+   "hello there|None": "en",
+   "hello there|bn": "en",
+   "hello there|en": "en",
+   "hello there|hi": "en",
+   "show my trips|None": "en",
+   "show my trips|bn": "en",
+   "show my trips|en": "en",
+   "show my trips|hi": "en",
+   "trip dikhao|None": "hi",
+   "trip dikhao|bn": "hi",
+   "trip dikhao|en": "hi",
+   "trip dikhao|hi": "hi",
+   "|None": "hi",
+   "|bn": "hi",
+   "|en": "en",
+   "|hi": "hi",
+   "आप कैसे हैं|None": "hi",
+   "आप कैसे हैं|bn": "hi",
+   "आप कैसे हैं|en": "hi",
+   "आप कैसे हैं|hi": "hi",
+   "আমি যেতে চাই|None": "hi",
+   "আমি যেতে চাই|bn": "hi",
+   "আমি যেতে চাই|en": "en",
+   "আমি যেতে চাই|hi": "hi"
+  },
+  "int": {
+   "25": 25,
+   "chaar": 4,
+   "do teen": null,
+   "five": 5,
+   "nahi": 0,
+   "teen": 3,
+   "twelve": null,
+   "x": null,
+   "दो": null,
+   "पांच": null,
+   "এক": 1,
+   "কেউ নেই": 0,
+   "পঁচিশ": 25,
+   "১২": 12
+  },
+  "purpose": {
+   "family trip": [
+    "leisure",
+    null,
+    false
+   ],
+   "ghoomne": [
+    "leisure",
+    null,
+    false
+   ],
+   "hackathon ke liye": [
+    "event",
+    "hackathon",
+    false
+   ],
+   "kaam se": [
+    "business",
+    "kaam",
+    false
+   ],
+   "office meeting": [
+    "business",
+    "office",
+    false
+   ],
+   "pata nahi": [
+    null,
+    null,
+    true
+   ],
+   "तीर्थ यात्रा": [
+    "pilgrimage",
+    null,
+    false
+   ],
+   "অফিসের মিটিং": [
+    "business",
+    "office",
+    false
+   ],
+   "জানি না": [
+    null,
+    null,
+    true
+   ],
+   "তীর্থে যাব": [
+    "pilgrimage",
+    null,
+    false
+   ]
+  }
+ },
+ "prompt": {
+  "": {
+   "len": 11889,
+   "sha": "77b8a4c8d304c1a7"
+  },
+  " bn ": {
+   "len": 11885,
+   "sha": "eeadac117bb3bf48"
+  },
+  "HI": {
+   "len": 11899,
+   "sha": "71dc4d6a8e512ad9"
+  },
+  "None": {
+   "len": 11889,
+   "sha": "77b8a4c8d304c1a7"
+  },
+  "auto": {
+   "len": 11889,
+   "sha": "77b8a4c8d304c1a7"
+  },
+  "bn": {
+   "len": 11885,
+   "sha": "eeadac117bb3bf48"
+  },
+  "en": {
+   "len": 11866,
+   "sha": "e36a199264f1ef5f"
+  },
+  "hi": {
+   "len": 11899,
+   "sha": "71dc4d6a8e512ad9"
+  },
+  "ta": {
+   "len": 11889,
+   "sha": "77b8a4c8d304c1a7"
+  },
+  "xx": {
+   "len": 11889,
+   "sha": "77b8a4c8d304c1a7"
+  }
+ },
+ "prompt_default": {
+  "len": 11889,
+  "sha": "1c48471032994a37"
+ },
+ "readback": {
+  "full|bn": "Kolkata থেকে Darjeeling, 10 মার্চ থেকে 12 মার্চ, 2 রাত, 2 জন প্রাপ্তবয়স্ক, 1 জন বাচ্চা, আপনার hackathon-এর জন্য, Mall Road-এর কাছে। ঠিক আছে?",
+  "full|en": "Kolkata to Darjeeling, 10 March to 12 March, 2 nights, 2 adults, 1 child, for your hackathon, near Mall Road. Is that right?",
+  "full|hi": "Kolkata se Darjeeling, 10 March se 12 March, do raat, do bade log, ek bachcha, hackathon ke liye, Mall Road ke paas. Sahi hai?",
+  "plain|bn": "10 মার্চ থেকে 12 মার্চ, 2 রাত। ঠিক আছে?",
+  "plain|en": "10 March to 12 March, 2 nights. Is that right?",
+  "plain|hi": "10 March se 12 March, do raat. Sahi hai?"
+ },
+ "stt_openai_form": [
+  [
+   [
+    "model",
+    "gpt-transcribe"
+   ],
+   [
+    "prompt",
+    "Namaste. Mujhe Delhi se Jaipur jaana hai, 3 din ke liye, budget 20 hazaar. Itinerary dikhao."
+   ]
+  ],
+  [
+   [
+    "model",
+    "gpt-transcribe"
+   ],
+   [
+    "prompt",
+    "নমস্কার। আমি কলকাতা থেকে দার্জিলিং যেতে চাই, 3 দিনের জন্য, বাজেট 20 হাজার। ইটিনেরারি দেখান।"
+   ],
+   [
+    "languages[]",
+    "bn"
+   ]
+  ],
+  [
+   [
+    "model",
+    "gpt-transcribe"
+   ],
+   [
+    "prompt",
+    "Namaste. Mujhe Delhi se Jaipur jaana hai, 3 din ke liye, budget 20 hazaar. Itinerary dikhao."
+   ],
+   [
+    "languages[]",
+    "hi"
+   ]
+  ],
+  [
+   [
+    "model",
+    "gpt-transcribe"
+   ],
+   [
+    "prompt",
+    "Namaste. Mujhe Delhi se Jaipur jaana hai, 3 din ke liye, budget 20 hazaar. Itinerary dikhao."
+   ],
+   [
+    "languages[]",
+    "en"
+   ]
+  ]
+ ],
+ "stt_sarvam_consts": [
+  "saaras:v4",
+  "translit",
+  "unknown",
+  [
+   "trips"
+  ]
+ ],
+ "stt_sarvam_form": [
+  {
+   "data": {
+    "keyterms": "[\"trips\"]",
+    "language_code": "unknown",
+    "mode": "translit",
+    "model": "saaras:v4"
+   },
+   "header_names": [
+    "api-subscription-key"
+   ],
+   "timeout": 20,
+   "url": "https://api.sarvam.ai/speech-to-text"
+  }
+ ],
+ "summary": {
+  "full|bn": "Goa, x থেকে y, z, বাজেট ₹1। Confirm চাপলে রিভিউ পেজের তথ্য সেভ হবে। ভয়েস দিয়ে ট্রিপ আর ফেরানো যাবে না।",
+  "full|en": "Goa, x to y, z, budget ₹1. Confirm saves what's on the review page. A trip can't be undone by voice.",
+  "full|hi": "Goa, x se y, z, budget ₹1. Confirm review page ki details save karega. Trip voice se undo nahi hogi.",
+  "plain|bn": "Goa, x থেকে y, z, বাজেট ₹1। Confirm চাপলে রিভিউ পেজের তথ্য সেভ হবে। ভয়েস দিয়ে ট্রিপ আর ফেরানো যাবে না।",
+  "plain|en": "Goa, x to y, z, budget ₹1. Confirm saves what's on the review page. A trip can't be undone by voice.",
+  "plain|hi": "Goa, x se y, z, budget ₹1. Confirm review page ki details save karega. Trip voice se undo nahi hogi."
+ },
+ "tts": {
+  "model": "bulbul:v3",
+  "pace": 1.0,
+  "rate": 22050,
+  "resolve_speaker": {
+   "bulbul:v3|None|None": "ritu",
+   "bulbul:v3|None|aayan_hi_conversational": "ritu",
+   "bulbul:v3|None|arvind": "rahul",
+   "bulbul:v3|None|female": "ritu",
+   "bulbul:v3|None|meera": "ritu",
+   "bulbul:v3|None|ritu": "ritu",
+   "bulbul:v3|None|xx": "ritu",
+   "bulbul:v3|aayan_hi_conversational|None": "ritu",
+   "bulbul:v3|aayan_hi_conversational|aayan_hi_conversational": "ritu",
+   "bulbul:v3|aayan_hi_conversational|arvind": "rahul",
+   "bulbul:v3|aayan_hi_conversational|female": "ritu",
+   "bulbul:v3|aayan_hi_conversational|meera": "ritu",
+   "bulbul:v3|aayan_hi_conversational|ritu": "ritu",
+   "bulbul:v3|aayan_hi_conversational|xx": "ritu",
+   "bulbul:v3|ritu|None": "ritu",
+   "bulbul:v3|ritu|aayan_hi_conversational": "ritu",
+   "bulbul:v3|ritu|arvind": "rahul",
+   "bulbul:v3|ritu|female": "ritu",
+   "bulbul:v3|ritu|meera": "ritu",
+   "bulbul:v3|ritu|ritu": "ritu",
+   "bulbul:v3|ritu|xx": "ritu",
+   "bulbul:v4-flash|None|None": null,
+   "bulbul:v4-flash|None|aayan_hi_conversational": "aayan_hi_conversational",
+   "bulbul:v4-flash|None|arvind": null,
+   "bulbul:v4-flash|None|female": null,
+   "bulbul:v4-flash|None|meera": null,
+   "bulbul:v4-flash|None|ritu": null,
+   "bulbul:v4-flash|None|xx": null,
+   "bulbul:v4-flash|aayan_hi_conversational|None": "aayan_hi_conversational",
+   "bulbul:v4-flash|aayan_hi_conversational|aayan_hi_conversational": "aayan_hi_conversational",
+   "bulbul:v4-flash|aayan_hi_conversational|arvind": "aayan_hi_conversational",
+   "bulbul:v4-flash|aayan_hi_conversational|female": "aayan_hi_conversational",
+   "bulbul:v4-flash|aayan_hi_conversational|meera": "aayan_hi_conversational",
+   "bulbul:v4-flash|aayan_hi_conversational|ritu": "aayan_hi_conversational",
+   "bulbul:v4-flash|aayan_hi_conversational|xx": "aayan_hi_conversational",
+   "bulbul:v4-flash|ritu|None": "ritu",
+   "bulbul:v4-flash|ritu|aayan_hi_conversational": "ritu",
+   "bulbul:v4-flash|ritu|arvind": "ritu",
+   "bulbul:v4-flash|ritu|female": "ritu",
+   "bulbul:v4-flash|ritu|meera": "ritu",
+   "bulbul:v4-flash|ritu|ritu": "ritu",
+   "bulbul:v4-flash|ritu|xx": "ritu"
+  },
+  "retry_language": {
+   "bulbul:v3|None|bn-IN": null,
+   "bulbul:v3|None|en-IN": null,
+   "bulbul:v3|None|hi-IN": null,
+   "bulbul:v3|aayan_hi_conversational|bn-IN": null,
+   "bulbul:v3|aayan_hi_conversational|en-IN": null,
+   "bulbul:v3|aayan_hi_conversational|hi-IN": null,
+   "bulbul:v3|ritu|bn-IN": null,
+   "bulbul:v3|ritu|en-IN": null,
+   "bulbul:v3|ritu|hi-IN": null,
+   "bulbul:v3|x_bn_y|bn-IN": null,
+   "bulbul:v3|x_bn_y|en-IN": null,
+   "bulbul:v3|x_bn_y|hi-IN": null,
+   "bulbul:v4-flash|None|bn-IN": null,
+   "bulbul:v4-flash|None|en-IN": null,
+   "bulbul:v4-flash|None|hi-IN": null,
+   "bulbul:v4-flash|aayan_hi_conversational|bn-IN": null,
+   "bulbul:v4-flash|aayan_hi_conversational|en-IN": "hi-IN",
+   "bulbul:v4-flash|aayan_hi_conversational|hi-IN": null,
+   "bulbul:v4-flash|ritu|bn-IN": null,
+   "bulbul:v4-flash|ritu|en-IN": null,
+   "bulbul:v4-flash|ritu|hi-IN": null,
+   "bulbul:v4-flash|x_bn_y|bn-IN": null,
+   "bulbul:v4-flash|x_bn_y|en-IN": null,
+   "bulbul:v4-flash|x_bn_y|hi-IN": null
+  },
+  "sarvam_language": {
+   "": "hi-IN",
+   "HI": "hi-IN",
+   "None": "hi-IN",
+   "bn": "bn-IN",
+   "en": "en-IN",
+   "hi": "hi-IN",
+   "ta": "hi-IN",
+   "ur": "hi-IN",
+   "xx": "hi-IN"
+  },
+  "speaker_default": "ritu",
+  "template_language": {
+   "None|Mujhe Delhi jaana hai": "hi",
+   "None|None": "hi",
+   "None|show my trips": "en",
+   "None|আমি যেতে চাই": "hi",
+   "bn|Mujhe Delhi jaana hai": "hi",
+   "bn|None": "hi",
+   "bn|show my trips": "en",
+   "bn|আমি যেতে চাই": "hi",
+   "en|Mujhe Delhi jaana hai": "hi",
+   "en|None": "en",
+   "en|show my trips": "en",
+   "en|আমি যেতে চাই": "en",
+   "hi|Mujhe Delhi jaana hai": "hi",
+   "hi|None": "hi",
+   "hi|show my trips": "en",
+   "hi|আমি যেতে চাই": "hi"
+  }
+ },
+ "words": {
+  "day_words": {
+   "2027-01-05|bn": "আজ",
+   "2027-01-05|en": "Today",
+   "2027-01-05|hi": "Aaj",
+   "2027-01-06|bn": "কাল",
+   "2027-01-06|en": "Tomorrow",
+   "2027-01-06|hi": "Kal",
+   "2027-01-07|bn": "পরশু",
+   "2027-01-07|en": "The day after tomorrow",
+   "2027-01-07|hi": "Parso",
+   "2027-01-20|bn": "20 জানুয়ারি",
+   "2027-01-20|en": "On 20 Jan",
+   "2027-01-20|hi": "20 Jan ko"
+  },
+  "nights": {
+   "0|bn": "0 রাত",
+   "0|en": "0 nights",
+   "0|hi": "shunya raat",
+   "10|bn": "10 রাত",
+   "10|en": "10 nights",
+   "10|hi": "das raat",
+   "11|bn": "11 রাত",
+   "11|en": "11 nights",
+   "11|hi": "gyaarah raat",
+   "12|bn": "12 রাত",
+   "12|en": "12 nights",
+   "12|hi": "baarah raat",
+   "1|bn": "1 রাত",
+   "1|en": "1 night",
+   "1|hi": "ek raat",
+   "2|bn": "2 রাত",
+   "2|en": "2 nights",
+   "2|hi": "do raat",
+   "30|bn": "30 রাত",
+   "30|en": "30 nights",
+   "30|hi": "tees raat",
+   "3|bn": "3 রাত",
+   "3|en": "3 nights",
+   "3|hi": "teen raat",
+   "4|bn": "4 রাত",
+   "4|en": "4 nights",
+   "4|hi": "chaar raat",
+   "5|bn": "5 রাত",
+   "5|en": "5 nights",
+   "5|hi": "paanch raat",
+   "6|bn": "6 রাত",
+   "6|en": "6 nights",
+   "6|hi": "chhe raat",
+   "7|bn": "7 রাত",
+   "7|en": "7 nights",
+   "7|hi": "saat raat",
+   "8|bn": "8 রাত",
+   "8|en": "8 nights",
+   "8|hi": "aath raat",
+   "9|bn": "9 রাত",
+   "9|en": "9 nights",
+   "9|hi": "nau raat"
+  },
+  "or_and": {
+   "and": {
+    "bn": " আর ",
+    "en": " and ",
+    "hi": " aur "
+   },
+   "or": {
+    "bn": " নাকি ",
+    "en": " or ",
+    "hi": " ya "
+   }
+  },
+  "rough_distance": {
+   "1000|bn": "প্রায় 1 কিলোমিটার",
+   "1000|en": "about 1 km",
+   "1000|hi": "lagbhag 1 kilometer",
+   "120|bn": "প্রায় 100 মিটার",
+   "120|en": "about 100 metres",
+   "120|hi": "lagbhag 100 meter",
+   "1234|bn": "প্রায় 1.2 কিলোমিটার",
+   "1234|en": "about 1.2 km",
+   "1234|hi": "lagbhag 1.2 kilometer",
+   "15500|bn": "প্রায় 16 কিলোমিটার",
+   "15500|en": "about 16 km",
+   "15500|hi": "lagbhag 16 kilometer",
+   "250000|bn": "প্রায় 250 কিলোমিটার",
+   "250000|en": "about 250 km",
+   "250000|hi": "lagbhag 250 kilometer",
+   "30|bn": "প্রায় 50 মিটার",
+   "30|en": "about 50 metres",
+   "30|hi": "lagbhag 50 meter",
+   "999|bn": "প্রায় 1000 মিটার",
+   "999|en": "about 1000 metres",
+   "999|hi": "lagbhag 1000 meter"
+  },
+  "say_date": {
+   "2027-01-05|None": "5 January",
+   "2027-01-05|bn": "5 জানুয়ারি",
+   "2027-01-05|en": "5 January",
+   "2027-01-05|hi": "5 January",
+   "2027-06-15|None": "15 June",
+   "2027-06-15|bn": "15 জুন",
+   "2027-06-15|en": "15 June",
+   "2027-06-15|hi": "15 June",
+   "2027-12-31|None": "31 December",
+   "2027-12-31|bn": "31 ডিসেম্বর",
+   "2027-12-31|en": "31 December",
+   "2027-12-31|hi": "31 December"
+  }
+ }
+}
