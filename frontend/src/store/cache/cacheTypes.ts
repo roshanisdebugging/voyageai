@@ -12,6 +12,7 @@ export const CACHE_TTL = {
   tripDetails: 2 * 60_000,
   savedPlaces: 5 * 60_000,
   tourGuide: 60_000,
+  billing: 60_000,
   nearby: 5 * 60_000,
   placesSearch: 10 * 60_000,
 } as const;

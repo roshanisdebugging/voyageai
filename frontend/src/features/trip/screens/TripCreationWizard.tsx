@@ -14,6 +14,9 @@ import { applyDraftToState, buildCreateTripPayload, type WizardState } from '../
 import { MapPin, Calendar, Sparkles, ArrowLeft, RefreshCw, AlertCircle, Wallet, Baby, User, Users, Briefcase } from 'lucide-react';
 import { TripReviewChecklist } from './TripReviewChecklist';
 import './trip-planner.css';
+import { PlanLimitError } from '../../../services/billingApi';
+import { limitMessage } from '../../../components/billing/upgradeModel';
+import { PlanLimitNotice } from '../../../components/billing/PlanLimitNotice';
 import { announceTripCreated, setReviewShowing, VOICE_SUBMIT_REVIEW } from '../../../voice/reviewState';
 
 /**
@@ -150,6 +153,7 @@ export const TripCreationWizard: React.FC = () => {
 
   const [dateError, setDateError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [planLimit, setPlanLimit] = useState<string | null>(null);
 
   // All the wizard's values as one object (wizardState.ts holds the pure steps, shared with the tests).
   const wizardState = (): WizardState => ({
@@ -285,6 +289,7 @@ export const TripCreationWizard: React.FC = () => {
       return;
     }
     setSubmitError(null);
+    setPlanLimit(null);
     submittingRef.current = true;
     try {
       await createTrip(buildCreateTripPayload({ ...wizardState(), destination }));
@@ -292,7 +297,8 @@ export const TripCreationWizard: React.FC = () => {
       announceTripCreated(); // voice: the draft for this trip can go
       navigate('/trip/itinerary');
     } catch (err: any) {
-      setSubmitError(err?.message || 'Could not create the trip. Please try again.');
+      if (err instanceof PlanLimitError) setPlanLimit(limitMessage(err.limit));
+      else setSubmitError(err?.message || 'Could not create the trip. Please try again.');
     } finally {
       submittingRef.current = false;
     }
@@ -743,6 +749,8 @@ export const TripCreationWizard: React.FC = () => {
               {!destination && (
                 <p className="text-sm text-(--itinerary-muted)">Choose a destination to proceed.</p>
               )}
+
+              {planLimit && <PlanLimitNotice message={planLimit} />}
 
               {submitError && (
                 <div role="alert" className="flex items-center gap-2 rounded-2xl border border-(--itinerary-error) bg-(--itinerary-error-surface) p-3 text-(--itinerary-error) text-xs font-semibold">

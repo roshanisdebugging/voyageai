@@ -18,6 +18,21 @@ export interface WsRequestFrame {
   token?: string;
 }
 
+/** A refused request. Keeps what the server sent, e.g. status 402 with the plan-limit body. */
+export class WsError extends Error {
+  status?: number;
+  data?: unknown;
+  errorCode?: string;
+
+  constructor(frame: { status?: number | string; data?: unknown; error?: string | null; error_code?: string }) {
+    super(frame.error || 'WebSocket request failed');
+    this.name = 'WsError';
+    this.status = typeof frame.status === 'number' ? frame.status : undefined;
+    this.data = frame.data;
+    this.errorCode = frame.error_code;
+  }
+}
+
 export interface WsResponseFrame {
   id?: string;
   action?: string;
@@ -187,7 +202,7 @@ class WebSocketClient {
         if (frame.status === 401 && !sentAction.startsWith('auth:')) {
           notifySessionExpired();
         }
-        pending.reject(new Error(frame.error || 'WebSocket request failed'));
+        pending.reject(new WsError(frame));
       } else {
         pending.resolve(frame.data);
       }

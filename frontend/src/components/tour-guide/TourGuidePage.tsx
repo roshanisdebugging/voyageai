@@ -15,6 +15,7 @@ import { FormattedText } from '../common/FormattedText';
 import { streamTourGuideMessage, GuideStreamFailure, cleanGuidePlaces, type GuidePlace } from '../../services/tourGuideApi';
 import { GuidePlaceCards } from './GuidePlaceCards';
 import './guide-theme.css';
+import { limitNotice, type LimitNotice } from '../billing/upgradeModel';
 
 // To load the font, add this to index.html:
 // <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -82,6 +83,7 @@ export interface ChatMsg {
 
 const MAX_CHARS = 1000;
 const WARNING_THRESHOLD = 900;
+const UPGRADE_CHIP = 'Go to Upgrade';
 
 export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; docked?: boolean }> = ({ micSlotRef, docked = false }) => {
   const dispatch = useDispatch();
@@ -302,6 +304,19 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
         }
       ]);
     };
+    // A plan limit (or sending too fast): say so, rather than blaming the connection.
+    const showLimit = (notice: LimitNotice) => {
+      revertUserMessage();
+      setMessages(prev => [
+        ...prev.filter(m => m.id !== assistantId),
+        {
+          id: `err_${Date.now()}`,
+          role: 'assistant',
+          content: notice.message,
+          metadata: { chips: notice.upgrade ? [UPGRADE_CHIP] : [], error: 'PLAN_LIMIT' },
+        }
+      ]);
+    };
     // Shown text stays, marked incomplete with a Retry chip. Nothing is cached: the server saved nothing.
     const markIncomplete = (code: string) => {
       revertUserMessage();
@@ -365,7 +380,9 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
         method: 'POST',
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        throw new GuideStreamFailure(`HTTP ${res.status}`, { status: res.status, body: await res.json().catch(() => null) });
+      }
       finishWith(await res.json());
     };
 
@@ -386,7 +403,9 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
         },
       });
     } catch (err) {
-      if (controller.signal.aborted) {
+      const refused = err instanceof GuideStreamFailure ? limitNotice(err.status, err.body) : null;
+      if (refused) showLimit(refused);
+      else if (controller.signal.aborted) {
         // Stop: keep what was shown (marked stopped), drop an empty bubble. The server saves nothing.
         if (shown) markIncomplete('STOPPED');
         else {
@@ -398,7 +417,10 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
           await sendViaJson();
         } catch (fallbackErr) {
           console.error('[CONCIERGE CHAT ERROR]', fallbackErr);
-          showConnectionError();
+          const notice = fallbackErr instanceof GuideStreamFailure
+            ? limitNotice(fallbackErr.status, fallbackErr.body) : null;
+          if (notice) showLimit(notice);
+          else showConnectionError();
         }
       } else if (shown) {
         markIncomplete('STREAM_BROKEN');
@@ -448,6 +470,10 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
 
   // Retry on an error / incomplete bubble resends the question that failed, not the word "Retry".
   const handleChip = (m: ChatMsg, chip: string) => {
+    if (chip === UPGRADE_CHIP) {
+      navigate('/upgrade');
+      return;
+    }
     if (/^retry/i.test(chip) && m.metadata?.retryText) {
       handleSend(m.metadata.retryText, m.metadata.retryOf);
       return;
@@ -539,7 +565,7 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
 
             {/* Body Copy */}
             <p className="mt-2.5 text-[var(--guide-muted)] text-sm leading-relaxed">
-              Your message exceeds the 1,000 character limit for the standard tier. Please shorten your message or upgrade to Cruiser Pro for unlimited long-form travel planning and priority LLM routing.
+              Your message exceeds the 1,000 character limit. Please shorten your message.
             </p>
 
             {/* Character Overflow Info Box */}
@@ -556,7 +582,10 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
             <div className="mt-6 flex flex-col sm:flex-row items-center gap-3">
               <button
                 type="button"
-                onClick={() => setShowUpgradeModal(false)}
+                onClick={() => {
+                  setShowUpgradeModal(false);
+                  navigate('/upgrade');
+                }}
                 className="w-full sm:flex-1 guide-action font-medium px-4 py-2.5 rounded-lg transition-colors text-sm cursor-pointer"
               >
                 Upgrade Plan
@@ -607,7 +636,7 @@ export const TourGuidePage: React.FC<{ micSlotRef?: React.Ref<HTMLDivElement>; d
           onAddCard={(card) => void handleAddToItinerary(card)}
           onUseLocation={askWithMyLocation}
           locating={askAfterLocation !== null}
-          onUpgrade={() => setShowUpgradeModal(true)}
+          onUpgrade={() => navigate('/upgrade')}
         />
         {upgradeModal}
       </>

@@ -3,7 +3,8 @@ import { useStore } from 'react-redux';
 import type { Trip, TripDraft, CreateTripPayload, TripStatus, Itinerary, ItineraryStatus, TripStay, TripTransport, TripExpense } from './types';
 import { tripRepository } from './tripRepository';
 import { useAuth } from '../../auth/AuthContext';
-import { wsClient } from '../../services/wsClient';
+import { wsClient, WsError } from '../../services/wsClient';
+import { PlanLimitError, parsePlanLimit } from '../../services/billingApi';
 import { useSyncRevalidation } from '../../utils/useSyncRevalidation';
 import { getApiBaseUrl, fetchWithAuth } from '../../config/apiConfig';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -339,6 +340,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         createdTrip = await wsClient.sendRequest('trips:create', { ...payload, clientRequestId });
       } catch (wsErr) {
+        const wsLimit = wsErr instanceof WsError ? parsePlanLimit(wsErr.status ?? 0, wsErr.data) : null;
+        if (wsLimit) throw new PlanLimitError(wsLimit); // HTTP would only be refused again
         console.warn('WebSocket trip creation failed, retrying over HTTP.', wsErr);
         try {
           const res = await fetchWithAuth(`${getApiBaseUrl()}/api/trips`, {
@@ -347,6 +350,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
+            const limit = parsePlanLimit(res.status, errData);
+            if (limit) throw new PlanLimitError(limit);
             throw new Error(errData.detail || 'Could not create the trip. Please try again.');
           }
           createdTrip = await res.json();
