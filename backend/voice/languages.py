@@ -22,6 +22,7 @@ A new language is one entry here (has_templates=False until its templates are wr
 """
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
@@ -49,7 +50,7 @@ class Language:
     script: Optional[tuple] = None           # (first, last) code point of its script: letters a booking name may hold
 
 
-LANGUAGES: Dict[str, Language] = {
+_ALL_LANGUAGES: Dict[str, Language] = {
     "hi": Language("hi", "Hindi", "हिन्दी", stt_code="hi", tts_code="hi-IN",
                    prompt_name="Hindi (Hinglish in Roman script is fine)", has_templates=True),
     "en": Language("en", "English", "English", stt_code="en", tts_code="en-IN", prompt_name="English",
@@ -58,7 +59,67 @@ LANGUAGES: Dict[str, Language] = {
     # booking_voice.py, draft.py, trip_purpose.py and voice/text_utils.py
     "bn": Language("bn", "Bengali (beta)", "বাংলা", stt_code="bn", tts_code="bn-IN",
                    prompt_name="Bengali (Bangla script)", has_templates=True),
+    # A language added by a pack (voice/lang_packs/ta.py). Off until VOICE_BETA_LANGUAGES=ta (see beta_enabled).
+    # Colloquial spoken Tamil in Tamil script; STT pinned to ta-IN (codemix), its own male voice.
+    "ta": Language("ta", "Tamil (beta)", "தமிழ்", stt_code="ta", tts_code="ta-IN",
+                   prompt_name="Tamil (colloquial spoken Tamil, Tamil script)", has_templates=True, pack=True,
+                   beta=True, livekit_only=True, sarvam_stt_code="ta-IN", speaker="vijay_ta_narration",
+                   script=(0x0B80, 0x0BFF)),
 }
+
+# Beta languages (a pack, beta=True) are OFF until VOICE_BETA_LANGUAGES (comma separated codes, e.g. "ta") lists them in
+# the server's own .env. Off = the language is unknown: "auto" for a choice, "hi" for tkey, as if it were not in the table.
+BETA_ENV = "VOICE_BETA_LANGUAGES"
+
+
+def beta_enabled(code: str) -> bool:
+    return code in {c.strip().lower() for c in (os.getenv(BETA_ENV) or "").split(",") if c.strip()}
+
+
+def _on(lang: Optional["Language"]) -> bool:
+    return lang is not None and (not lang.beta or beta_enabled(lang.code))
+
+
+class _VisibleLanguages(dict):
+    """LANGUAGES: hi / en / bn always, plus a beta language only while VOICE_BETA_LANGUAGES lists it. A language that is
+    off is not in the table at all (not in get / in / iteration), so no caller needs to know about the switch. Reads the
+    environment on every access (nothing is cached), so a server that sets the variable needs no restart logic."""
+
+    def _view(self) -> Dict[str, Language]:
+        return {code: lang for code, lang in dict.items(self) if _on(lang)}
+
+    def __getitem__(self, code):
+        return self._view()[code]
+
+    def get(self, code, default=None):
+        return self._view().get(code, default)
+
+    def __contains__(self, code):
+        return code in self._view()
+
+    def __iter__(self):
+        return iter(self._view())
+
+    def __len__(self):
+        return len(self._view())
+
+    def keys(self):
+        return self._view().keys()
+
+    def values(self):
+        return self._view().values()
+
+    def items(self):
+        return self._view().items()
+
+    def __setitem__(self, code, lang):      # tests register a made-up language
+        dict.__setitem__(self, code, lang)
+
+    def __repr__(self):
+        return repr(self._view())
+
+
+LANGUAGES: Dict[str, Language] = _VisibleLanguages(_ALL_LANGUAGES)     # the dict itself holds every language; reads are filtered
 
 _FALLBACK_LOGGED: set = set()      # (conversation_id, code): "templates=fallback_en" logged once per conversation
 _FALLBACK_LOCK = threading.Lock()
@@ -74,7 +135,7 @@ def tkey(lang: Optional[str]) -> str:
     """The template key for a reply language: a language with templates as is; anything else "hi" (what the code
     did before Bengali: every non-English language read the Hinglish templates)."""
     found = LANGUAGES.get(lang or "")
-    return lang if found is not None and found.has_templates else "hi"
+    return lang if found is not None and found.has_templates and _on(found) else "hi"
 
 
 def screen_lang(lang: Optional[str]) -> str:
@@ -89,7 +150,7 @@ def normalize_choice(value: Any) -> str:
         return AUTO
     code = value.strip().lower()[:10]
     lang = LANGUAGES.get(code)
-    return code if lang is not None and lang.selectable else AUTO
+    return code if lang is not None and lang.selectable and _on(lang) else AUTO
 
 
 def chosen(choice: Optional[str]) -> Optional[Language]:
@@ -151,7 +212,7 @@ def speaker_for_tts_code(code: Optional[str]) -> Optional[str]:
     """The own voice of the language spoken with this Sarvam code ("ta-IN"), or None: hi / en / bn and any language
     without its own speaker use the global VOICE_TTS_SPEAKER, exactly as before."""
     for lang in LANGUAGES.values():
-        if lang.speaker and lang.tts_code == code:
+        if lang.speaker and lang.tts_code == code and _on(lang):
             return lang.speaker
     return None
 
@@ -160,7 +221,7 @@ def script_range(lang: Optional[str]) -> Optional[tuple]:
     """The code-point range of a language's script for booking names (Tamil: 0x0B80-0x0BFF), or None: hi / en / bn
     and every language without one (the existing rules apply)."""
     found = LANGUAGES.get(lang or "")
-    return found.script if found is not None else None
+    return found.script if found is not None and _on(found) else None
 
 
 def is_beta(choice: Optional[str]) -> bool:

@@ -32,7 +32,18 @@ MODULES = ["voice.agent", "voice.draft", "voice.booking_voice", "voice.pages", "
            "voice.tools.actions", "voice.tools.smart", "voice.languages", "voice.lang", "voice.confirm_words",
            "voice.bn_words", "voice.text_utils", "booking_flow", "booking_mail", "tour_guide_service", "guide_places",
            "trip_purpose"]
-SKIP = {"LANGUAGES", "OR_WORD", "AND_WORD"}      # the table itself / joining words (checked below on their own)
+SKIP = {"LANGUAGES", "_ALL_LANGUAGES"}      # the language table itself
+# Collections with Bangla in them that a pack does NOT fill, and why (everything else with Bangla in it is required).
+IGNORE_WORDS = {
+    "voice.bn_words:BN_NUMBERS": "an index list (0..100): a language gives its numbers as {word: n} (BN_NUMBER_VARIANTS)",
+    "voice.bn_words:BN_MONTHS": "an index list: a language gives its months as {word: n} (BN_MONTH_VARIANTS) and lookups.month_name",
+    "voice.draft:BN_MONTHS": "the same list, imported", "voice.tools.lookups:BN_MONTHS": "the same list, imported",
+    "voice.confirm_words:POSITIVE_BN": "merged into _POSITIVE at import (the pack fills _POSITIVE)",
+    "voice.confirm_words:POSITIVE_PHRASES_BN": "merged into _POSITIVE_PHRASES at import (the pack fills that)",
+    "voice.confirm_words:NEGATIVE_BN": "merged into _NEGATIVE at import (the pack fills _NEGATIVE)",
+    "voice.confirm_words:FILLER_BN": "merged into _FILLER at import (the pack fills _FILLER)",
+    "voice.booking_voice:BN_AIRLINES": "merged into _AIRLINE_PHRASES / _SAID_PHRASES at import (the pack fills those)",
+}
 failed = 0
 
 
@@ -46,6 +57,16 @@ def has_bangla(s) -> bool:
     return isinstance(s, str) and any("ঀ" <= ch <= "৿" for ch in s)
 
 
+def has_bangla_deep(o) -> bool:
+    if isinstance(o, str):
+        return has_bangla(o)
+    if isinstance(o, dict):
+        return any(has_bangla_deep(k) or has_bangla_deep(v) for k, v in o.items())
+    if isinstance(o, (list, tuple, set, frozenset)):
+        return any(has_bangla_deep(x) for x in o)
+    return False
+
+
 def requirements() -> dict:
     """What a pack must hold, read from the voice modules and their lt() / data() / fn() call sites."""
     tables, words = [], []
@@ -54,15 +75,13 @@ def requirements() -> dict:
         for n, v in sorted(vars(mod).items()):
             if n.startswith("__") or n in SKIP:
                 continue
-            if isinstance(v, dict) and v:
-                if "bn" in v and set(v) <= LANGS | {"bn"}:
-                    tables.append(f"{m}:{n}")
-                elif all(isinstance(x, dict) and "bn" in x and set(x) <= LANGS for x in v.values()):
-                    tables.append(f"{m}:{n}")
-                elif any(has_bangla(k) for k in v) and not set(v) <= LANGS:
-                    words.append(f"{m}:{n}")
-            elif isinstance(v, (set, frozenset)) and v and any(has_bangla(x) for x in v):
-                words.append(f"{m}:{n}")
+            ref = f"{m}:{n}"
+            if isinstance(v, dict) and v and "bn" in v and set(v) <= LANGS | {"bn"}:
+                tables.append(ref)
+            elif isinstance(v, dict) and v and all(isinstance(x, dict) and "bn" in x and set(x) <= LANGS for x in v.values()):
+                tables.append(ref)
+            elif isinstance(v, (set, frozenset, list, tuple, dict)) and v and has_bangla_deep(v) and ref not in IGNORE_WORDS:
+                words.append(ref)
     strings, data, funcs = {}, set(), set()
     for path in list(BACKEND.joinpath("voice").rglob("*.py")) + [BACKEND / "booking_flow.py"]:
         if "lang_packs" in path.parts:
@@ -86,11 +105,18 @@ def problems(pack, req) -> list:
     out = []
     tables, wordz = getattr(pack, "TABLES", {}), getattr(pack, "WORDS", {})
     for ref in req["tables"]:
-        if not tables.get(ref):
+        if ref not in tables or (not tables[ref] and base_text(ref)):
             out.append(f"missing table {ref}")
     for ref in req["words"]:
-        if not wordz.get(ref):
+        given = wordz.get(ref)
+        if not given:
             out.append(f"missing word list {ref}")
+            continue
+        target = getattr(importlib.import_module(ref.partition(":")[0]), ref.partition(":")[2])
+        if isinstance(target, dict) and target and all(isinstance(v, (set, list, tuple, frozenset)) for v in target.values())                 and len(target) <= 10:
+            for key in target:      # a dict of word collections ({"morning": ...}): every key needs words
+                if not (isinstance(given, dict) and given.get(key)):
+                    out.append(f"word list {ref} misses key {key!r}")
     strings = getattr(pack, "STRINGS", {})
     for key, fields in req["strings"].items():
         text = strings.get(key)
@@ -106,7 +132,8 @@ def problems(pack, req) -> list:
             out.append(f"string {key} uses {sorted(used - fields)}, the call passes {sorted(fields)}")
         else:
             try:
-                text.format(**{f: "x" for f in fields})
+                specs = {f: sp for _, f, sp, _ in __import__("string").Formatter().parse(text) if f}
+                text.format(**{f: (1234 if specs.get(f) else "x") for f in fields})
             except Exception as err:     # a stray "{" or "}"
                 out.append(f"string {key} does not format: {type(err).__name__}")
     for key in req["data"]:
@@ -115,6 +142,21 @@ def problems(pack, req) -> list:
     for key in req["funcs"]:
         if not callable(getattr(pack, "FUNCS", {}).get(key)):
             out.append(f"missing helper {key}")
+    for ref, value in tables.items():       # a table text uses the same {fields} as the English one
+        target = getattr(importlib.import_module(ref.partition(":")[0]), ref.partition(":")[2], None)
+        if isinstance(target, dict):
+            pairs = ([(ref, value, base(target))] if any(k in LANGS for k in target) else
+                     [(f"{ref}[{k}]", value.get(k) if isinstance(value, dict) else None, base(v)) for k, v in target.items()])
+            for label, got, want in pairs:
+                if isinstance(want, str) and isinstance(got, str):
+                    try:
+                        a = {f for _, f, _, _ in __import__("string").Formatter().parse(got) if f}
+                        b = {f for _, f, _, _ in __import__("string").Formatter().parse(want) if f}
+                    except ValueError:
+                        out.append(f"table {label} has a stray brace")
+                        continue
+                    if a != b:
+                        out.append(f"table {label} uses {sorted(a)}, English uses {sorted(b)}")
     for ref, value in tables.items():       # a table text must exist, and a dict-of-dicts needs every field
         target = getattr(importlib.import_module(ref.partition(":")[0]), ref.partition(":")[2], None)
         if isinstance(target, dict) and not any(k in LANGS for k in target) and isinstance(value, dict):
@@ -135,6 +177,27 @@ def marked(value, code):
     return value
 
 
+def base_text(ref):
+    """The English text of a table ('' when the English one is deliberately empty, e.g. PURPOSE_SKIPPED)."""
+    target = getattr(importlib.import_module(ref.partition(":")[0]), ref.partition(":")[2], None)
+    return not (isinstance(target, dict) and target.get("en") == "")
+
+
+def fake_words(target, code):
+    """Words in the shape the target takes: a set / list of words, {word: value}, {key: words}, a list of phrases."""
+    word = f"{code}word"
+    if isinstance(target, dict):
+        if target and all(isinstance(v, (set, list, tuple, frozenset)) for v in target.values()):
+            return {k: [word] for k in target}
+        return {word: next(iter(target.values()))}
+    first = next(iter(target))
+    if isinstance(first, tuple) and len(first) == 2 and isinstance(first[0], tuple):
+        return [((word,), first[1])]          # (phrase words, name)
+    if isinstance(first, tuple):
+        return [(word,)]                       # a phrase
+    return [word]
+
+
 def fake_pack(req, code="zz") -> types.ModuleType:
     """A complete pack made from the requirements (every text is the English one with a marker)."""
     mod = types.ModuleType(f"voice.lang_packs.{code}")
@@ -148,7 +211,7 @@ def fake_pack(req, code="zz") -> types.ModuleType:
             mod.TABLES[ref] = {f: marked(base(v), code) for f, v in target.items()}
     for ref in req["words"]:
         target = getattr(importlib.import_module(ref.partition(":")[0]), ref.partition(":")[2])
-        mod.WORDS[ref] = {f"{code}word": 1} if isinstance(target, dict) else [f"{code}word"]
+        mod.WORDS[ref] = fake_words(target, code)
     for key, fields in req["strings"].items():
         mod.STRINGS[key] = f"[{code}] " + " ".join("{" + f + "}" for f in sorted(fields))
     for key in req["data"]:

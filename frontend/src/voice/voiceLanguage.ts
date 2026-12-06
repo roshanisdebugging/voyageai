@@ -29,12 +29,22 @@ export interface VoiceLanguageOption {
 /**
  * Languages offered ONLY on the LiveKit voice (the backend adds each with a language pack, voice/lang_packs/<code>.py,
  * and marks it livekit_only + beta in voice/languages.py). Tap-to-talk (/ws/voice) never offers them and never sends
- * them. Empty until the first pack ships. An entry looks like:
- *   { id: 'ta', label: 'தமிழ்', short: 'த', spoken: 'Tamil (beta)', beta: true }
+ * them. A language is OFF in every committed build: it shows only when frontend/.env (never committed) lists its code
+ * in VITE_VOICE_BETA_LANGUAGES (for example `ta`), and the server's backend/.env lists it in VOICE_BETA_LANGUAGES.
  */
-export const LIVEKIT_BETA_LANGUAGES = [] as const satisfies readonly VoiceLanguageOption[];
+const BETA_CATALOG = {
+  ta: { id: 'ta', label: 'தமிழ்', short: 'த', spoken: 'Tamil (beta)', beta: true },
+} as const satisfies Record<string, VoiceLanguageOption>;
 
-export type VoiceLanguage = BaseVoiceLanguage | (typeof LIVEKIT_BETA_LANGUAGES)[number]['id'];
+function enabledBeta(): VoiceLanguageOption[] {
+  const raw = String((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_VOICE_BETA_LANGUAGES ?? '');
+  const wanted = raw.split(',').map(code => code.trim()).filter(Boolean);
+  return Object.values(BETA_CATALOG).filter(option => wanted.includes(option.id));
+}
+
+export const LIVEKIT_BETA_LANGUAGES: readonly VoiceLanguageOption[] = enabledBeta();
+
+export type VoiceLanguage = BaseVoiceLanguage | keyof typeof BETA_CATALOG;
 
 export const VOICE_LANGUAGE_KEY = 'cruiser_voice_language';
 export const VOICE_LANGUAGE_CHANGED = 'voyage:voice-language';

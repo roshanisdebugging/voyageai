@@ -11,6 +11,8 @@ Run from backend/livekit_voice with the agent venv:  .venv/Scripts/python test_l
 import asyncio
 import os
 import sys
+
+os.environ["VOICE_BETA_LANGUAGES"] = "zz"      # beta languages are off until the server's env lists them
 from types import SimpleNamespace
 
 sys.path.insert(0, ".")

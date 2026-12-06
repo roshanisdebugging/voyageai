@@ -134,7 +134,12 @@ def main() -> int:
         print(f"wrote {FIXTURE.name}: {s}")
         return 0
     golden = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    want, have = Counter(golden["values"]), Counter(key(e) for e in entries)
+    # the language REGISTRY ({"hi": Language(...), ...}) is not text: its entries change when a language is added
+    registry = lambda k: "<expr:Language(" in k
+    want = Counter(k for k in golden["values"] if not registry(k))
+    have = Counter(k for k in (key(e) for e in entries) if not registry(k))
+    golden["stats"]["dicts"] = sum(want.values())
+    s["dicts"] = sum(have.values())
     failed = 0
 
     def check(name, ok, detail=""):

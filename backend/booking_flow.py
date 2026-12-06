@@ -486,8 +486,8 @@ def _person_label(s: BookingState, i: int, lang: str) -> str:
     if name:
         return name
     if _is_child(s, i):
-        return lt("booking_flow.person_label.1", lang, {"hi": "Bachcha {n}", "bn": "বাচ্চা {n}", "en": "Child {n}"}).format(n=i - s.adults + 1)
-    return lt("booking_flow.person_label.2", lang, {"hi": "Yatri {n}", "bn": "যাত্রী {n}", "en": "Traveller {n}"}).format(n=i + 1)
+        return lt("booking_flow.person_label.1", lang, {"hi": "Bachcha {n}", "bn": "বাচ্চা {n}", "en": "Child {n}"}, n=i - s.adults + 1).format(n=i - s.adults + 1)
+    return lt("booking_flow.person_label.2", lang, {"hi": "Yatri {n}", "bn": "যাত্রী {n}", "en": "Traveller {n}"}, n=i + 1).format(n=i + 1)
 
 
 # ---------------- applying answers

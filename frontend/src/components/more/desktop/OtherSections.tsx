@@ -95,9 +95,11 @@ export const VoiceSection: React.FC = () => {
           ))}
         </div>
       </Row>
-      <Row label="Test voice" description={value === 'auto' ? 'Plays one short sentence. With Auto, it is in English.' : 'Plays one short sentence in this language.'}>
-        <TestVoice language={value} />
-      </Row>
+      {(value === 'auto' || value === 'hi' || value === 'en' || value === 'bn') && (
+        <Row label="Test voice" description={value === 'auto' ? 'Plays one short sentence. With Auto, it is in English.' : 'Plays one short sentence in this language.'}>
+          <TestVoice language={value} />
+        </Row>
+      )}
     </div>
   );
 };

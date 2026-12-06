@@ -10,11 +10,14 @@ A pack module has these (all optional except CODE):
             for a module-level dict keyed by language ({"hi": ..., "en": ..., "bn": ...}) the pack adds CODE -> text.
             For a dict of dicts (QUESTIONS[field][lang]) the value is {field: text}.
   WORDS     {"voice.agent:_YES_CORE": ["ஆம்", ...], ...}
-            for a module-level set / list of words the pack adds its own words to (set: added, list: appended,
-            dict {word: value}: the pack gives a dict).
+            for a module-level word collection the pack adds its own words to: set / list: added; dict {word: value}:
+            updated; dict of word sets ({"morning": [...]}): merged key by key; a list of phrases: tuples are appended;
+            tuple / frozenset: rebound in its module.
   STRINGS   {"lookups.no_place": "text with {name}", ...}
             the inline replies, one per lt(...) call site (see lt below). Fields are .format() names.
   DATA      {"lookups.day_words.1": {0: "...", 1: "...", 2: "..."}}   a non-sentence value of a data() call site
+  AFTER     a function run once after the words are in (to rebuild a set computed from others at import)
+  RESET     ("voice.bn_words:_NUM", ...)   module caches set back to None after the words are added
   FUNCS     {"draft.nights_words": callable, ...}
             the few language-specific helpers (plural rules, number words); see fn().
 
@@ -70,19 +73,46 @@ def install(code: Optional[str]) -> bool:
                 for field, text in value.items():
                     target[field][code] = text
         for ref, words in getattr(pack, "WORDS", {}).items():
-            target = _target(ref)
-            if isinstance(target, set):
-                target.update(words)
-            elif isinstance(target, dict):                                   # {word: number} and the like
-                target.update(words)
-            elif isinstance(target, list):
-                target.extend(w for w in words if w not in target)
-            else:                                                            # frozenset: rebound in its module
-                module, _, name = ref.partition(":")
-                setattr(importlib.import_module(module), name, type(target)(set(target) | set(words)))
+            _add_words(ref, words)
+        for ref in getattr(pack, "RESET", ()):          # lazily built caches that must be rebuilt with the new words
+            module, _, name = ref.partition(":")
+            setattr(importlib.import_module(module), name, None)
+        after = getattr(pack, "AFTER", None)
+        if callable(after):
+            after()
         _INSTALLED.add(code)
         HAS_PACKS = True
     return True
+
+
+def _add_words(ref: str, words: Any) -> None:
+    """Add a pack's words to the module-level collection `ref` ("module:NAME"), in place when the type allows it:
+    set / list / dict are extended; a tuple or frozenset (immutable) is rebound in its module (no module imports these
+    by name: tests/test_voice_lang_tamil.py checks that). A dict of word collections (_TIMES, _SERVICE_WORDS ...) is
+    merged key by key; a dict of word -> value (numbers, months) is updated."""
+    target = _target(ref)
+    if isinstance(target, dict):
+        if target and all(isinstance(v, (set, list, tuple, frozenset)) for v in target.values()):
+            for key, extra in words.items():
+                have = target.get(key)
+                if isinstance(have, set):
+                    have.update(extra)
+                elif isinstance(have, list):
+                    have.extend(w for w in extra if w not in have)
+                elif have is None:
+                    target[key] = type(next(iter(target.values())))(extra)
+                else:
+                    target[key] = type(have)(tuple(have) + tuple(w for w in extra if w not in have))
+        else:
+            target.update(words)
+    elif isinstance(target, set):
+        target.update(words)
+    elif isinstance(target, list):
+        target.extend(w for w in words if w not in target)
+    else:                                                    # tuple / frozenset: rebound in its module
+        module, _, name = ref.partition(":")
+        merged = tuple(target) + tuple(w for w in words if w not in target)
+        setattr(importlib.import_module(module), name, type(target)(merged) if isinstance(target, tuple) else frozenset(merged))
 
 
 def _target(ref: str):

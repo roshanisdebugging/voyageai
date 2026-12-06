@@ -26,6 +26,7 @@ import tests.voice_route_harness as H  # first: patches dotenv, the DB, Redis an
 
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "livekit_voice"))
+os.environ["VOICE_BETA_LANGUAGES"] = "zz"      # beta languages are off until the server's env lists them
 for name in ("VOICE_TTS_SPEAKER", "SARVAM_TTS_MODEL", "SARVAM_TTS_PACE", "SARVAM_TTS_SAMPLE_RATE", "VOICE_TTS_ENABLED",
              "ACK_TEXT_ZZ", "LINE_STT_FAILED_ZZ"):
     os.environ.pop(name, None)
