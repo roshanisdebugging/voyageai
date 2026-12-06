@@ -159,13 +159,25 @@ def listing(rate: Optional[int] = None) -> list:
     return [(key, text, path.exists()) for key, path, _code, text, _max in _items(rate)]
 
 
-def make(rate: Optional[int] = None) -> Dict[str, str]:
+def _lang_of(key: str) -> str:
+    return key.rsplit("-", 1)[1]
+
+
+def missing(langs, rate: Optional[int] = None) -> list:
+    """The keys make() would send to Sarvam for these languages (one call each). No network."""
+    rate = rate or tts_live.sample_rate()
+    return [key for key, p, _c, _t, _m in _items(rate) if _lang_of(key) in langs and not p.exists()]
+
+
+def make(rate: Optional[int] = None, langs=None) -> Dict[str, str]:
     """Creates the missing ack and line files (one REST TTS call per missing file; existing ones cost nothing).
     Returns {key: "made 0.62 s" / "exists 0.62 s" / "error ..."}."""
     rate = rate or tts_live.sample_rate()
     CACHE.mkdir(exist_ok=True)
     report = {}
     for key, p, code, text, max_s in _items(rate):
+        if langs is not None and _lang_of(key) not in langs:
+            continue
         if p.exists():
             report[key] = f"exists {len(p.read_bytes()) / 2 / rate:.2f} s"
             continue
