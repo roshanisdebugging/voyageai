@@ -20,7 +20,7 @@ from places import (MAP_SEARCH_UNAVAILABLE_MESSAGE, MapSearchUnavailable, resolv
                     search_nearby_restaurants,
                     validate_destination_payload)
 import auth
-from trip_lifecycle import create_trip_for_user, serialize_trip, close_finished_trips, TripValidationError
+from trip_lifecycle import create_trip_for_user, serialize_trip, close_finished_trips, activities_by_day, TripValidationError
 from ownership import (
     trip_id_candidates,
     find_owned_trip,
@@ -1331,8 +1331,9 @@ async def process_ws_action(
             return None
         days = db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itinerary.id).order_by(ItineraryDayModel.day_number).all()
         day_list = []
+        acts_by_day = activities_by_day(db, [d.id for d in days])
         for d in days:
-            acts = db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == d.id).all()
+            acts = acts_by_day.get(d.id, [])
             day_list.append({
                 "id": d.id,
                 "dayNumber": d.day_number,
@@ -2869,6 +2870,7 @@ def get_trip_by_id(
     itin = db.query(ItineraryModel).filter(ItineraryModel.trip_id == trip.id).first()
     if itin:
         days = db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itin.id).order_by(ItineraryDayModel.day_number.asc()).all()
+        acts_by_day = activities_by_day(db, [d.id for d in days])
         itinerary_data = {
             "id": itin.id,
             "tripId": itin.trip_id,
@@ -2897,7 +2899,7 @@ def get_trip_by_id(
                             "placeId": getattr(a, "place_id", None),
                             "verifyStatus": getattr(a, "verify_status", None)
                         }
-                        for a in db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == d.id).all()
+                        for a in acts_by_day.get(d.id, [])
                     ]
                 }
                 for d in days
@@ -3400,8 +3402,9 @@ def get_itinerary(
 
     if itin:
         days_records = db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itin.id).order_by(ItineraryDayModel.day_number).all()
+        acts_by_day = activities_by_day(db, [d.id for d in days_records])
         for d in days_records:
-            activities_records = db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == d.id).all()
+            activities_records = acts_by_day.get(d.id, [])
             activities_data = []
             for a in activities_records:
                 activities_data.append({
@@ -4452,20 +4455,18 @@ async def tour_guide_nearby(
     lat: float,
     lng: float,
     radius: int = 5000,
-    current_user: AuthUser = Depends(get_user_or_guest),
-    db: Session = Depends(get_db)
+    who=Depends(get_current_user_or_guest),
 ):
     """Discover nearby POIs within radius using Google Places Platform proxy with Redis caching."""
     radius = min(radius, 5000)
 
+    current_user, _profile, saved_prefs, _signed_in = who
     user_id = current_user.id
-    from models_db import UserPreferencesModel
-    user_prefs_obj = db.query(UserPreferencesModel).filter(UserPreferencesModel.user_id == user_id).first()
     user_prefs = None
-    if user_prefs_obj:
+    if saved_prefs:       # already loaded with the session; a guest has none
         user_prefs = {
-            "activityInterests": user_prefs_obj.activity_interests or [],
-            "travelStyles": user_prefs_obj.travel_styles or [],
+            "activityInterests": saved_prefs.activityInterests or [],
+            "travelStyles": saved_prefs.travelStyles or [],
         }
 
     log_event(f"TOUR GUIDE NEARBY | User: {user_id} | Center: ({lat:.4f}, {lng:.4f}) | Radius: {radius}m")

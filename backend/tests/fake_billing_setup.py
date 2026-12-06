@@ -20,6 +20,8 @@ dotenv.load_dotenv = lambda *a, **k: None
 os.environ["DATABASE_URL"] = "postgresql://unused:unused@127.0.0.1:1/unused_replaced_by_sqlite"
 os.environ["AI_PROVIDER"] = "mock"
 os.environ["BILLING_ENABLED"] = "true"
+os.environ["BILLING_STATUS_CACHE_SECONDS"] = "0"      # tests change rows and plans directly and read them back
+os.environ["BILLING_CATALOG_CACHE_SECONDS"] = "0"
 os.environ["RAZORPAY_KEY_ID"] = "rzp_test_fake"
 os.environ["RAZORPAY_KEY_SECRET"] = "key-secret"
 os.environ["RAZORPAY_WEBHOOK_SECRET"] = FAKE_WEBHOOK_SECRET
@@ -104,6 +106,7 @@ def _session_user(db, token):
     return user, None, None
 
 
+real_get_session_user = main.auth.get_session_user   # for tests of the real lookup
 main.auth.get_session_user = _session_user
 
 with database.SessionLocal() as _db:

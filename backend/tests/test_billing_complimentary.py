@@ -37,9 +37,12 @@ check("status is a complimentary Pro plan", mine["plan_code"] == "PRO_MONTHLY" a
       and mine["current_period_end"] is None)
 check("paid plans are not complimentary", status(paid)["complimentary"] is False)
 check("Pro limits apply", mine["usage"]["trips"]["limit"] == 10 and mine["usage"]["chat_messages"]["limit"] == 2500)
+import os
+os.environ["LIMITS_ENABLED"] = "true"          # with limits off, consume only records and returns nothing
 with database.SessionLocal() as db:
     check("consume uses Pro limits", limits.consume(db, "old", "chat_messages", "m1").limit == 2500)
     db.rollback()
+os.environ.pop("LIMITS_ENABLED")
 
 before = len(fake.cancels)
 for path, body in (("subscribe", {"plan_code": "STANDARD_MONTHLY"}),

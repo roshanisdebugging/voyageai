@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from dataclasses import asdict
 from typing import Callable
 
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 import database
-from billing import limits, razorpay_api, service
+from billing import limits, razorpay_api, service, status_cache
 from database import get_db
 from models import AuthUser
 from payment_models import WebhookEvent
@@ -55,17 +56,25 @@ def build_billing_router(get_current_user: Callable[..., AuthUser]) -> APIRouter
             raise HTTPException(status_code=403, detail="Create an account to subscribe")
         return user
 
+    kept: dict = {"until": 0.0, "plans": []}        # the plan list, kept in this process for a short while
+
     @router.get("/plans")
     def plans(db: Session = Depends(get_db)) -> list:
-        return [{"code": p.code, "name": p.name, "amount_minor": p.amount_minor, "currency": p.currency,
-                 "billing_interval": p.billing_interval, "price_includes_tax": p.price_includes_tax,
-                 "purchasable": bool(p.gateway_plan_id), "features": service.features_of(p)}
-                for p in service.list_plans(db)]
+        ttl = status_cache.catalog_ttl()
+        if ttl and kept["until"] > time.monotonic():
+            return kept["plans"]
+        result = [{"code": p.code, "name": p.name, "amount_minor": p.amount_minor, "currency": p.currency,
+                   "billing_interval": p.billing_interval, "price_includes_tax": p.price_includes_tax,
+                   "purchasable": bool(p.gateway_plan_id), "features": service.features_of(p)}
+                  for p in service.list_plans(db)]
+        if ttl:
+            kept["until"], kept["plans"] = time.monotonic() + ttl, result
+        return result
 
     @router.get("/status")
     def status(user: AuthUser = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
         result = service.get_status(db, user.id)
-        result.usage = limits.usage_summary(db, user.id)
+        result.usage = limits.usage_summary(db, user.id, result)
         return asdict(result)
 
     @router.post("/subscribe")

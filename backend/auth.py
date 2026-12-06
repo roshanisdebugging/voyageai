@@ -333,11 +333,13 @@ def get_session_user(db: Session, token: str) -> Tuple[AuthUser, UserProfile, Us
         session_record.last_used_at = now_iso
         session_record.expires_at = get_expiry_iso_time(SESSION_TTL_DAYS)
 
-    # Single commit for any pending changes.
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
+    # Commit only if something changed. A commit with nothing to save still costs a round trip, and it also
+    # expires the loaded rows, so reading them afterwards would fetch each one again.
+    if db.new or db.dirty:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
 
     _auth_user = to_pydantic_auth_user(db_user)
     _profile = to_pydantic_user_profile(db_profile)

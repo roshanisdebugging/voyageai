@@ -179,13 +179,48 @@ real_is_demo = demo._is_demo_user
 demo._is_demo_user = lambda user_id: user_id == "free_a"
 check("the demo account is exempt", trip(a, days=10).status_code == 201)
 demo._is_demo_user = real_is_demo
+try:                                   # the demo account's own daily counter would block the next run
+    from redis_client import redis_conn as _redis
+    _redis.delete(demo._key("trips", "free_a"), demo._key("itinerary", "free_a"))
+except Exception:
+    pass
 
 os.environ["LIMITS_ENABLED"] = "false"
 before = used("free_c", "chat_messages")
 check("switched off: nothing is blocked", chat(c).status_code == 200 and trip(a, days=10).status_code == 201
       and client.get("/api/places/details", params=PLACE, headers=c).status_code == 200)
 check("switched off: usage is still recorded", used("free_c", "chat_messages") == before + 1)
+
+from sqlalchemy import event  # noqa: E402
+
+
+def count_statements(call):
+    seen = []
+    hook = lambda conn, cursor, statement, *rest: seen.append(statement)
+    event.listen(database.engine, "before_cursor_execute", hook)
+    try:
+        call()
+    finally:
+        event.remove(database.engine, "before_cursor_execute", hook)
+    return len(seen)
+
+
+new_user("free_z")
+
+
+def consume_once(request_id):
+    with database.SessionLocal() as db:
+        limits.consume(db, "free_z", "chat_messages", request_id)
+        db.commit()
+
+
+before = used("free_z", "chat_messages")
+check("switched off: counting a message is 1 statement", count_statements(lambda: consume_once("same-id")) == 1)
+consume_once("same-id")
+check("switched off: the same request id counts once", used("free_z", "chat_messages") == before + 1)
 os.environ["LIMITS_ENABLED"] = "true"
+check("switched on: a repeated request id still counts once", (consume_once("same-id"), used("free_z", "chat_messages"))[1] == before + 1)
+check("switched on: counting a message is at most 5 statements", count_statements(lambda: consume_once("new-id")) <= 5)
 
 # ---------------------------------------------------------------- 20 a minute (needs Redis)
 from redis_client import redis_conn  # noqa: E402

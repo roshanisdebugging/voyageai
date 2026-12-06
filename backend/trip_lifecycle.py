@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from billing import limits
 from media_service import media_service
 from models import AuthUser, UserPreferences, UserProfile
+from models_itinerary import ItineraryActivityModel
 from models_place import CityModel, city_to_dict, get_or_create_city
 from models_trip import TripModel
 from places import validate_destination_payload
@@ -138,6 +139,18 @@ def _parse_travelers(trip_data: Dict[str, Any]) -> tuple[int, int]:
     if adults + children > MAX_TRAVELERS:
         raise TripValidationError(f"A trip can have at most {MAX_TRAVELERS} travelers.")
     return adults, children
+
+
+def activities_by_day(db: Session, day_ids: Iterable[str]) -> Dict[str, list]:
+    """Every activity of these days in one query, grouped by day (a query per day is what this replaces).
+    No order is set, as before."""
+    grouped: Dict[str, list] = {}
+    ids = list(day_ids)
+    if not ids:
+        return grouped
+    for activity in db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id.in_(ids)).all():
+        grouped.setdefault(activity.day_id, []).append(activity)
+    return grouped
 
 
 def _parse_dates(trip_data: Dict[str, Any]) -> tuple[str, str, int]:

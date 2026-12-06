@@ -13,9 +13,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
-from billing import razorpay_api
+from billing import razorpay_api, status_cache
 from billing.catalog import FREE_PLAN_CODE
 from billing.failures import user_message
 from billing.razorpay_api import RazorpayError
@@ -28,6 +28,7 @@ STALE_UNSENT_AFTER = timedelta(minutes=2)          # a row whose Razorpay create
 SWEEP_AFTER = timedelta(seconds=60)
 MAX_RETRIES = 5
 OVER_AT_GATEWAY = ("cancelled", "completed", "expired")
+ROWS_LOADED = 50                                   # newest subscription rows read for a status
 SHOWN_REASONS = ("PAYMENT_FAILED", "MANDATE_PAUSED", "MANDATE_CANCELLED")
 MANUAL_GATEWAY = "MANUAL"                          # a complimentary plan: no Razorpay subscription behind it
 
@@ -91,7 +92,7 @@ def features_of(plan: SubscriptionPlan) -> dict:
 
 
 def list_plans(db: Session) -> list:
-    return (db.query(SubscriptionPlan)
+    return (db.query(SubscriptionPlan).options(joinedload(SubscriptionPlan.features))
             .filter(SubscriptionPlan.is_active.is_(True), SubscriptionPlan.is_public.is_(True))
             .order_by(SubscriptionPlan.display_order, SubscriptionPlan.id).all())
 
@@ -132,11 +133,10 @@ def _paid_row(db: Session, user_id: str) -> UserSubscription | None:
     return None
 
 
-def _last_paid_end(db: Session, user_id: str) -> datetime | None:
+def _last_paid_end(rows: list[UserSubscription]) -> datetime | None:
     """When a free user's most recent paid plan stopped. None if they never had one."""
-    row = (db.query(UserSubscription)
-           .filter(UserSubscription.user_id == user_id, UserSubscription.current_period_end.is_not(None))
-           .order_by(UserSubscription.current_period_end.desc()).first())
+    row = max((r for r in rows if r.current_period_end is not None),
+              key=lambda r: _utc(r.current_period_end), default=None)
     if not row:
         return None
     end = _utc(row.current_period_end)
@@ -145,26 +145,60 @@ def _last_paid_end(db: Session, user_id: str) -> datetime | None:
     return min(end, _now())
 
 
+def _load_rows(db: Session, user_id: str) -> list[UserSubscription]:
+    """The user's newest subscription rows, newest first, each with its plan and the plan's features: one query.
+    At most one current and one scheduled row exist, so the newest rows hold everything a status needs."""
+    return (db.query(UserSubscription)
+            .options(joinedload(UserSubscription.plan).joinedload(SubscriptionPlan.features))
+            .filter(UserSubscription.user_id == user_id)
+            .order_by(UserSubscription.id.desc()).limit(ROWS_LOADED).all())
+
+
+def _status_rows(db: Session, user_id: str) -> list:
+    """What get_status reads: the user's rows, from the cache when there is a copy. Guests have none."""
+    if not user_id:
+        return []
+    cacheable = not status_cache.has_pending_changes(db)
+    if cacheable:
+        cached = status_cache.load_rows(user_id)
+        if cached is not None:
+            return cached
+    rows = _load_rows(db, user_id)
+    if cacheable:
+        status_cache.store_rows(user_id, rows)
+    return rows
+
+
+def _newest(rows: list[UserSubscription], status: str) -> UserSubscription | None:
+    return next((r for r in rows if r.status == status), None)
+
+
 def get_status(db: Session, user_id: str) -> PlanStatus:
-    row = _paid_row(db, user_id)
+    """Same rules as _paid_row and _last_paid_end, read from one query's rows instead of one query each."""
+    rows = _status_rows(db, user_id)
+    row = None
+    active = _newest(rows, "ACTIVE")
+    cancelled = _newest(rows, "CANCELLED")
+    if active and not _lapsed(active):
+        row = active
+    elif cancelled and cancelled.current_period_end and _utc(cancelled.current_period_end) > _now():
+        row = cancelled
     if row:
         result = PlanStatus(row.plan.code, row.plan.name, row.status, _utc(row.current_period_end),
                             row.cancel_at_period_end, features=features_of(row.plan),
                             plan_started_at=_utc(row.scheduled_start_at),
                             complimentary=row.gateway == MANUAL_GATEWAY)
-        scheduled = _row(db, user_id, "SCHEDULED")
+        scheduled = _newest(rows, "SCHEDULED")
         if scheduled and _approved(scheduled):            # only an approved switch is announced
             result.scheduled_plan_code = scheduled.plan.code
             result.scheduled_start_at = _utc(scheduled.scheduled_start_at)
         return result
 
-    free = db.query(SubscriptionPlan).filter(SubscriptionPlan.code == FREE_PLAN_CODE).one()
+    free = status_cache.free_plan(lambda: (db.query(SubscriptionPlan).options(joinedload(SubscriptionPlan.features))
+                                           .filter(SubscriptionPlan.code == FREE_PLAN_CODE).one()))
     result = PlanStatus(free.code, free.name, "FREE", features=features_of(free),
-                        plan_started_at=_last_paid_end(db, user_id))
-    last = (db.query(UserSubscription)
-            .filter(UserSubscription.user_id == user_id, UserSubscription.status != "PENDING",
-                    (UserSubscription.end_reason.is_(None)) | (UserSubscription.end_reason != "REPLACED"))
-            .order_by(UserSubscription.id.desc()).first())
+                        plan_started_at=_last_paid_end(rows))
+    last = next((r for r in rows if r.status != "PENDING" and r.end_reason != "REPLACED"), None)
     if last and last.end_reason in SHOWN_REASONS:
         result.end_reason = last.end_reason
         result.failure_message = user_message(last.last_failure_code, last.last_failure_message, last.end_reason)

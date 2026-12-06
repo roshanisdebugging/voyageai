@@ -104,4 +104,30 @@ check("cancelling the switch expires it", response.status_code == 200 and rows("
       and (other, False) in fake.cancels and response.json()["cancel_at_period_end"])
 check("nothing left to cancel 409", post("change-plan/cancel", di).status_code == 409)
 
+# round trips: every statement is a trip to the database, so the count is what makes a request slow
+from sqlalchemy import event
+
+
+def statements(call):
+    seen = []
+    hook = lambda conn, cursor, statement, *rest: seen.append(statement)
+    event.listen(database.engine, "before_cursor_execute", hook)
+    try:
+        call()
+    finally:
+        event.remove(database.engine, "before_cursor_execute", hook)
+    return len(seen)
+
+
+free_user, paid_user = new_user("eve"), new_user("fay")
+activate(paid_user)
+trips_used = status(paid_user)["usage"]["trips"]["used"]
+check("plans take 1 query", statements(lambda: client.get("/api/billing/plans")) <= 1)
+check("status of a paid user takes at most 2 queries",
+      statements(lambda: client.get("/api/billing/status", headers=paid_user)) <= 2)
+check("status of a free user takes at most 3 queries",
+      statements(lambda: client.get("/api/billing/status", headers=free_user)) <= 3)
+check("usage is still reported", status(paid_user)["usage"]["trips"]["limit"] == 3 and trips_used == 0
+      and status(free_user)["usage"]["chat_messages"]["limit"] == 100)
+
 finish()

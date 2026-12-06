@@ -107,10 +107,30 @@ def _usage(db: Session, user_id: str, status, feature: str) -> Usage:
     return Usage(int(query.scalar()), _limit_of(found), _next_month() if monthly else None)
 
 
-def usage_summary(db: Session, user_id: str) -> dict:
-    status = service.get_status(db, user_id)
-    return {key: _usage(db, user_id, status, key)
-            for key, feature in status.features.items() if feature["kind"] == "COUNTER"}
+def _usage_all(db: Session, user_id: str, status) -> dict:
+    """Every counter's usage in one query: totals per feature and month, then the monthly or lifetime one."""
+    counters = {key: f for key, f in status.features.items() if f["kind"] == "COUNTER"}
+    if not counters:
+        return {}
+    query = (db.query(UsageEvent.feature_key, UsageEvent.period_start, func.sum(UsageEvent.quantity))
+             .filter(UsageEvent.user_id == user_id, UsageEvent.feature_key.in_(list(counters))))
+    if status.plan_started_at:
+        query = query.filter(UsageEvent.occurred_at >= status.plan_started_at)
+    totals: dict = {}
+    for feature, period, total in query.group_by(UsageEvent.feature_key, UsageEvent.period_start).all():
+        totals.setdefault(feature, {})[period] = int(total or 0)
+    month = _month_start()
+    result = {}
+    for key, found in counters.items():
+        monthly = found["reset_period"] == "MONTHLY"
+        by_month = totals.get(key, {})
+        used = by_month.get(month, 0) if monthly else sum(by_month.values())
+        result[key] = Usage(used, _limit_of(found), _next_month() if monthly else None)
+    return result
+
+
+def usage_summary(db: Session, user_id: str, status=None) -> dict:
+    return _usage_all(db, user_id, status or service.get_status(db, user_id))
 
 
 # ---------------------------------------------------------------- checks
@@ -138,26 +158,49 @@ def require(db: Session, user_id: str | None, flag: str) -> None:
         raise _error(db, service.get_status(db, user_id or ""), flag, 0, 0)
 
 
+def _record(db: Session, user_id: str, feature: str, request_id: str, reference_type: str | None,
+            reference_id: str | None) -> bool:
+    """Insert the usage row unless this request id was already counted. True if it was inserted: one statement."""
+    values = dict(user_id=user_id, feature_key=feature, request_id=request_id, reference_type=reference_type,
+                  reference_id=reference_id, occurred_at=datetime.now(timezone.utc), period_start=_month_start())
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    else:                                              # no ON CONFLICT here: look first
+        if db.query(UsageEvent.id).filter_by(user_id=user_id, feature_key=feature, request_id=request_id).first():
+            return False
+        db.add(UsageEvent(**values))
+        db.flush()
+        return True
+    result = db.execute(insert(UsageEvent).values(**values)
+                        .on_conflict_do_nothing(index_elements=["user_id", "feature_key", "request_id"]))
+    return result.rowcount == 1
+
+
 def consume(db: Session, user_id: str, feature: str, request_id: str, reference_type: str | None = None,
             reference_id: str | None = None) -> Usage | None:
-    """Count one use, or raise PlanLimitError. Does not commit: the caller's commit keeps the count, and also
-    releases the lock that stops two requests both taking the last slot. None for the demo account."""
+    """Count one use, or raise PlanLimitError. Does not commit: the caller's commit keeps the count.
+    None for the demo account, and also while limits are off: then nothing can be refused, so it is just
+    one insert (no lock, no plan lookup, no count). With limits on, the row lock also stops two requests
+    both taking the last slot, and it is released by the caller's commit."""
     if demo._is_demo_user(user_id):
+        return None
+    if not limits_enabled():
+        _record(db, user_id, feature, request_id, reference_type, reference_id)
         return None
     db.query(AuthUserModel.id).filter(AuthUserModel.id == user_id).with_for_update().first()
     status = service.get_status(db, user_id)
     usage = _usage(db, user_id, status, feature)
-    seen = db.query(UsageEvent.id).filter(UsageEvent.user_id == user_id, UsageEvent.feature_key == feature,
-                                          UsageEvent.request_id == request_id).first()
-    if seen:
-        return usage
-    if limits_enabled() and usage.limit is not None and usage.used >= usage.limit:
+    if usage.limit is not None and usage.used >= usage.limit:
+        seen = db.query(UsageEvent.id).filter(UsageEvent.user_id == user_id, UsageEvent.feature_key == feature,
+                                              UsageEvent.request_id == request_id).first()
+        if seen:                                       # a replay of a request already counted
+            return usage
         raise _error(db, status, feature, usage.limit, usage.used, usage.resets_at)
-    db.add(UsageEvent(user_id=user_id, feature_key=feature, request_id=request_id, reference_type=reference_type,
-                      reference_id=reference_id, occurred_at=datetime.now(timezone.utc),
-                      period_start=_month_start()))
-    db.flush()
-    usage.used += 1
+    if _record(db, user_id, feature, request_id, reference_type, reference_id):
+        usage.used += 1
     return usage
 
 
