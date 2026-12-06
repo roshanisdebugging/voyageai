@@ -1,10 +1,11 @@
 """Remembers what get_status reads from the database, so a request needs no query for it.
 
 Two caches, both off when their TTL is 0 (the billing tests set it to 0 so every change shows at once):
-- a user's subscription rows, in Redis, BILLING_STATUS_CACHE_SECONDS (default 60 minutes). Dates are stored with
+- a user's subscription rows, in Redis, BILLING_STATUS_CACHE_SECONDS (default 5 minutes). Dates are stored with
   the rows, so "has this plan ended?" is still worked out on every read. Any commit that changes a
-  subscription clears that user's copy (see the Session hooks below); a change made straight in SQL shows
-  up when the copy expires.
+  subscription clears that user's copy (see the Session hooks below), and so does signing in or out
+  (auth.create_session_record / revoke_session); a change made straight in SQL shows up at the next
+  sign-in or when the copy expires.
 - the free plan, in this process, BILLING_CATALOG_CACHE_SECONDS (default 60 seconds).
 Redis being down never breaks a request: the caller just reads the database.
 """
@@ -37,7 +38,7 @@ def _seconds(name: str, default: int) -> int:
 
 
 def rows_ttl() -> int:
-    return _seconds("BILLING_STATUS_CACHE_SECONDS", 3600)
+    return _seconds("BILLING_STATUS_CACHE_SECONDS", 300)
 
 
 def catalog_ttl() -> int:

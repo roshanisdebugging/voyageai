@@ -15,7 +15,7 @@ except Exception:
     print("SKIP no Redis")
     finish()
 
-os.environ["BILLING_STATUS_CACHE_SECONDS"] = "3600"
+os.environ.pop("BILLING_STATUS_CACHE_SECONDS", None)      # the default (5 minutes)
 os.environ["BILLING_CATALOG_CACHE_SECONDS"] = "60"
 users = ["cache_a", "cache_b", "cache_c"]
 
@@ -53,7 +53,7 @@ check("first read: rows from the database", first >= 2)
 check("repeat read: only the usage query is left", second == 1)
 check("the answer is the same", status(a)["plan_code"] == "STANDARD_MONTHLY" and status(a)["status"] == "ACTIVE")
 check("the copy is in Redis", redis_conn.exists(status_cache.ROWS_KEY.format("cache_a")) == 1)
-check("and keeps its 60 minutes", 3000 < redis_conn.ttl(status_cache.ROWS_KEY.format("cache_a")) <= 3600)
+check("and keeps its 5 minutes", 240 < redis_conn.ttl(status_cache.ROWS_KEY.format("cache_a")) <= 300)
 
 # a change through the app clears it
 client.post("/api/billing/cancel", headers=a)
@@ -107,6 +107,32 @@ try:
     check("Redis down: status still answers from the database", status(a)["plan_code"] == "STANDARD_MONTHLY")
 finally:
     status_cache._redis = real
+
+# signing in or out clears the user's copy
+import auth  # noqa: E402
+
+settle("cache_a")
+status(a)
+check("cached before sign-in", redis_conn.exists(status_cache.ROWS_KEY.format("cache_a")) == 1)
+with database.SessionLocal() as db:
+    token, _ = auth.create_session_record(db, "cache_a")
+    db.commit()
+check("sign-in clears the copy", redis_conn.exists(status_cache.ROWS_KEY.format("cache_a")) == 0)
+
+settle("cache_a")
+status(a)
+check("cached again", redis_conn.exists(status_cache.ROWS_KEY.format("cache_a")) == 1)
+settle("cache_b")
+status(b)
+with database.SessionLocal() as db:
+    auth.revoke_session(db, token)
+check("sign-out clears the copy", redis_conn.exists(status_cache.ROWS_KEY.format("cache_a")) == 0)
+
+settle("cache_b")
+status(b)
+with database.SessionLocal() as db:
+    auth.revoke_session(db, "token_does_not_exist")
+check("an unknown token is harmless and leaves others alone", redis_conn.exists(status_cache.ROWS_KEY.format("cache_b")) == 1)
 
 # the plan list is kept in the process
 os.environ["BILLING_CATALOG_CACHE_SECONDS"] = "60"
