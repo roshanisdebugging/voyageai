@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Git Bash shortcut for scripts/dev.ps1:  ./dev   ./dev stop   ./dev lite (no Prometheus / Grafana)
+case "${1:-}" in
+    "") flag= ;;
+    stop) flag=-Stop ;;
+    lite) flag=-NoMonitoring ;;
+    *) echo 'Use: ./dev, ./dev stop or ./dev lite' >&2; exit 1 ;;
+esac
+exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$(dirname "$0")/scripts/dev.ps1")" $flag

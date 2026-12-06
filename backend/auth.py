@@ -91,6 +91,8 @@ def create_session_record(db: Session, user_id: str) -> Tuple[str, SessionModel]
         revoked_at=None
     )
     db.add(session_record)
+    from billing import status_cache
+    status_cache.forget([user_id])                # a fresh sign-in always reads the plan from the database
     return raw_token, session_record
 
 def register_user(db: Session, req: RegisterRequest) -> Tuple[str, AuthUser, UserProfile, UserPreferences]:
@@ -333,11 +335,13 @@ def get_session_user(db: Session, token: str) -> Tuple[AuthUser, UserProfile, Us
         session_record.last_used_at = now_iso
         session_record.expires_at = get_expiry_iso_time(SESSION_TTL_DAYS)
 
-    # Single commit for any pending changes.
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
+    # Commit only if something changed. A commit with nothing to save still costs a round trip, and it also
+    # expires the loaded rows, so reading them afterwards would fetch each one again.
+    if db.new or db.dirty:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
 
     _auth_user = to_pydantic_auth_user(db_user)
     _profile = to_pydantic_user_profile(db_profile)
@@ -368,8 +372,11 @@ def revoke_session(db: Session, token: str):
     t_hash = hash_token(token)
     session_record = db.query(SessionModel).filter(SessionModel.token_hash == t_hash).first()
     if session_record:
+        user_id = session_record.user_id          # read before commit expires the row
         session_record.revoked_at = get_current_iso_time()
         db.commit()
+        from billing import status_cache
+        status_cache.forget([user_id])            # next sign-in reads the plan from the database
 
     # Invalidate cached session mapping in Redis
     try:

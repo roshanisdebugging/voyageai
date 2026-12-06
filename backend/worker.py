@@ -13,7 +13,8 @@ import models_trip
 from redis_client import redis_conn
 from database import SessionLocal
 from itinerary_service import process_async_itinerary_generation
-from task_queue import TASK_QUEUE_KEY, publish_trip_event
+from task_queue import BILLING_QUEUE_KEY, TASK_QUEUE_KEY, publish_trip_event
+from billing.service import apply_webhook_event, pending_event_ids
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("voyageai.worker")
@@ -44,6 +45,25 @@ def _heartbeat_loop():
         time.sleep(10)
 
 
+SWEEP_EVERY_S = 300
+
+
+def apply_billing_event(webhook_event_id: int):
+    with SessionLocal() as db:
+        apply_webhook_event(db, webhook_event_id)
+
+
+def sweep_billing_events():
+    """Webhook events the queue missed, or that failed and are due another try."""
+    try:
+        with SessionLocal() as db:
+            ids = pending_event_ids(db)
+        for webhook_event_id in ids:
+            apply_billing_event(webhook_event_id)
+    except Exception as e:
+        logger.warning(f"Billing sweep failed: {e}")
+
+
 def start_worker():
     import threading
     threading.Thread(target=_heartbeat_loop, name="worker-heartbeat", daemon=True).start()
@@ -52,10 +72,16 @@ def start_worker():
     logger.info(f"VoyageAI Background Task Worker listening on queue: {TASK_QUEUE_KEY}")
     print(f"[WORKER READY] Listening for jobs on '{TASK_QUEUE_KEY}' (Press Ctrl+C to stop)...", flush=True)
 
+    next_sweep = 0.0
     while running:
         try:
+            if time.monotonic() >= next_sweep:
+                next_sweep = time.monotonic() + SWEEP_EVERY_S
+                sweep_billing_events()
+
             # Let Redis return from an idle poll before the client read times out.
-            item = redis_conn.brpop(TASK_QUEUE_KEY, timeout=2)
+            # Billing is listed first, so it is taken before any waiting AI job.
+            item = redis_conn.brpop([BILLING_QUEUE_KEY, TASK_QUEUE_KEY], timeout=2)
             if not item:
                 continue
 
@@ -73,8 +99,12 @@ def start_worker():
 
             action = job.get("action")
 
+            # 0. Razorpay webhook event
+            if action == "APPLY_BILLING_EVENT" and job.get("webhook_event_id"):
+                apply_billing_event(int(job["webhook_event_id"]))
+
             # 1. Background POI Discovery Task
-            if action == "FETCH_POIS":
+            elif action == "FETCH_POIS":
                 lat = job.get("lat")
                 lng = job.get("lng")
                 radius_m = job.get("radius_m", 5000)

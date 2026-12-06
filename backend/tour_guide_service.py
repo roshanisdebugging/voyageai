@@ -189,12 +189,29 @@ def persist_message(
 save_chat_message = persist_message  # backward-compat alias
 
 
+_INSERT_MESSAGE = text(
+    """
+    INSERT INTO chat_messages (id, user_id, trip_id, role, content, mode, metadata)
+    VALUES (:id, :user_id, :trip_id, :role, :content, :mode, CAST(:meta AS JSONB))
+    """
+)
+
+
 def _save_exchange(user_id, message, reply, mode, trip_id, payload) -> None:
-    """Save the user's message and the assistant's reply. Guests are skipped, not crashed on."""
+    """Save the user's message and the assistant's reply in one transaction. Guests are skipped, not crashed on.
+    Like persist_message, a database error is logged and swallowed so chat never breaks."""
     if _is_guest(user_id):
         return
-    persist_message(user_id, "user", message, mode, trip_id)
-    persist_message(user_id, "assistant", reply, mode, trip_id, payload)
+    rows = [
+        {"id": f"msg_{uuid.uuid4().hex[:12]}", "user_id": user_id, "trip_id": trip_id, "role": role,
+         "content": content, "mode": mode or "local", "meta": json.dumps(meta or {})}
+        for role, content, meta in (("user", message, None), ("assistant", reply, payload))
+    ]
+    try:
+        with engine.begin() as conn:
+            conn.execute(_INSERT_MESSAGE, rows)
+    except Exception as e:
+        log.error("DB log error: %s", e)
 
 
 def fetch_chat_history(

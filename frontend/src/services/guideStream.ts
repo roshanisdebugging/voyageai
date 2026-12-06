@@ -85,13 +85,16 @@ export class GuideStreamFailure extends Error {
   unreachable: boolean;
   broken: boolean;
   status?: number;
+  /** The JSON body of a 402 (plan limit) or 429. */
+  body?: unknown;
 
-  constructor(message: string, opts: { unreachable?: boolean; broken?: boolean; status?: number } = {}) {
+  constructor(message: string, opts: { unreachable?: boolean; broken?: boolean; status?: number; body?: unknown } = {}) {
     super(message);
     this.name = 'GuideStreamFailure';
     this.unreachable = !!opts.unreachable;
     this.broken = !!opts.broken;
     this.status = opts.status;
+    this.body = opts.body;
   }
 }
 
@@ -124,6 +127,7 @@ export async function runGuideStream(
     throw new GuideStreamFailure(`Stream HTTP ${res.status}`, {
       unreachable: res.status === 404 || res.status === 405 || (res.ok && !res.body),
       status: res.status,
+      body: res.status === 402 || res.status === 429 ? await res.json().catch(() => null) : undefined,
     });
   }
 

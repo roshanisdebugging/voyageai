@@ -5,6 +5,7 @@ import mapPlacesReducer from './mapPlacesSlice';
 import tripsReducer from './tripsSlice';
 import tripDetailsReducer from './tripDetailsSlice';
 import savedPlacesReducer from './savedPlacesSlice';
+import billingReducer from './billingSlice';
 
 export const rootReducer = combineReducers({
   tourGuide: tourGuideReducer,
@@ -13,6 +14,7 @@ export const rootReducer = combineReducers({
   trips: tripsReducer,
   tripDetails: tripDetailsReducer,
   savedPlaces: savedPlacesReducer,
+  billing: billingReducer,
 });
 
 export * from './tourGuideSlice';
@@ -21,3 +23,4 @@ export * from './mapPlacesSlice';
 export * from './tripsSlice';
 export * from './tripDetailsSlice';
 export * from './savedPlacesSlice';
+export * from './billingSlice';

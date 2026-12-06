@@ -1,11 +1,11 @@
 import type { Middleware } from '@reduxjs/toolkit';
 
 /** Bump on ANY persisted slice schema change. A mismatch discards the cache. */
-export const CACHE_VERSION = 1;
+export const CACHE_VERSION = 2;
 export const CACHE_STORAGE_KEY = 'voyageai_cache';
 
 /** Whitelist. The auth token is never part of Redux and must never be added here. */
-export const PERSISTED_SLICES = ['trips', 'tripDetails', 'savedPlaces', 'tourGuide'] as const;
+export const PERSISTED_SLICES = ['trips', 'tripDetails', 'savedPlaces', 'tourGuide', 'billing'] as const;
 type PersistedSlice = (typeof PERSISTED_SLICES)[number];
 
 const CAPS = { trips: 20, tripDetails: 5, tourGuide: 50 } as const;
@@ -69,6 +69,8 @@ export function loadPersistedState(): Record<string, any> | undefined {
       if (!s || !Array.isArray(s.data)) continue;
       // Never restore transient flags.
       out[key] = { ...s, loading: false, error: null };
+      // The saved plan is shown at once but is not trusted: buttons wait for this visit's answer.
+      if (key === 'billing') out[key] = { ...out[key], status: s.status ?? null, statusFresh: false, statusError: null };
     }
     return Object.keys(out).length ? out : undefined;
   } catch {
@@ -93,6 +95,9 @@ function buildSlices(state: any, includeDetails: boolean): Envelope['slices'] {
     } else if (key === 'tourGuide') {
       // Optimistic (pending) messages are never persisted: a reload would strand them forever.
       slices.tourGuide = { ...s, data: s.data.filter((m: any) => !m.pending).slice(-CAPS.tourGuide) };
+    } else if (key === 'billing') {
+      // Plans and the user's plan only: never an error, and never anything about payment.
+      slices.billing = { data: s.data, isInitialized: s.isInitialized, lastFetchedAt: s.lastFetchedAt, status: s.status };
     } else {
       slices[key] = s;
     }

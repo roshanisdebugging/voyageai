@@ -330,8 +330,8 @@ check("emergency: EMERGENCY prompt kept, OpenAI still first",
 r = client.post("/api/tour-guide/chat/stream", json={"message": "Hawa Mahal"})
 check("stream route needs login (401)", r.status_code == 401, r.status_code)
 route = next(rt for rt in main.app.routes if getattr(rt, "path", "") == "/api/tour-guide/chat/stream")
-check("stream route uses ai_chat_limiter", any(getattr(d.dependency, "key_prefix", None) == "rl:ai:chat"
-                                               for d in route.dependencies), None)
+check("stream route passes the chat message gate",
+      "_gate_chat_message" in route.endpoint.__code__.co_names, None)
 
 # ---------------------------------------------------------------- 11. client disconnect: stop, nothing saved
 async def run_disconnect():

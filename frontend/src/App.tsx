@@ -30,6 +30,9 @@ import { useMicLayout } from './voice/micLayoutContext';
 
 import { HomePage } from './components/home/HomePage';
 import { MyTripsPage } from './components/trips/MyTripsPage';
+import { UpgradePage } from './components/billing/UpgradePage';
+import { useAppDispatch } from './store/hooks';
+import { fetchPlans, fetchPlanStatus } from './store/reducers/billingSlice';
 import { ExplorePage } from './components/explore/ExplorePage';
 import { SavedPlacesRoute, SettingsRoute } from './components/more/SettingsRoute';
 import { FoodPage } from './components/food/FoodPage';
@@ -199,6 +202,7 @@ const MainContent: React.FC<{ mapTools: React.ReactNode; guide: React.ReactNode 
       <Route path="/trip" element={<ItineraryView />} />
       <Route path="/trips" element={<MyTripsPage />} />
       <Route path="/trips/*" element={<MyTripsPage />} />
+      <Route path="/upgrade" element={<UpgradePage />} />
       <Route path="/explore" element={<ExplorePage />} />
       <Route path="/tour-guide" element={guide} />
       <Route path="/guide" element={guide} />
@@ -218,6 +222,12 @@ const AppShell: React.FC = () => {
   const shellRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const dispatch = useAppDispatch();
+  // Plans and the user's plan are fetched once after sign-in, so the Upgrade page opens with them already there.
+  useEffect(() => {
+    void dispatch(fetchPlans());
+    void dispatch(fetchPlanStatus());
+  }, [dispatch]);
   const { composerMicSlot, markShellSeen } = useGuideDock();
   const [dockMicSlot, setDockMicSlot] = useState<HTMLDivElement | null>(null);
   const [railMicSlot, setRailMicSlot] = useState<HTMLDivElement | null>(null);

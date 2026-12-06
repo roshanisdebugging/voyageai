@@ -14,8 +14,10 @@ from typing import Any, Dict, Iterable, Optional
 
 from sqlalchemy.orm import Session
 
+from billing import limits
 from media_service import media_service
 from models import AuthUser, UserPreferences, UserProfile
+from models_itinerary import ItineraryActivityModel
 from models_place import CityModel, city_to_dict, get_or_create_city
 from models_trip import TripModel
 from places import validate_destination_payload
@@ -137,6 +139,18 @@ def _parse_travelers(trip_data: Dict[str, Any]) -> tuple[int, int]:
     if adults + children > MAX_TRAVELERS:
         raise TripValidationError(f"A trip can have at most {MAX_TRAVELERS} travelers.")
     return adults, children
+
+
+def activities_by_day(db: Session, day_ids: Iterable[str]) -> Dict[str, list]:
+    """Every activity of these days in one query, grouped by day (a query per day is what this replaces).
+    No order is set, as before."""
+    grouped: Dict[str, list] = {}
+    ids = list(day_ids)
+    if not ids:
+        return grouped
+    for activity in db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id.in_(ids)).all():
+        grouped.setdefault(activity.day_id, []).append(activity)
+    return grouped
 
 
 def _parse_dates(trip_data: Dict[str, Any]) -> tuple[str, str, int]:
@@ -324,6 +338,7 @@ def create_trip_for_user(
     origin_city = get_or_create_city(db, origin) if origin else None
 
     start_date, end_date, total_days = _parse_dates(trip_data)
+    limits.check_cap(db, auth_user.id, "trip_max_days", total_days)
     adults, children = _parse_travelers(trip_data)
     budget_amount = _parse_budget_amount(trip_data.get("budgetAmount", trip_data.get("customBudgetAmount")))
 
@@ -369,8 +384,12 @@ def create_trip_for_user(
     }
 
     now = datetime.now(timezone.utc).isoformat()
+    trip_id = f"trip_{uuid.uuid4().hex[:12]}"
+    # Counted in the same commit as the trip. Keyed by the new trip id, not clientRequestId: a replay already
+    # returned above, and reusing an id after deleting the trip must not give a free one.
+    limits.consume(db, auth_user.id, "trips", trip_id, "trip", trip_id)
     trip = TripModel(
-        id=f"trip_{uuid.uuid4().hex[:12]}",
+        id=trip_id,
         user_id=auth_user.id,
         client_request_id=client_req_id,
         origin_city_id=origin_city.id if origin_city else None,

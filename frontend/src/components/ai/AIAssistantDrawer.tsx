@@ -4,9 +4,11 @@ import { useTrip } from '../../features/trip/TripContext';
 import { BottomSheet } from '../common/BottomSheet';
 import { Send, Map, Utensils, Car, Wallet, Sparkles, CheckCircle2, AlertCircle, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { wsClient } from '../../services/wsClient';
+import { wsClient, WsError } from '../../services/wsClient';
+import { limitNotice, type LimitNotice } from '../billing/upgradeModel';
+import { PlanLimitNotice } from '../billing/PlanLimitNotice';
 import { FormattedText } from '../common/FormattedText';
-import { getApiBaseUrl, DEFAULT_FETCH_OPTIONS } from '../../config/apiConfig';
+import { getApiBaseUrl, fetchWithAuth } from '../../config/apiConfig';
 import './AIAssistantDrawer.css';
 import { priceText } from '../../utils/price';
 
@@ -32,6 +34,7 @@ interface Message {
   actionPayload?: string;
   recommendations?: SwapRecommendation[];
   refinementActions?: any[];
+  notice?: LimitNotice;
   currentActivityName?: string;
   activityId?: string;
   tripId?: string;
@@ -199,26 +202,30 @@ export const AIAssistantSheet: React.FC = () => {
       };
 
       let data: any = null;
+      let refused: LimitNotice | null = null;
       try {
         data = await wsClient.sendRequest('ai:concierge', payload);
       } catch (wsErr) {
-        console.warn('WebSocket Concierge request failed, trying HTTP fallback...', wsErr);
-        try {
-          const baseUrl = getApiBaseUrl();
-          const res = await fetch(`${baseUrl}/api/ai/concierge`, {
-            ...DEFAULT_FETCH_OPTIONS,
-            method: 'POST',
-            body: JSON.stringify(payload),
-          });
-          if (res.ok) {
-            data = await res.json();
+        refused = wsErr instanceof WsError ? limitNotice(wsErr.status, wsErr.data) : null;
+        if (!refused) {
+          console.warn('WebSocket Concierge request failed, trying HTTP fallback...', wsErr);
+          try {
+            const res = await fetchWithAuth(`${getApiBaseUrl()}/api/ai/concierge`, {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+            if (res.ok) data = await res.json();
+            else refused = limitNotice(res.status, await res.json().catch(() => null));
+          } catch (httpErr) {
+            console.error('HTTP Concierge fallback failed:', httpErr);
           }
-        } catch (httpErr) {
-          console.error('HTTP Concierge fallback failed:', httpErr);
         }
       }
 
-      if (data) {
+      if (refused) {
+        const notice = refused;
+        setMessages(prev => [...prev, { id: `ai-${Date.now()}`, role: 'ai', text: notice.message, notice }]);
+      } else if (data) {
         if (data.type === 'activity_swap_recommendations') {
           const aiMsg: Message = {
             id: `ai-${Date.now()}`,
@@ -381,7 +388,9 @@ export const AIAssistantSheet: React.FC = () => {
                       ? 'concierge-user-message font-bold rounded-br-none'
                       : 'bg-[var(--color-surface-elevated)] border border-[var(--color-border)] text-[var(--color-text-primary)] font-medium rounded-bl-none'
                   }`}>
-                    <FormattedText content={msg.text} />
+                    {msg.notice
+                      ? <PlanLimitNotice message={msg.notice.message} upgrade={msg.notice.upgrade} onNavigate={closeDrawer} />
+                      : <FormattedText content={msg.text} />}
 
                     {/* Structured Activity Swap Recommendation Cards */}
                     {msg.role === 'ai' && msg.recommendations && msg.recommendations.length > 0 && (

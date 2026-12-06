@@ -92,3 +92,6 @@ credentials*.json
 
 # Local AI tool config
 .claudeignore
+
+# Local dev launcher state: logs, process IDs, Prometheus data
+.dev/
