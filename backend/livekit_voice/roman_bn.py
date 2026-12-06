@@ -6,6 +6,8 @@ bridge, used by brain_route.py only: /ws/voice and the shared word lists are unc
 prepare() runs on a Bengali turn (Sarvam said bn, or the user chose Bengali):
   1. a pure command (every word is a known yes / no / cancel word) is handed to the brain in Bangla script, so the
      existing Bengali lists read it;
+     NOT while a free-text question is open (a name, phone, email, place, area, purpose, or any question the model
+     asked): there "Dao", "Thak" or "Din" is a surname or a place, never a command, and the words go on as said;
   2. a delete or "change the trip" request is handed over with those words in the form the code already knows;
   3. while a yes / no question is open, an answer that holds a yes word but is not a clear yes or no ("thik hobe
      kina", "thik nei mone hochhe") is asked again here, so a loose match can never take it as yes;
@@ -105,8 +107,14 @@ def to_request(text: str, trip) -> str:
     return text
 
 
-def _question_open(redis_conn, user_id: str, conversation_id: str, trip) -> Tuple[bool, bool, bool]:
-    """(a trip yes / no question is open, a booking yes / no question is open, anything at all is waiting)."""
+BOOKING_YES_NO = ("phone_ok", "review", "train_tatkal")      # booking questions answered yes / no
+BOOKING_EDIT = ("change",)                                   # "what do you want to change?": an edit question
+
+
+def _question_open(redis_conn, user_id: str, conversation_id: str, trip) -> Tuple[bool, bool, bool, bool]:
+    """(a trip yes / no question is open, a booking yes / no question is open, a booking edit question is open,
+    a FREE-TEXT question is open). Free text = something is waiting for words (a booking field, a trip draft's city /
+    area / purpose, or a question the model asked) and no yes / no or edit question is."""
     import booking_flow as BF
     from voice import agent, draft as D, pending as P
     card = P.get(redis_conn, user_id, conversation_id)
@@ -114,15 +122,18 @@ def _question_open(redis_conn, user_id: str, conversation_id: str, trip) -> Tupl
     shown = redis_conn.get(agent._pending_key(user_id, conversation_id))      # "Map par dikhaun?"
     asked = bool(card or shown or (draft is not None and draft.awaiting in ("date", "origin_check", "origin_same",
                                                                            "card")))
-    booking = False
+    booking = edit = False
     trip_id = getattr(trip, "id", None)
     state = BF.load(redis_conn, user_id, trip_id) if trip_id else None
     if state is not None:
         question = BF.current_question(state) or ""
-        booking = (question in ("phone_ok", "review") or question.endswith("_age_confirm")
+        booking = (question in BOOKING_YES_NO or question.endswith("_age_confirm")
                    or state.age_guess is not None or state.airline_guess is not None
                    or state.decide_offer == question)
-    return asked, booking, bool(card or shown or draft is not None or state is not None)
+        edit = question in BOOKING_EDIT
+    free = not (asked or booking or edit) and bool(
+        draft is not None or state is not None or agent._model_asked(redis_conn, user_id, conversation_id))
+    return asked, booking, edit, free
 
 
 def prepare(redis_conn, user_id: str, conversation_id: str, text: str, trip) -> Tuple[str, bool]:
@@ -130,7 +141,10 @@ def prepare(redis_conn, user_id: str, conversation_id: str, text: str, trip) -> 
     as heard."""
     try:
         from voice import booking_voice as BV
-        asked, booking, waiting = _question_open(redis_conn, user_id, conversation_id, trip)
+        asked, booking, edit, free = _question_open(redis_conn, user_id, conversation_id, trip)
+        if free:
+            return text, False        # words wanted: a name, phone, place, ... never read as a command
+        waiting = asked or booking or edit
         sent = to_command(text)
         if sent == text:
             sent = to_request(text, None if waiting else trip)

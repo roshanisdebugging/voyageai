@@ -207,6 +207,52 @@ with H.TestClient(H.app) as c:
         check(f"a hi-IN turn is passed through untouched: {said!r}",
               H.LLM["calls"] == 1 and H.LLM["last"][-1]["content"] == said, H.LLM["last"] and H.LLM["last"][-1])
 
+print("\n== 5b. a free-text question is never converted (a surname like Dao, Thak, Din)")
+with H.TestClient(H.app) as c:
+    def at_booking(qid, said):
+        seen = []
+        with mock.patch.object(BF, "load", lambda *a: state), \
+                mock.patch.object(BF, "current_question", lambda s: qid), \
+                mock.patch.object(BV, "safe_handle", lambda text, *a, **k: seen.append(text) or None):
+            llm()
+            b = turn(c, said, conv(), trip=H.OWN_TRIP)
+        return seen, b
+
+    for qid in ("traveller_1_name", "phone", "email", "hotel_area", "flight_airline", "hotel_rooms"):
+        for said in ("Dao", "Thak", "Din", "Dao Roy", "Amar nam Dao", "Hyan Dao"):
+            seen, b = at_booking(qid, said)
+            check(f"booking {qid}: {said!r} reaches the booking as said", seen == [said], seen)
+    for said, want in (("thak", "থাক"), ("hyan", "হ্যাঁ"), ("thik ache", "ঠিক আছে"), ("na", "na")):
+        seen, b = at_booking("review", said)
+        check(f"booking review: {said!r} is read as a yes / no answer ({want})", seen == [want], seen)
+    seen, b = at_booking("train_tatkal", "noy")
+    check("booking tatkal (a yes / no question): 'noy' is read as no", seen == ["নয়"], seen)
+    seen, b = at_booking("train_tatkal", "thik hobe kina")
+    check("booking tatkal: 'thik hobe kina' is asked again",
+          b["reply"]["reply_text"] == agent.UNCLEAR_REPLY["bn"] and seen == [], (b["reply"]["reply_text"], seen))
+    seen, b = at_booking("change", "batil koro")
+    check("booking 'what to change?' (an edit question): 'batil koro' is read", seen == ["বাতিল করো"], seen)
+    # a trip draft asking for a city / area / purpose: free text
+    for said in ("Dao", "Thak", "Thak Dao"):
+        cid = conv()
+        D.save(R, H.OWNER, cid, D.TripDraftState(destination=None))
+        llm()
+        turn(c, said, cid)
+        check(f"trip draft asking for a place: {said!r} reaches the model as said",
+              H.LLM["calls"] == 1 and H.LLM["last"][-1]["content"] == said, H.LLM["last"] and H.LLM["last"][-1])
+    # the model's own question
+    cid = conv()
+    agent.save_turn(R, H.OWNER, cid, "ekta jayga bolo", "Apni kon sohor e jete chan?")
+    llm()
+    turn(c, "Thak", cid)
+    check("after the model asked a question: 'Thak' reaches it as said",
+          H.LLM["calls"] == 1 and H.LLM["last"][-1]["content"] == "Thak", H.LLM["last"] and H.LLM["last"][-1])
+    # a plain command with nothing open is still read
+    llm()
+    turn(c, "hyan dekhao", conv())
+    check("a plain command with nothing open: 'hyan dekhao' is read in Bangla script",
+          H.LLM["last"][-1]["content"] == "হ্যাঁ দেখাও", H.LLM["last"] and H.LLM["last"][-1])
+
 print("\n== 6. the shared word lists (also /ws/voice) as before")
 check("yes_or_no is unchanged for Roman Bengali outside LiveKit", agent.yes_or_no("hyan dekhao") is None)
 check("yes_or_no is unchanged for Bangla / Hindi / English", agent.yes_or_no("হ্যাঁ") == "yes"
