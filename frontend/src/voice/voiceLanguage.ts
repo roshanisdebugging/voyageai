@@ -12,22 +12,52 @@
  * so using it would silently force English replies on everyone: the voice choice is stored on its own.
  */
 
-export type VoiceLanguage = 'auto' | 'hi' | 'en' | 'bn';
+import { currentVoiceEngine, type VoiceEngine } from './voiceEngine';
+
+/** Languages offered on every voice engine. */
+export type BaseVoiceLanguage = 'auto' | 'hi' | 'en' | 'bn';
+
+export interface VoiceLanguageOption {
+  id: string;
+  label: string;
+  short: string;
+  spoken: string;
+  /** Written by us, not yet checked by a native speaker: the selectors mark it "beta". */
+  beta?: boolean;
+}
+
+/**
+ * Languages offered ONLY on the LiveKit voice (the backend adds each with a language pack, voice/lang_packs/<code>.py,
+ * and marks it livekit_only + beta in voice/languages.py). Tap-to-talk (/ws/voice) never offers them and never sends
+ * them. Empty until the first pack ships. An entry looks like:
+ *   { id: 'ta', label: 'தமிழ்', short: 'த', spoken: 'Tamil (beta)', beta: true }
+ */
+export const LIVEKIT_BETA_LANGUAGES = [] as const satisfies readonly VoiceLanguageOption[];
+
+export type VoiceLanguage = BaseVoiceLanguage | (typeof LIVEKIT_BETA_LANGUAGES)[number]['id'];
 
 export const VOICE_LANGUAGE_KEY = 'cruiser_voice_language';
 export const VOICE_LANGUAGE_CHANGED = 'voyage:voice-language';
 
 /** In the order the selectors show them. Labels are each language's own name. */
-export const VOICE_LANGUAGES: { id: VoiceLanguage; label: string; short: string; spoken: string }[] = [
+export const VOICE_LANGUAGES: { id: BaseVoiceLanguage; label: string; short: string; spoken: string; beta?: boolean }[] = [
   { id: 'auto', label: 'Auto', short: 'Auto', spoken: 'Auto (the language you speak)' },
   { id: 'hi', label: 'हिन्दी', short: 'हि', spoken: 'Hindi' },
   { id: 'en', label: 'English', short: 'EN', spoken: 'English' },
   { id: 'bn', label: 'বাংলা', short: 'বা', spoken: 'Bengali (beta)' },
 ];
 
+/** What the selectors show on an engine: the base languages, plus the beta ones on LiveKit only. */
+export function voiceLanguagesFor(engine: VoiceEngine | null | undefined, beta: readonly VoiceLanguageOption[] = LIVEKIT_BETA_LANGUAGES): VoiceLanguageOption[] {
+  return engine === 'livekit' ? [...VOICE_LANGUAGES, ...beta] : [...VOICE_LANGUAGES];
+}
+
+const isBeta = (value: unknown, beta: readonly VoiceLanguageOption[] = LIVEKIT_BETA_LANGUAGES): boolean => beta.some(o => o.id === value);
+
 /** Anything else (old / tampered storage) -> "auto". */
-export function sanitizeVoiceLanguage(value: unknown): VoiceLanguage {
-  return value === 'hi' || value === 'en' || value === 'bn' || value === 'auto' ? value : 'auto';
+export function sanitizeVoiceLanguage(value: unknown, beta: readonly VoiceLanguageOption[] = LIVEKIT_BETA_LANGUAGES): VoiceLanguage {
+  if (value === 'hi' || value === 'en' || value === 'bn' || value === 'auto') return value;
+  return isBeta(value, beta) ? (value as VoiceLanguage) : 'auto';
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
@@ -42,14 +72,22 @@ function storage(): StorageLike {
 
 let memoryValue: VoiceLanguage = 'auto';
 
-export function getVoiceLanguage(store: StorageLike = storage()): VoiceLanguage {
+/** A beta language is only ever returned (and so sent) while the LiveKit voice is the engine: tap-to-talk gets "auto". */
+function forEngine(value: VoiceLanguage, engine: VoiceEngine | null | undefined, beta: readonly VoiceLanguageOption[]): VoiceLanguage {
+  return isBeta(value, beta) && engine !== 'livekit' ? 'auto' : value;
+}
+
+export function getVoiceLanguage(
+  store: StorageLike = storage(), engine: VoiceEngine | null | undefined = currentVoiceEngine(),
+  beta: readonly VoiceLanguageOption[] = LIVEKIT_BETA_LANGUAGES,
+): VoiceLanguage {
   try {
     const saved = store?.getItem(VOICE_LANGUAGE_KEY);
-    if (saved !== null && saved !== undefined) return sanitizeVoiceLanguage(saved);
+    if (saved !== null && saved !== undefined) return forEngine(sanitizeVoiceLanguage(saved, beta), engine, beta);
   } catch {
     /* fall through to the in-memory value */
   }
-  return memoryValue;
+  return forEngine(memoryValue, engine, beta);
 }
 
 export function setVoiceLanguage(value: VoiceLanguage, store: StorageLike = storage()): VoiceLanguage {
@@ -69,11 +107,11 @@ export function setVoiceLanguage(value: VoiceLanguage, store: StorageLike = stor
 }
 
 /** The small control by the mic: one tap moves to the next option (Auto -> हि -> EN -> বা -> Auto). */
-export function nextVoiceLanguage(current: VoiceLanguage): VoiceLanguage {
-  const i = VOICE_LANGUAGES.findIndex(o => o.id === current);
-  return VOICE_LANGUAGES[(i + 1) % VOICE_LANGUAGES.length].id;
+export function nextVoiceLanguage(current: VoiceLanguage, options: readonly VoiceLanguageOption[] = VOICE_LANGUAGES): VoiceLanguage {
+  const i = options.findIndex(o => o.id === current);
+  return options[(i + 1) % options.length].id as VoiceLanguage;
 }
 
-export function voiceLanguageOption(id: VoiceLanguage) {
-  return VOICE_LANGUAGES.find(o => o.id === id) ?? VOICE_LANGUAGES[0];
+export function voiceLanguageOption(id: VoiceLanguage, options: readonly VoiceLanguageOption[] = [...VOICE_LANGUAGES, ...LIVEKIT_BETA_LANGUAGES]): VoiceLanguageOption {
+  return options.find(o => o.id === id) ?? VOICE_LANGUAGES[0];
 }

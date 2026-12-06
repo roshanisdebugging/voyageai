@@ -3,8 +3,8 @@ import { Loader2, Phone, Volume2 } from 'lucide-react';
 import { useTheme, type ThemePreference } from '../../../context/ThemeContext';
 import { useApp } from '../../../context/AppContext';
 import { fetchWithAuth, getApiBaseUrl } from '../../../config/apiConfig';
-import { VOICE_LANGUAGES } from '../../../voice/voiceLanguage';
-import { useVoiceLanguage } from '../../../voice/useVoiceLanguage';
+import type { VoiceLanguage } from '../../../voice/voiceLanguage';
+import { useVoiceLanguage, useVoiceLanguageOptions } from '../../../voice/useVoiceLanguage';
 import { Row } from './Row';
 import { voiceSample } from './settingsModel';
 
@@ -85,12 +85,13 @@ const TestVoice: React.FC<{ language: 'auto' | 'hi' | 'en' | 'bn' }> = ({ langua
 
 export const VoiceSection: React.FC = () => {
   const [value, setValue] = useVoiceLanguage();
+  const options = useVoiceLanguageOptions();
   return (
     <div className="d-set-rows">
       <Row id="set-voice" label="Voice language" description="What the assistant speaks. Auto follows the language you speak. Screens stay in English." stacked>
         <div role="radiogroup" aria-labelledby="set-voice" className="d-segments">
-          {VOICE_LANGUAGES.map((o) => (
-            <button key={o.id} type="button" role="radio" aria-checked={value === o.id} aria-pressed={value === o.id} aria-label={o.spoken} title={o.spoken} className="d-segment" onClick={() => setValue(o.id)}>{o.label}</button>
+          {options.map((o) => (
+            <button key={o.id} type="button" role="radio" aria-checked={value === o.id} aria-pressed={value === o.id} aria-label={o.spoken} title={o.spoken} className="d-segment" onClick={() => setValue(o.id as VoiceLanguage)}>{o.label}{o.beta ? ' · beta' : ''}</button>
           ))}
         </div>
       </Row>

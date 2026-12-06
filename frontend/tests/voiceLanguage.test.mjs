@@ -77,5 +77,24 @@ S.voiceSocket.start('conv1', '/home', null, null, null);
 check('auto is sent as "auto" (the server keeps the old behaviour)', sent.at(-1)?.language === 'auto');
 S.voiceSocket.ws = null;
 
+// ---- the framework: beta languages that only the LiveKit voice offers (none ship yet; tested with a made-up one) ----
+const beta = [{ id: 'zz', label: 'ZZ', short: 'Z', spoken: 'Zed (beta)', beta: true }];
+check('no beta language ships yet (the lists are exactly as before)', V.LIVEKIT_BETA_LANGUAGES.length === 0);
+check('tap-to-talk (websocket) never lists a beta language', V.voiceLanguagesFor('websocket', beta).every(o => o.id !== 'zz')
+  && V.voiceLanguagesFor('websocket', beta).length === 4 && V.voiceLanguagesFor(null, beta).length === 4);
+check('LiveKit lists the base four, then the beta one, flagged beta', JSON.stringify(V.voiceLanguagesFor('livekit', beta).map(o => o.id))
+  === JSON.stringify(['auto', 'hi', 'en', 'bn', 'zz']) && V.voiceLanguagesFor('livekit', beta).at(-1).beta === true);
+check('LiveKit with no beta language lists exactly the four (as before)', V.voiceLanguagesFor('livekit').length === 4);
+check('a stored beta id is kept only when it is a known beta language', V.sanitizeVoiceLanguage('zz', beta) === 'zz'
+  && V.sanitizeVoiceLanguage('zz') === 'auto' && V.sanitizeVoiceLanguage('qq', beta) === 'auto');
+store.setItem('cruiser_voice_language', 'zz');
+check('on LiveKit a stored beta language is returned', V.getVoiceLanguage(store, 'livekit', beta) === 'zz');
+check('on tap-to-talk the same stored value reads as "auto" (it is never sent to /ws/voice)',
+  V.getVoiceLanguage(store, 'websocket', beta) === 'auto' && V.getVoiceLanguage(store, null, beta) === 'auto');
+check('the mic chip cycles through the beta language too, then back to Auto',
+  V.nextVoiceLanguage('bn', V.voiceLanguagesFor('livekit', beta)) === 'zz' && V.nextVoiceLanguage('zz', V.voiceLanguagesFor('livekit', beta)) === 'auto');
+check('...and on tap-to-talk the chip still goes bn -> auto', V.nextVoiceLanguage('bn', V.voiceLanguagesFor('websocket', beta)) === 'auto');
+store.setItem('cruiser_voice_language', 'auto');
+
 console.log(`\n${total - failed}/${total} passed`);
 process.exit(failed ? 1 : 0);
