@@ -21,7 +21,8 @@ import os
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
-from voice.languages import screen_lang   # on-screen labels: hi / en as before, Bengali -> English
+from voice.lang_packs import fn, lt
+from voice.languages import screen_lang, script_range   # on-screen labels: hi / en as before, Bengali -> English
 
 logger = logging.getLogger("booking")
 
@@ -288,6 +289,8 @@ def _allowed_letter(ch: str, lang: Optional[str] = None) -> bool:
         return _is_letter(ch)
     if lang == "bn" and "\u0980" <= ch <= "\u09ff":
         return _is_letter(ch)
+    if (span := script_range(lang)) is not None and span[0] <= ord(ch) <= span[1]:     # a language added by a pack
+        return _is_letter(ch)
     if "\u0300" <= ch <= "\u036f":                 # combining accents (Latin)
         return True
     return _is_letter(ch) and unicodedata.name(ch, "").startswith("LATIN")
@@ -466,6 +469,8 @@ def partner_notes(s: BookingState, lang: str = "hi") -> List[str]:
     n = older_travellers(s)
     if not n:
         return []
+    if (hook := fn("booking_flow.partner_notes", lang)) is not None:
+        return [hook(n, ELDERLY_AGE)]
     if lang == "en":
         traveler = "traveler is" if n == 1 else "travelers are"
         return [f"{n} {traveler} aged {ELDERLY_AGE} or older. Please look for a ground-floor room or a hotel with an elevator."]
@@ -481,8 +486,8 @@ def _person_label(s: BookingState, i: int, lang: str) -> str:
     if name:
         return name
     if _is_child(s, i):
-        return {"hi": "Bachcha {n}", "bn": "বাচ্চা {n}"}.get(lang, "Child {n}").format(n=i - s.adults + 1)
-    return {"hi": "Yatri {n}", "bn": "যাত্রী {n}"}.get(lang, "Traveller {n}").format(n=i + 1)
+        return lt("booking_flow.person_label.1", lang, {"hi": "Bachcha {n}", "bn": "বাচ্চা {n}", "en": "Child {n}"}).format(n=i - s.adults + 1)
+    return lt("booking_flow.person_label.2", lang, {"hi": "Yatri {n}", "bn": "যাত্রী {n}", "en": "Traveller {n}"}).format(n=i + 1)
 
 
 # ---------------- applying answers
@@ -834,7 +839,7 @@ def spoken_review(s: BookingState, lang: str) -> str:
     if "flight" in s.services:
         airline = a.get("flight_airline")
         named = airline not in (None, ANY, "cheapest")
-        head = ({"hi": "Sasti flight", "bn": "সবচেয়ে সস্তা flight"}.get(lang, "Cheapest flight")
+        head = (lt("booking_flow.spoken_review.1", lang, {"hi": "Sasti flight", "bn": "সবচেয়ে সস্তা flight", "en": "Cheapest flight"})
                 if airline == "cheapest" else "Flight")
         parts.append(f"{head} {joined(a.get('flight_time'))}" + (f", {airline}." if named else "."))
     if "train" in s.services:

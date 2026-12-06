@@ -39,6 +39,14 @@ class Language:
     prompt_name: str       # the language as the model prompt names it
     has_templates: bool    # fixed code-written replies exist in this language
     selectable: bool = True
+    # --- added by the language framework: all default to "as before", so hi / en / bn are unchanged ---------------
+    pack: bool = False                       # strings and words live in voice/lang_packs/<code>.py (installed on use)
+    beta: bool = False                       # offered in the app's selector as "beta"; an unclear yes / no asks again
+    livekit_only: bool = False               # not offered on the old push-to-talk engine (/ws/voice)
+    sarvam_stt_code: Optional[str] = None    # LiveKit's Sarvam STT is pinned to this code (codemix mode, native script);
+    #                                          None = today's request (language_code=unknown, Roman script)
+    speaker: Optional[str] = None            # Sarvam voice for this language; None = the global VOICE_TTS_SPEAKER
+    script: Optional[tuple] = None           # (first, last) code point of its script: letters a booking name may hold
 
 
 LANGUAGES: Dict[str, Language] = {
@@ -85,8 +93,13 @@ def normalize_choice(value: Any) -> str:
 
 
 def chosen(choice: Optional[str]) -> Optional[Language]:
-    """The chosen Language, or None for auto."""
-    return LANGUAGES.get(normalize_choice(choice))
+    """The chosen Language, or None for auto. A language with a pack gets its strings and words installed here, the
+    first time it is chosen (hi / en / bn have no pack: nothing happens for them)."""
+    lang = LANGUAGES.get(normalize_choice(choice))
+    if lang is not None and lang.pack:
+        from voice import lang_packs
+        lang_packs.install(lang.code)
+    return lang
 
 
 def template_lang(choice: Optional[str], conversation_id: Optional[str] = None) -> Optional[str]:
@@ -119,6 +132,31 @@ def tts_code(choice: Optional[str]) -> Optional[str]:
     """Sarvam's language code for a chosen language, or None for auto (the reply's own words decide)."""
     lang = chosen(choice)
     return lang.tts_code if lang is not None else None
+
+
+def sarvam_stt_code(choice: Optional[str]) -> Optional[str]:
+    """LiveKit's Sarvam STT pin for a chosen language ("ta-IN"), or None: auto, hi, en and bn keep today's request
+    (language_code=unknown, Roman script). Only languages with sarvam_stt_code set are pinned."""
+    lang = chosen(choice)
+    return lang.sarvam_stt_code if lang is not None else None
+
+
+def speaker(choice: Optional[str]) -> Optional[str]:
+    """The Sarvam voice of a chosen language, or None (the global VOICE_TTS_SPEAKER, as before)."""
+    lang = chosen(choice)
+    return lang.speaker if lang is not None else None
+
+
+def script_range(lang: Optional[str]) -> Optional[tuple]:
+    """The code-point range of a language's script for booking names (Tamil: 0x0B80-0x0BFF), or None: hi / en / bn
+    and every language without one (the existing rules apply)."""
+    found = LANGUAGES.get(lang or "")
+    return found.script if found is not None else None
+
+
+def is_beta(choice: Optional[str]) -> bool:
+    lang = chosen(choice)
+    return bool(lang is not None and lang.beta)
 
 
 def reply_rule(choice: Optional[str]) -> Optional[str]:

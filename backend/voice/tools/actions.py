@@ -22,6 +22,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from voice import context as C
+from voice.lang_packs import lt
 from voice.languages import AND_WORD, OR_WORD, tkey  # noqa: F401
 
 LAST_PLACE_TTL_SECONDS = 30 * 60
@@ -163,11 +164,11 @@ def mark_activity_done(user_id: str, open_ctx: Optional[C.TripContext], args: Di
         return _res(T["gone"][lang], action="mark_done", error_code="not_owned")
     except Exception as err:
         return _res(T["failed"][lang], action="mark_done", error_code=type(err).__name__)
-    where = {"hi": f"{trip_label(ctx)} trip mein ", "en": f"In your {trip_label(ctx)} trip, ", "bn": f"আপনার {trip_label(ctx)} ট্রিপে, "}[lang] if other else ""
+    where = lt("actions.mark_activity_done.1", lang, {"hi": f"{trip_label(ctx)} trip mein ", "en": f"In your {trip_label(ctx)} trip, ", "bn": f"আপনার {trip_label(ctx)} ট্রিপে, "}, trip_label=trip_label(ctx)) if other else ""
     if done:
-        text = {"hi": f"{where}{act.title} done mark kar diya.", "en": f"{where}marked {act.title} as done.", "bn": f"{where}{act.title} হয়ে গেছে বলে চিহ্নিত করলাম।"}[lang]
+        text = lt("actions.mark_activity_done.2", lang, {"hi": f"{where}{act.title} done mark kar diya.", "en": f"{where}marked {act.title} as done.", "bn": f"{where}{act.title} হয়ে গেছে বলে চিহ্নিত করলাম।"}, where=where, act_title=act.title)
     else:
-        text = {"hi": f"{where}{act.title} se done hata diya.", "en": f"{where}{act.title} is no longer marked done.", "bn": f"{where}{act.title} থেকে 'হয়ে গেছে' চিহ্ন সরিয়ে দিলাম।"}[lang]
+        text = lt("actions.mark_activity_done.3", lang, {"hi": f"{where}{act.title} se done hata diya.", "en": f"{where}{act.title} is no longer marked done.", "bn": f"{where}{act.title} থেকে 'হয়ে গেছে' চিহ্ন সরিয়ে দিলাম।"}, where=where, act_title=act.title)
     text = text[0].upper() + text[1:]
     toast = undo_toast(text, "trips:set_activity_done", {"trip_id": ctx.trip_id, "activity_id": act.id, "done": not done})
     return _res(text, action="mark_done", ui_actions=[{"type": "refresh", "what": "itinerary"}, toast])
@@ -230,12 +231,12 @@ def save_place(redis_conn, user_id: str, conversation_id: str, screen_place, arg
     try:
         with _db() as db:
             if trip_actions.find_saved_place(db, user_id, place["place_id"]) is not None:
-                return _res({"hi": f"{name} pehle se saved hai.", "en": f"{name} is already saved.", "bn": f"{name} আগে থেকেই সেভ করা আছে।"}[lang], action="save_place")
+                return _res(lt("actions.save_place.1", lang, {"hi": f"{name} pehle se saved hai.", "en": f"{name} is already saved.", "bn": f"{name} আগে থেকেই সেভ করা আছে।"}, name=name), action="save_place")
             trip_actions.save_place(db, user_id, place_id=place["place_id"], title=name,
                                     location_name=place.get("address") or "")
     except Exception as err:
         return _res(T["failed"][lang], action="save_place", error_code=type(err).__name__)
-    text = {"hi": f"{name} save kar diya.", "en": f"Saved {name}.", "bn": f"{name} সেভ করে দিলাম।"}[lang]
+    text = lt("actions.save_place.2", lang, {"hi": f"{name} save kar diya.", "en": f"Saved {name}.", "bn": f"{name} সেভ করে দিলাম।"}, name=name)
     toast = undo_toast(text, "places:unsave", {"place_id": place["place_id"]})
     return _res(text, action="save_place", ui_actions=[{"type": "refresh", "what": "saved_places"}, toast])
 
@@ -256,7 +257,7 @@ def unsave_place(redis_conn, user_id: str, conversation_id: str, screen_place, a
                 hits = [r for r in mine if _same_name(spoken, r.title or "")]
                 if len(hits) > 1:
                     names = OR_WORD[tkey(lang)].join(h.title for h in hits[:3])
-                    return _res({"hi": f"Kaunsi: {names}?", "en": f"Which one: {names}?", "bn": f"কোনটা: {names}?"}[lang], action="ask_place",
+                    return _res(lt("actions.unsave_place.1", lang, {"hi": f"Kaunsi: {names}?", "en": f"Which one: {names}?", "bn": f"কোনটা: {names}?"}, names=names), action="ask_place",
                                 error_code="ambiguous_place")
                 row = hits[0] if hits else None
             if row is None:
@@ -266,7 +267,7 @@ def unsave_place(redis_conn, user_id: str, conversation_id: str, screen_place, a
             res = trip_actions.unsave_place(db, user_id, row.place_id)
     except Exception as err:
         return _res(T["failed"][lang], action="unsave_place", error_code=type(err).__name__)
-    text = {"hi": f"{name} saved se hata diya.", "en": f"Removed {name} from saved places.", "bn": f"{name} সেভ করা জায়গা থেকে সরিয়ে দিলাম।"}[lang]
+    text = lt("actions.unsave_place.2", lang, {"hi": f"{name} saved se hata diya.", "en": f"Removed {name} from saved places.", "bn": f"{name} সেভ করা জায়গা থেকে সরিয়ে দিলাম।"}, name=name)
     removed = res.get("removed") or {"place_id": res["place_id"], "title": name}
     payload = {k: v for k, v in removed.items() if v is not None}
     toast = undo_toast(text, "places:save", payload)
@@ -297,11 +298,11 @@ def add_expense(redis_conn, user_id: str, conversation_id: str, open_ctx: Option
     title = re.sub(r"\s+", " ", str(args.get("title") or "")).strip()[:60] or EXPENSE_CATEGORY[cat]
     word = CATEGORY_WORD[lang][cat]
     if other:   # not the open trip: the confirm line names it
-        summary = {"hi": f"{trip_label(ctx)} trip mein ₹{amount:,}, {title}, {word} add karun?",
-                   "en": f"Add ₹{amount:,} for {title} under {word} to your {trip_label(ctx)} trip?", "bn": f"আপনার {trip_label(ctx)} ট্রিপে {word} খাতে {title}-এর জন্য ₹{amount:,} যোগ করব?"}[lang]
+        summary = lt("actions.add_expense.1", lang, {"hi": f"{trip_label(ctx)} trip mein ₹{amount:,}, {title}, {word} add karun?",
+                   "en": f"Add ₹{amount:,} for {title} under {word} to your {trip_label(ctx)} trip?", "bn": f"আপনার {trip_label(ctx)} ট্রিপে {word} খাতে {title}-এর জন্য ₹{amount:,} যোগ করব?"}, trip_label=trip_label(ctx), amount=amount, title=title, word=word)
     else:
-        summary = {"hi": f"₹{amount:,}, {title}, {word} mein add karun?",
-                   "en": f"Add ₹{amount:,} for {title} under {word}?", "bn": f"{word} খাতে {title}-এর জন্য ₹{amount:,} যোগ করব?"}[lang]
+        summary = lt("actions.add_expense.2", lang, {"hi": f"₹{amount:,}, {title}, {word} mein add karun?",
+                   "en": f"Add ₹{amount:,} for {title} under {word}?", "bn": f"{word} খাতে {title}-এর জন্য ₹{amount:,} যোগ করব?"}, amount=amount, title=title, word=word)
     pc = P.save(redis_conn, user_id, conversation_id, "add_expense", summary,
                 {"trip_id": ctx.trip_id, "named": other, "title": title, "amount": amount, "category": cat})
     return _res(summary, action="expense_pending",
@@ -336,7 +337,7 @@ def run_add_expense(user_id: str, data: Dict[str, Any], lang: str, open_trip_id:
     except Exception as err:
         return _res(T["failed"][lang], action="expense_failed", error_code=type(err).__name__)
     word = CATEGORY_WORD[lang][cat]
-    text = {"hi": f"₹{amount:,} {word} mein add kar diya.", "en": f"Added ₹{amount:,} under {word}.", "bn": f"{word} খাতে ₹{amount:,} যোগ করে দিলাম।"}[lang]
+    text = lt("actions.run_add_expense.1", lang, {"hi": f"₹{amount:,} {word} mein add kar diya.", "en": f"Added ₹{amount:,} under {word}.", "bn": f"{word} খাতে ₹{amount:,} যোগ করে দিলাম।"}, amount=amount, word=word)
     return _res(text, action="expense_added", ui_actions=[{"type": "refresh", "what": "expenses"}])
 
 
@@ -349,8 +350,8 @@ def swap_activity(user_id: str, open_ctx: Optional[C.TripContext], args: Dict[st
     act, ask = _need_activity(ctx, args.get("activity"), lang)
     if ask:
         return ask
-    text = {"hi": f"{act.title} ki jagah options dikha raha hoon. Pasand ka chuniye.",
-            "en": f"Here are options instead of {act.title}. Pick one.", "bn": f"{act.title}-এর বদলে কয়েকটা বিকল্প দেখাচ্ছি। পছন্দেরটা বেছে নিন।"}[lang]
+    text = lt("actions.swap_activity.1", lang, {"hi": f"{act.title} ki jagah options dikha raha hoon. Pasand ka chuniye.",
+            "en": f"Here are options instead of {act.title}. Pick one.", "bn": f"{act.title}-এর বদলে কয়েকটা বিকল্প দেখাচ্ছি। পছন্দেরটা বেছে নিন।"}, act_title=act.title)
     return _res(text, action="swap_open", ui_actions=[{"type": "open_swap", "trip_id": ctx.trip_id, "activity_id": act.id,
                                                        "activity_name": act.title, "day_number": act.day_number}])
 
@@ -366,8 +367,8 @@ def regenerate_itinerary(redis_conn, user_id: str, conversation_id: str, open_ct
     if ctx.itinerary_status == "GENERATING":
         return _res(T["regen_busy"][lang], action="regen_busy")
     if other:
-        summary = {"hi": f"{trip_label(ctx)} trip ka poora itinerary dobara banaun? Isme thoda time lagega.",
-                   "en": f"Rebuild your {trip_label(ctx)} trip's whole itinerary? It will take a little time.", "bn": f"আপনার {trip_label(ctx)} ট্রিপের পুরো ইটিনেরারি আবার বানাব? একটু সময় লাগবে।"}[lang]
+        summary = lt("actions.regenerate_itinerary.1", lang, {"hi": f"{trip_label(ctx)} trip ka poora itinerary dobara banaun? Isme thoda time lagega.",
+                   "en": f"Rebuild your {trip_label(ctx)} trip's whole itinerary? It will take a little time.", "bn": f"আপনার {trip_label(ctx)} ট্রিপের পুরো ইটিনেরারি আবার বানাব? একটু সময় লাগবে।"}, trip_label=trip_label(ctx))
     else:
         summary = T["regen_ask"][lang]
     pc = P.save(redis_conn, user_id, conversation_id, "regenerate_itinerary", summary,
