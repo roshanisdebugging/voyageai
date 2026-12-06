@@ -49,22 +49,40 @@ DEFAULT_LINES = {
 }
 
 
+def _pack_languages():
+    """(code, Language, pack) of every language added by a pack (voice/lang_packs/<code>.py); none for hi / en / bn."""
+    from voice import lang_packs
+    from voice.languages import LANGUAGES
+    for code, lang in LANGUAGES.items():
+        pack = lang_packs.pack_module(code) if lang.pack else None
+        if pack is not None:
+            yield code, lang, pack
+
+
 def texts() -> Dict[str, Tuple[str, str]]:
     out = {}
     for lang, (code, text) in DEFAULT_TEXTS.items():
         out[lang] = (code, (os.getenv(f"ACK_TEXT_{lang.upper()}") or text).strip())
+    for lang, entry, pack in _pack_languages():      # a pack's ACK line, in its own language's voice
+        if getattr(pack, "ACK", None):
+            out[lang] = (entry.tts_code, (os.getenv(f"ACK_TEXT_{lang.upper()}") or pack.ACK).strip())
     return out
 
 
 def line_texts() -> Dict[str, Dict[str, Tuple[str, str]]]:
     """{name: {lang: (code, text)}} with any LINE_<NAME>_<LANG> override."""
-    return {name: {lang: (code, (os.getenv(f"LINE_{name.upper()}_{lang.upper()}") or text).strip())
-                   for lang, (code, text) in langs.items()} for name, langs in DEFAULT_LINES.items()}
+    out = {name: {lang: (code, (os.getenv(f"LINE_{name.upper()}_{lang.upper()}") or text).strip())
+                  for lang, (code, text) in langs.items()} for name, langs in DEFAULT_LINES.items()}
+    for lang, entry, pack in _pack_languages():      # a pack's failure lines
+        for name, text in getattr(pack, "LINES", {}).items():
+            out.setdefault(name, {})[lang] = (entry.tts_code, (os.getenv(f"LINE_{name.upper()}_{lang.upper()}") or text).strip())
+    return out
 
 
 def _voice_key(code: str, text: str, rate: int) -> str:
     from tts_live import tts_service, tts_speaker
-    parts = [text, code, tts_speaker(), tts_service.tts_model(), str(tts_service.tts_pace()), str(rate)]
+    from voice.languages import speaker_for_tts_code      # a language with its own voice; hi / en / bn: the global one
+    parts = [text, code, speaker_for_tts_code(code) or tts_speaker(), tts_service.tts_model(), str(tts_service.tts_pace()), str(rate)]
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:12]
 
 

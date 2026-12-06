@@ -10,6 +10,7 @@ Error codes are short labels (HTTP status + the provider's error code); never a 
 
 import asyncio
 import json
+import logging
 import os
 import sys
 import threading
@@ -38,6 +39,7 @@ SARVAM_LANGUAGE = "unknown"   # auto-detect; "hi-IN" would pin Hindi
 # ["trips"] alone (5 runs per clip): "Mere saare trips" 5/5 clips right, "Packing ke tips do" kept. Adding "itinerary"
 # fixed "Itinerary dikhao" but made "home page pe le chalo" -> "likh chalo" (77 command clips), so it is not used.
 SARVAM_KEYTERMS = ["trips"]
+logger = logging.getLogger("cruiser-agent")
 TIMEOUT_S = 20
 MAX_TEXT_CHARS = 4000         # keeps one data message far below LiveKit's 15 KiB limit
 # -----------------------------------------------------------------------------------------------
@@ -83,7 +85,12 @@ def warm_sarvam() -> Dict:
         return {"ms": int((time.perf_counter() - started) * 1000), "error": type(err).__name__}
 
 
-def sarvam_stt(pcm: bytes) -> Dict:
+PINNED_MODE = "codemix"       # a language chosen on the page (a pack's): native script, English words stay English
+
+
+def sarvam_stt(pcm: bytes, pin: Optional[str] = None) -> Dict:
+    """pin = a Sarvam language code ("ta-IN") for a language the user chose that has one (voice/languages.py
+    sarvam_stt_code); None = the request exactly as before (language_code=unknown, Roman script)."""
     key = (os.getenv("SARVAM_API_KEY") or "").strip()
     if not key:
         raise ProviderError("no_api_key")
@@ -94,7 +101,8 @@ def sarvam_stt(pcm: bytes) -> Dict:
             SARVAM_STT_URL,
             headers={"api-subscription-key": key},
             files={"file": ("speech.wav", pcm_to_wav(pcm), "audio/wav")},
-            data={"model": SARVAM_MODEL, "mode": SARVAM_MODE, "language_code": SARVAM_LANGUAGE,
+            data={"model": SARVAM_MODEL, "mode": PINNED_MODE if pin else SARVAM_MODE,
+                  "language_code": pin or SARVAM_LANGUAGE,
                   "keyterms": json.dumps(SARVAM_KEYTERMS)},   # one form field: a JSON array
             timeout=TIMEOUT_S,
         )
@@ -121,8 +129,11 @@ def sarvam_stt(pcm: bytes) -> Dict:
         body = res.json()
     except ValueError as err:
         raise ProviderError("non_json_body") from err
+    heard = body.get("language_code")
+    if pin and heard and str(heard).lower() != pin.lower():     # logged (codes only, never words); the turn goes on
+        logger.warning("stt pinned %s but Sarvam heard %s", pin, str(heard)[:12])
     return {"text": (body.get("transcript") or "").strip(),
-            "language": body.get("language_code"),
+            "language": heard,
             "stt_seconds": seconds}
 
 
@@ -156,10 +167,14 @@ def _result(name: str, out) -> Dict:
             "echo": name == "openai" and bool(text) and is_prompt_echo(text)}
 
 
-async def transcribe_both(pcm: bytes, providers: Optional[Dict[str, Callable[[bytes], Dict]]] = None) -> Dict[str, Dict]:
+async def transcribe_both(pcm: bytes, providers: Optional[Dict[str, Callable[[bytes], Dict]]] = None,
+                          pin: Optional[str] = None) -> Dict[str, Dict]:
+    """pin: Sarvam's language code for a chosen language that has one; only Sarvam gets it (and only then is the
+    call different from before)."""
     providers = providers or active_providers()
     names = list(providers)
-    outs = await asyncio.gather(*(asyncio.to_thread(providers[n], pcm) for n in names), return_exceptions=True)
+    outs = await asyncio.gather(*(asyncio.to_thread(*((providers[n], pcm, pin) if (pin and n == "sarvam") else (providers[n], pcm)))
+                                  for n in names), return_exceptions=True)
     return {n: _result(n, out) for n, out in zip(names, outs)}
 
 

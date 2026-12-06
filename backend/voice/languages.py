@@ -147,6 +147,15 @@ def speaker(choice: Optional[str]) -> Optional[str]:
     return lang.speaker if lang is not None else None
 
 
+def speaker_for_tts_code(code: Optional[str]) -> Optional[str]:
+    """The own voice of the language spoken with this Sarvam code ("ta-IN"), or None: hi / en / bn and any language
+    without its own speaker use the global VOICE_TTS_SPEAKER, exactly as before."""
+    for lang in LANGUAGES.values():
+        if lang.speaker and lang.tts_code == code:
+            return lang.speaker
+    return None
+
+
 def script_range(lang: Optional[str]) -> Optional[tuple]:
     """The code-point range of a language's script for booking names (Tamil: 0x0B80-0x0BFF), or None: hi / en / bn
     and every language without one (the existing rules apply)."""

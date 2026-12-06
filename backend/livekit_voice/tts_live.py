@@ -28,6 +28,7 @@ from urllib3.exceptions import ProtocolError
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # backend/
 import tts_service  # noqa: E402  (imports redis_client: the client object only; voice never touches Redis)
+from voice.languages import speaker_for_tts_code  # noqa: E402
 from voice.tts import tts_enabled, tts_speaker  # noqa: E402
 
 DEFAULT_LANGUAGE = "hi-IN"
@@ -98,7 +99,8 @@ def synthesize(text: str, language: Optional[str]) -> Speech:
     try:
         audio_b64 = tts_service.synthesize_speech_sarvam(
             text=text, target_language_code=language or DEFAULT_LANGUAGE, speaker=tts_speaker(),
-            use_cache=False, raise_errors=True, session=_session())
+            use_cache=False, raise_errors=True, session=_session(),
+            language_speaker=speaker_for_tts_code(language))
     except tts_service.SarvamTTSError as err:
         return done(None, f"sarvam: {err}")  # status / provider code only
     except Exception as err:
@@ -226,7 +228,8 @@ class SpeechStream:
             self.error = "sarvam: no_api_key"
             return
         model = tts_service.tts_model()
-        speaker = tts_service.resolve_speaker(tts_speaker(), model) or tts_speaker()   # always sent explicitly
+        speaker = (tts_service.resolve_speaker(tts_speaker(), model, speaker_for_tts_code(self.language))
+                   or tts_speaker())   # always sent explicitly
         clean = tts_service.trim_for_tts(self.text, tts_service.VOICE_REPLY_MAX_CHARS)
         if not clean:
             self.error = "sarvam: text_not_speakable"
