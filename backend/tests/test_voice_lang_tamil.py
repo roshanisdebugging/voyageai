@@ -36,7 +36,7 @@ def check(name, cond, detail=""):
 from voice import agent, booking_voice as BV, confirm_words as CW, draft as D, languages as L  # noqa: E402
 from voice import lang_packs as LP  # noqa: E402
 
-YES = ["ஆமா", "ஆமாம்", "சரி", "ஓகே", "கண்டிப்பா", "aamaam", "aama", "sari", "ok", "kandippa", "ஆமா சரி"]
+YES = ["ஆமா", "ஆமாம்", "சரி", "ஓகே", "கண்டிப்பா", "aamaam", "aama", "seri", "ok", "kandippa", "ஆமா சரி"]
 NO = ["இல்ல", "இல்லை", "வேண்டாம்", "வேணாம்", "illa", "illai", "venaam", "vendam", "வேண்டாம் வேணாம்"]
 CANCEL = ["ரத்து", "கேன்சல்", "விடுங்க", "raththu", "cancel", "புக்கிங் ரத்து"]
 UNKNOWN = ["என்ன சொல்றீங்க", "எனக்கு புரியல இது", "blah blah", "மழை எப்போ"]

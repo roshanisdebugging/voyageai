@@ -12,6 +12,7 @@ Structure: see voice/lang_packs/__init__.py. TABLES / STRINGS / DATA / FUNCS are
 LISTENS for. tests/test_voice_lang_complete.py fails on any missing key, tests/test_voice_lang_tamil.py runs the words
 through the real code.
 """
+from voice.lang_packs._safe import sanitise
 from voice.text_utils import words as _words
 
 CODE = "ta"
@@ -318,6 +319,7 @@ pannunga seiyunga podunga aakkunga uruvaakkunga thodangunga arambinga pogalam pa
     "trip_purpose:_TYPE_WORDS_BN": _TYPE_WORDS,
 }
 del WORDS["voice.languages:AND_WORD"]
+WORDS = sanitise(WORDS)
 
 # --------------------------------------------------------------------------------------------------- what Tamil says
 _OR = " இல்லன்னா "
