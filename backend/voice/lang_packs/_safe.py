@@ -15,7 +15,7 @@ NATIVE_ONLY = ("_NAME_FILLER", "_NAME_EXTRA_FILLER", "_NAME_MARKERS", "_FIX_NAME
 # everyday words in hi / en / bn speech that some pack spells the same way
 AMBIGUOUS = frozenset("""um uh hm hmm mm ha han ho na en per anna akka oru sari ok_ aan aam an on in is am are the to of it me my
 mom sir_ ji hi he we us do so go be by or at as if up man men day date when what who why how car bus time name phone
-number one two three room hotel train flight page plan book save show map trip home food kal aaj ab bas ek aur per
+number one two three room hotel train flight page plan book save show map trip home food kal aaj ab bas ek aur per cancel thanks super please
 हो हे हा ही आज उद्या तो ना बस एक और जी में से को का की है हैं मत नाम सर कल अब ये वो""".split()) - {"ok_", "sir_"}
 
 

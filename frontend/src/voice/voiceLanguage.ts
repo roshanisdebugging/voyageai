@@ -34,6 +34,7 @@ export interface VoiceLanguageOption {
  */
 const BETA_CATALOG = {
   ta: { id: 'ta', label: 'தமிழ்', short: 'த', spoken: 'Tamil (beta)', beta: true },
+  ml: { id: 'ml', label: 'മലയാളം', short: 'മ', spoken: 'Malayalam (beta)', beta: true },
 } as const satisfies Record<string, VoiceLanguageOption>;
 
 function enabledBeta(): VoiceLanguageOption[] {
