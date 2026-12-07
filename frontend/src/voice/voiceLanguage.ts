@@ -38,6 +38,7 @@ const BETA_CATALOG = {
   te: { id: 'te', label: 'తెలుగు', short: 'తె', spoken: 'Telugu (beta)', beta: true },
   kn: { id: 'kn', label: 'ಕನ್ನಡ', short: 'ಕ', spoken: 'Kannada (beta)', beta: true },
   mr: { id: 'mr', label: 'मराठी', short: 'म', spoken: 'Marathi (beta)', beta: true },
+  gu: { id: 'gu', label: 'ગુજરાતી', short: 'ગુ', spoken: 'Gujarati (beta)', beta: true },
 } as const satisfies Record<string, VoiceLanguageOption>;
 
 function enabledBeta(): VoiceLanguageOption[] {
