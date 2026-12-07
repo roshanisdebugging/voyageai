@@ -73,6 +73,10 @@ _ALL_LANGUAGES: Dict[str, Language] = {
                    prompt_name="Telugu (colloquial spoken Telugu, in its own script)", has_templates=True, pack=True,
                    beta=True, livekit_only=True, sarvam_stt_code="te-IN", speaker="tarun_te_narration",
                    script=(0x0C00, 0x0C7F)),
+    "kn": Language("kn", "Kannada (beta)", "ಕನ್ನಡ", stt_code="kn", tts_code="kn-IN",
+                   prompt_name="Kannada (colloquial spoken Kannada, in its own script)", has_templates=True, pack=True,
+                   beta=True, livekit_only=True, sarvam_stt_code="kn-IN", speaker="chetan_kn_conversation",
+                   script=(0x0C80, 0x0CFF)),
 }
 
 # Beta languages (a pack, beta=True) are OFF until VOICE_BETA_LANGUAGES (comma separated codes, e.g. "ta") lists them in
