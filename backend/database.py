@@ -200,6 +200,8 @@ def init_db():
 
                 ALTER TABLE itinerary_activities ADD COLUMN IF NOT EXISTS verify_status VARCHAR;
 
+                ALTER TABLE itinerary_activities ADD COLUMN IF NOT EXISTS hours_status VARCHAR(16);
+
                 CREATE TABLE IF NOT EXISTS saved_places (
                     id VARCHAR PRIMARY KEY,
                     user_id VARCHAR NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,

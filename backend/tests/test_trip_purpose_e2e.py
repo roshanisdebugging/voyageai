@@ -190,7 +190,7 @@ def assert_event_trip(label, trip_id, want_text):
     check(f"[{label}] (b) prompt: account style preferences do not apply", "saved account style preferences" in prompt
           and "do not apply to this trip" in prompt)
     key = CACHE_ASKED[-1]
-    check(f"[{label}] (c) cache key has the purpose and the area", key.endswith(":purpose_event:area_ChIJec:pv3") and "luxury" not in key and "nightlife" not in key, key)
+    check(f"[{label}] (c) cache key has the purpose and the area", key.rsplit(":g", 1)[0].endswith(":purpose_event:area_ChIJec:pv3") and "luxury" not in key and "nightlife" not in key, key)
     check(f"[{label}] (c) cache key differs from the leisure key", key != LEISURE_KEY, f"{key} vs {LEISURE_KEY}")
     check(f"[{label}] (c) no old cached plan used (the model made it, cached under the purpose key)",
           CACHE_SET[-1] == key and not any(k == LEISURE_KEY for k in CACHE_ASKED[-1:]))
@@ -268,7 +268,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     check("leisure row: purpose_type leisure, no text, no area", row(lt["id"])[:3] == ("leisure", None, None), row(lt["id"]))
     n = len(PROMPTS)
     status = run_job(lt["id"])
-    check("leisure: the cache is asked with exactly the old key", CACHE_ASKED[-1] == LEISURE_KEY, CACHE_ASKED[-1])
+    check("leisure: the cache is asked with the old key + the group / budget part", CACHE_ASKED[-1].rsplit(":g", 1)[0] == LEISURE_KEY, CACHE_ASKED[-1])
     # The stub's cached plan has no days, so the job rejects it and asks the model (existing behaviour): that gives
     # the real leisure prompt the job builds.
     check("leisure: READY, the model asked once", status == "READY" and len(PROMPTS) == n + 1, f"{status} {len(PROMPTS) - n}")

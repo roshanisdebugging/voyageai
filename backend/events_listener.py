@@ -28,11 +28,17 @@ async def _listen_once(broadcast_callback):
                 trip_id = event_payload.get("trip_id")
                 if not trip_id:
                     continue
-                await broadcast_callback(trip_id, {
+                out = {
                     "type": event_payload.get("event", "ITINERARY_READY"),
                     "tripId": trip_id,
                     "status": event_payload.get("status"),
-                })
+                }
+                for key in ("reason", "message", "deleted"):
+                    if event_payload.get(key) is not None:
+                        out[key] = event_payload[key]
+                if event_payload.get("deleted") and event_payload.get("user_id"):
+                    out["_ownerId"] = event_payload["user_id"]      # used for routing only, removed before sending
+                await broadcast_callback(trip_id, out)
             except Exception as parse_err:
                 logger.error(f"[PUBSUB ERROR] Failed to process incoming event: {parse_err}")
     finally:

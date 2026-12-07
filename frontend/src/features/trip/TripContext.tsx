@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { useStore } from 'react-redux';
 import type { Trip, TripDraft, CreateTripPayload, TripStatus, Itinerary, ItineraryStatus, TripStay, TripTransport, TripExpense, BudgetRebalanceProposal, BudgetRebalanceApplied } from './types';
 import { tripRepository } from './tripRepository';
+import { readyEventOutcome } from './itineraryEvents';
 import { useAuth } from '../../auth/AuthContext';
 import { wsClient, WsError } from '../../services/wsClient';
 import { PlanLimitError, parsePlanLimit } from '../../services/billingApi';
@@ -9,11 +10,12 @@ import { useSyncRevalidation } from '../../utils/useSyncRevalidation';
 import { getApiBaseUrl, fetchWithAuth } from '../../config/apiConfig';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import type { RootState } from '../../store/store';
-import { fetchUserTrips, setTrips, upsertTrip, invalidateTrips } from '../../store/reducers/tripsSlice';
+import { fetchUserTrips, setTrips, upsertTrip, removeTrip, invalidateTrips } from '../../store/reducers/tripsSlice';
 import {
   fetchTripDetail,
   fetchTripPackage,
   upsertTripDetail,
+  removeTripDetail,
   selectTripDetail,
   type TripDetail,
 } from '../../store/reducers/tripDetailsSlice';
@@ -65,7 +67,15 @@ export interface ItineraryReadyNotice {
   tripId: string;
   tripTitle: string;
   status: 'READY' | 'FAILED';
+  /** FAILED: the server's plain reason ("We couldn't reach Google…"). */
+  message?: string;
+  /** FAILED on a new trip: the server deleted it (nothing saved or counted); the trip is gone from the list. */
+  deleted?: boolean;
 }
+
+/** Shown when a create request can't reach the server: nothing was made or counted. */
+export const CREATE_UNREACHABLE = "We couldn't reach VoyageAI. Check your connection and try again. This trip wasn't made or counted.";
+export const CREATE_OFFLINE = "You're offline. Connect to the internet and try again. Nothing was sent.";
 
 const TripContext = createContext<TripContextType | undefined>(undefined);
 
@@ -175,15 +185,24 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (!isAuthenticated) return;
     const handleReadyNotice = (payload: any) => {
-      const tripId = payload?.trip_id || payload?.tripId;
+      const outcome = readyEventOutcome(payload);
+      const tripId = outcome.tripId;
       if (!tripId) return;
-      const status: 'READY' | 'FAILED' = payload?.status === 'FAILED' ? 'FAILED' : 'READY';
       const trip = tripsRef.current.find(t => t.id === tripId);
-      if (trip) dispatch(upsertTrip({ ...trip, itineraryStatus: status }));
+      if (outcome.remove) {
+        // A new trip whose generation failed was deleted on the server: never show it (or a stale plan) again.
+        dispatch(removeTrip(tripId));
+        dispatch(removeTripDetail(tripId));
+      } else if (trip) {
+        // READY, or a failed regenerate (the server kept the old plan): the trip is READY.
+        dispatch(upsertTrip({ ...trip, itineraryStatus: outcome.itineraryStatus }));
+      }
       setReadyNotice(prev => ({
         tripId,
         tripTitle: trip?.title || prev?.tripTitle || 'Your trip',
-        status,
+        status: outcome.status,
+        message: outcome.message,
+        deleted: outcome.remove,
       }));
     };
     return wsClient.on('ITINERARY_READY', handleReadyNotice);
@@ -198,11 +217,17 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handleItineraryReady = (payload: any) => {
       const payloadTripId = payload?.trip_id || payload?.tripId || payload?.id;
       if (!payloadTripId || payloadTripId === currentTripId) {
-        const finalStatus = payload?.status === 'FAILED' ? 'FAILED' : 'READY';
-        setItineraryStatus(finalStatus);
+        if (readyEventOutcome(payload).remove) {
+          // The trip no longer exists (the global notice removes it from the store and shows why).
+          tripRepository.setCurrentTripId(null, userId);
+          setCurrentTripIdState(null);
+          return;
+        }
+        // A failed regenerate keeps the old plan: show it again (the notice says why the new one wasn't made).
+        setItineraryStatus('READY');
         const trip = tripsRef.current.find(t => t.id === currentTripId);
-        if (trip) dispatch(upsertTrip({ ...trip, itineraryStatus: finalStatus }));
-        if (finalStatus === 'READY') dispatch(fetchTripDetail({ tripId: currentTripId, force: true }));
+        if (trip) dispatch(upsertTrip({ ...trip, itineraryStatus: 'READY' }));
+        dispatch(fetchTripDetail({ tripId: currentTripId, force: true }));
       }
     };
 
@@ -222,7 +247,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubscribeUpdated();
       unsubscribeGenCompleted();
     };
-  }, [currentTripId, dispatch]);
+  }, [currentTripId, dispatch, userId]);
 
   // ── Debounced window-focus revalidation of the selected itinerary ──
   useEffect(() => {
@@ -339,6 +364,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error('Trip end date cannot be earlier than start date.');
     }
 
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error(CREATE_OFFLINE);
+    }
+
     setCreating(true);
     let createdTrip: Trip;
 
@@ -348,12 +377,22 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch (wsErr) {
         const wsLimit = wsErr instanceof WsError ? parsePlanLimit(wsErr.status ?? 0, wsErr.data) : null;
         if (wsLimit) throw new PlanLimitError(wsLimit); // HTTP would only be refused again
+        // The server answered (e.g. 503 Google unreachable, 400 no places with hours): HTTP would only be refused
+        // again, and nothing was saved or counted. Show its message as is.
+        if (wsErr instanceof WsError && typeof wsErr.status === 'number' && wsErr.status >= 400 && wsErr.status !== 401) {
+          throw new Error(wsErr.message);
+        }
         console.warn('WebSocket trip creation failed, retrying over HTTP.', wsErr);
         try {
-          const res = await fetchWithAuth(`${getApiBaseUrl()}/api/trips`, {
-            method: 'POST',
-            body: JSON.stringify({ ...payload, clientRequestId }),
-          });
+          let res: Response;
+          try {
+            res = await fetchWithAuth(`${getApiBaseUrl()}/api/trips`, {
+              method: 'POST',
+              body: JSON.stringify({ ...payload, clientRequestId }),
+            });
+          } catch {
+            throw new Error(typeof navigator !== 'undefined' && navigator.onLine === false ? CREATE_OFFLINE : CREATE_UNREACHABLE);
+          }
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
             const limit = parsePlanLimit(res.status, errData);
@@ -456,6 +495,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await wsClient.sendRequest('trips:swap_activity', { trip_id: tripId, activity_id: activityId, ...payload });
     } catch (wsErr) {
+      // A server refusal (409 closed at that time, 503 hours can't be checked, 422 outside the trip area) is final:
+      // REST would refuse it the same way. Only a transport failure falls back.
+      if (wsErr instanceof WsError && typeof wsErr.status === 'number' && wsErr.status >= 400 && wsErr.status !== 401) {
+        throw new Error(wsErr.message || "Couldn't swap this activity. Please try again.");
+      }
       console.warn('WebSocket swap_activity failed, trying HTTP PATCH fallback...', wsErr);
       try {
         const res = await fetchWithAuth(`${getApiBaseUrl()}/api/trips/${tripId}/itinerary/activities/${activityId}`, {

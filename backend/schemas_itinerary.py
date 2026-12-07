@@ -15,6 +15,13 @@ class ActivitySchema(BaseModel):
     # Work / event trips only (itinerary_service PURPOSE RULES): "STAY" = the stay line (our code puts in the real
     # hotel near the base area), "EVENT" = the event itself (our code writes it, no invented venue or time).
     planSlot: Optional[str] = None
+    # PLAN.md "open places first": the model names the pool place it chose (open_places ref, e.g. "P3a9f1c2").
+    placeRef: Optional[str] = None
+    # Set by our code only (itinerary_service.enforce_open), never asked of the model.
+    placeId: Optional[str] = None
+    hoursStatus: Optional[str] = None
+    googleLat: Optional[float] = None
+    googleLng: Optional[float] = None
 
 class DaySchema(BaseModel):
     dayNumber: int

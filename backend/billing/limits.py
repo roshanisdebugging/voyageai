@@ -204,6 +204,40 @@ def consume(db: Session, user_id: str, feature: str, request_id: str, reference_
     return usage
 
 
+def check_available(db: Session, user_id: str, feature: str, pending: int = 0) -> None:
+    """Refuse (PlanLimitError) when used + pending would leave no room for one more; records nothing.
+    Trips (PLAN.md T7): checked at submit with pending = the user's trips still being made, counted by record()
+    only when the trip becomes READY. Same user-row lock as consume(), so two submits can't both take the last
+    slot (the second sees the first's GENERATING trip as pending once it's committed)."""
+    if demo._is_demo_user(user_id) or not limits_enabled():
+        return
+    db.query(AuthUserModel.id).filter(AuthUserModel.id == user_id).with_for_update().first()
+    status = service.get_status(db, user_id)
+    usage = _usage(db, user_id, status, feature)
+    taken = usage.used + max(0, int(pending))          # trips being made are shown as used: they will be
+    if usage.limit is not None and taken >= usage.limit:
+        raise _error(db, status, feature, usage.limit, taken, usage.resets_at)
+
+
+def uncounted(db: Session, user_id: str, feature: str, request_ids: list) -> int:
+    """How many of these request ids have no usage row yet (trips being made: pending, PLAN.md T7)."""
+    if not request_ids:
+        return 0
+    seen = {r[0] for r in db.query(UsageEvent.request_id).filter(
+        UsageEvent.user_id == user_id, UsageEvent.feature_key == feature,
+        UsageEvent.request_id.in_(list(request_ids))).all()}
+    return sum(1 for r in request_ids if r not in seen)
+
+
+def record(db: Session, user_id: str, feature: str, request_id: str, reference_type: str | None = None,
+           reference_id: str | None = None) -> bool:
+    """Count one use without refusing (the check already passed: check_available at submit). Idempotent per
+    request_id; does not commit (the caller's commit keeps it). True if a row was added. Demo account: nothing."""
+    if demo._is_demo_user(user_id):
+        return False
+    return _record(db, user_id, feature, request_id, reference_type, reference_id)
+
+
 # ---------------------------------------------------------------- the chat message gate
 
 def _check_chat_rate(user_id: str) -> None:

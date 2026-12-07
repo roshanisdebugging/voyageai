@@ -21,7 +21,22 @@ os.environ.pop("DEMO_MODE", None)
 # No Redis jobs, no AI: only the checks in front of them are under test.
 import trip_lifecycle  # noqa: E402
 
-trip_lifecycle.enqueue_itinerary_generation = lambda trip_id: True
+import open_places  # noqa: E402
+
+open_places.enabled = lambda: False    # no Google here (the place pool has its own tests)
+
+
+def _worker_makes_it_ready(trip_id):
+    """Stands in for the worker: the trip becomes READY and is counted then (PLAN.md T7)."""
+    with database.SessionLocal() as db:
+        t = db.query(TripModel).filter(TripModel.id == trip_id).first()
+        t.itinerary_status = "READY"
+        trip_lifecycle.count_ready_trip(db, t, first_build=True)
+        db.commit()
+    return True
+
+
+trip_lifecycle.enqueue_itinerary_generation = _worker_makes_it_ready
 ai_calls = []
 tour_guide_service.process_concierge_message = lambda **kw: ai_calls.append(1) or {"reply": "ok"}
 

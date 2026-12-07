@@ -17,11 +17,27 @@ export interface SwapOptionItem {
   category: string;
   tag: string;
   duration: string;
-  cost: number;
+  /** null = not known (shown as unlisted; swapping keeps the saved cost) */
+  cost: number | null;
   location: string;
   latitude?: number | null;
   longitude?: number | null;
   description: string;
+  /** Opening hours on: Google's place, open at this activity's date and time (the server checks again on swap). */
+  placeId?: string;
+  placeRef?: string;
+  activityType?: string;
+  /** that day's opening hours, e.g. "09:00-17:00" */
+  hours?: string;
+  rating?: number | null;
+}
+
+/** The server's message for a refused swap: 409 closed at that time, 503 hours can't be checked. */
+async function swapErrorText(res: Response, fallback: string): Promise<string> {
+  const body = await res.json().catch(() => null);
+  if (typeof body?.detail === 'string') return body.detail;
+  if (res.status === 503) return "We can't check opening hours right now. Please try again in a minute.";
+  return fallback;
 }
 
 export const SwapActivityModal: React.FC = () => {
@@ -31,6 +47,7 @@ export const SwapActivityModal: React.FC = () => {
   const [alternatives, setAlternatives] = useState<SwapOptionItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [emptyMsg, setEmptyMsg] = useState<string | null>(null);
   const [swappingId, setSwappingId] = useState<string | null>(null);
   const [swappedSuccessId, setSwappedSuccessId] = useState<string | null>(null);
 
@@ -44,6 +61,7 @@ export const SwapActivityModal: React.FC = () => {
     if (!isSwapModalOpen || !swapContext) {
       setAlternatives([]);
       setErrorMsg(null);
+      setEmptyMsg(null);
       setSwappingId(null);
       setSwappedSuccessId(null);
       return;
@@ -53,14 +71,17 @@ export const SwapActivityModal: React.FC = () => {
     const fetchOptions = async () => {
       setIsLoading(true);
       setErrorMsg(null);
+      setEmptyMsg(null);
 
       try {
         const baseUrl = getApiBaseUrl();
-        const res = await fetch(`${baseUrl}/api/trips/itinerary/swap-options`, {
+        // Signed in, with the activity: the server offers only places open at its date and time.
+        const res = await fetchWithAuth(`${baseUrl}/api/trips/itinerary/swap-options`, {
           ...DEFAULT_FETCH_OPTIONS,
           method: 'POST',
           body: JSON.stringify({
             trip_id: swapContext.tripId || currentTrip?.id || 'active_trip',
+            activity_id: swapContext.activityId,
             destination: destName,
             activity_title: targetTitle,
             category: 'Sights',
@@ -74,11 +95,13 @@ export const SwapActivityModal: React.FC = () => {
             const alts = Array.isArray(data?.alternatives) ? data.alternatives : [];
             // Alternatives known to be outside the trip's area are not offered (the server refuses them too).
             setAlternatives(alts.filter((a: SwapOptionItem) => tripAreaResult(a, swapTrip) !== 'outside'));
+            if (data?.empty) setEmptyMsg(typeof data.message === 'string' ? data.message : 'Nothing else is open at this time.');
             setIsLoading(false);
           }
         } else {
+          const text = await swapErrorText(res, `Failed to fetch swap options (HTTP ${res.status})`);
           if (isMounted) {
-            setErrorMsg(`Failed to fetch swap options (HTTP ${res.status})`);
+            setErrorMsg(text);
             setIsLoading(false);
           }
         }
@@ -127,8 +150,8 @@ export const SwapActivityModal: React.FC = () => {
           closeSwapAssistant();
         }, 800);
       } else {
-        const detail = (await res.json().catch(() => null))?.detail;
-        setErrorMsg(typeof detail === 'string' ? detail : 'Failed to commit swap. Please try again.');
+        // 409: closed at that time (opening hours changed since the list was made); 503: hours can't be checked.
+        setErrorMsg(await swapErrorText(res, 'Failed to commit swap. Please try again.'));
       }
     } catch (err) {
       console.error('[EXECUTE SWAP ERROR]', err);
@@ -188,7 +211,7 @@ export const SwapActivityModal: React.FC = () => {
             </div>
           ) : alternatives.length === 0 ? (
             <div role="status" className="itinerary-dialog__muted py-8 text-center text-xs">
-              No alternatives found for {destName}.
+              {emptyMsg || `No alternatives found for ${destName}.`}
             </div>
           ) : (
             alternatives.map((opt) => {
@@ -224,6 +247,12 @@ export const SwapActivityModal: React.FC = () => {
                         <MapPin className="itinerary-dialog__accent w-3 h-3 shrink-0" />
                         <span className="truncate">{opt.location || destName}</span>
                       </p>
+                      {opt.hours && (
+                        <p className="itinerary-dialog__muted text-[11px] flex items-center gap-1 mt-0.5">
+                          <Clock className="itinerary-dialog__accent w-3 h-3 shrink-0" />
+                          <span>Open {opt.hours} that day</span>
+                        </p>
+                      )}
                     </div>
 
                     <div className="text-right shrink-0">

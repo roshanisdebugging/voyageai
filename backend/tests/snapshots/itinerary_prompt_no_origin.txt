@@ -17,6 +17,9 @@ OPERATIONAL CONSTRAINTS:
 6. COORDINATES: Provide accurate, best-known latitude and longitude for the named attraction.
 7. FLAGS: Set `bookingRequired: false` and `isConfirmed: false` for all generated options.
 8. GETTING THERE: No starting city is known. Return `transportSuggestions` as an empty list.
+9. COSTS: `estimatedCostInr` is the total cost of that activity for the whole group (2 adults), not per person: tickets for every traveller, the full bill for a meal. Use 0 for free places.
+10. BUDGET (HARD LIMIT): the sum of `estimatedCostInr` over all activities of all days must be at most ₹60,000. Never go over.
+11. USE THE BUDGET WELL: aim for activities totalling about ₹48,000 to ₹60,000. With this much room, include paid experiences (guided tours, shows, activities with tickets, signature restaurants), not only free places.
 
 Output ONLY a single valid JSON object following this exact structure:
 {

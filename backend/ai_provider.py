@@ -740,6 +740,24 @@ class MockAIProvider(AIProviderInterface):
         for n, act in enumerate(acts, 1):
             cost = int(act.get("cost") or 0)
             place = act.get("locationName") or act.get("title") or "City Center"
+            opts = act.get("options")
+            if opts is not None:      # opening hours on: only a listed open place, never an invented one
+                if direction == "CUT" and cost > 0:
+                    if cost > 300 and opts:
+                        out.append({"activityId": act["id"], "kind": "REPLACE",
+                                    "replacement": {"placeRef": opts[0]["ref"], "name": opts[0]["name"],
+                                                    "description": "Open at this time and cheaper.",
+                                                    "locationName": opts[0]["name"], "estimatedCost": max(0, cost // 4)},
+                                    "reason": "Open at this time, at a fraction of the cost."})
+                    else:
+                        out.append({"activityId": act["id"], "kind": "REMOVE", "reason": "A paid stop that can be skipped."})
+                elif direction == "UPGRADE" and opts:
+                    out.append({"activityId": act["id"], "kind": "REPLACE",
+                                "replacement": {"placeRef": opts[0]["ref"], "name": opts[0]["name"],
+                                                "description": "A better-rated place open at this time.",
+                                                "locationName": opts[0]["name"], "estimatedCost": cost + max(100, cost // 2)},
+                                "reason": "A better-rated place, open at this time."})
+                continue
             if direction == "CUT" and cost > 0:
                 if cost > 300:
                     out.append({"activityId": act["id"], "kind": "REPLACE",
@@ -1079,11 +1097,16 @@ Output ONLY valid JSON:
                     "area and time slot, matching the travel style.\n"
                     "Every replacement must cost MORE than the activity it replaces, and the extra for each must be at most "
                     f"₹{gap:,}.")
+        hours_rule = ("\n4. OPENING HOURS: each activity lists `options`: the only places open at its date and time. A "
+                      "replacement MUST be one of that activity's options: copy its `ref` into `placeRef` and its `name` "
+                      "into `name`. An activity with no options can only be removed (CUT) or left as it is."
+                      if context.get("hoursChecked") else "")
+        ref_field = '"placeRef": "P1a2b3c4", ' if context.get("hoursChecked") else ""
         prompt = f"""You are VoyageAI's trip budget planner. A traveller changed their trip's budget. Adjust an already-planned itinerary by replacing or removing activities. You never add activities, move days, or change dates.
 
 TRIP: {context.get('destination') or 'the destination'} | travellers: {context.get('travelers') or 1} | travel style: {context.get('travelStyle') or 'any'} | purpose: {context.get('purpose') or 'leisure'}
 All costs are in rupees (INR) for the whole group.
-Budget: ₹{int(context.get('newBudget') or 0):,}. Planned activity cost now: ₹{int(context.get('planned') or 0):,}.
+Budget: ₹{int(context.get('newBudget') or 0):,}. Planned activity cost now: ₹{int(context.get('planned') or 0):,}.{f" Travel there and back (fixed, not yours to change): ₹{int(context['travel']):,}." if context.get('travel') else ""}{f" Kept for stays and everyday meals: ₹{int(context['reserve']):,}." if context.get('reserve') else ""}
 
 GOAL:
 {goal}
@@ -1094,11 +1117,11 @@ CHANGEABLE ACTIVITIES (id, day, time, title, place, cost):
 RULES:
 1. Only use activity ids from the list above.
 2. A replacement must be a real, named, specific place or experience that exists in or near {context.get('destination') or 'the destination'}. Never a generic name such as "local restaurant" or "city walk". Do not repeat a place that is already in the itinerary.
-3. Keep the replacement near the original (same area). Give a realistic total cost in rupees for the group, and the place's approximate latitude and longitude.
+3. Keep the replacement near the original (same area). Give a realistic total cost in rupees for the group, and the place's approximate latitude and longitude.{hours_rule}
 
 Output ONLY valid JSON:
 {{"candidates": [
-  {{"activityId": "id from the list", "kind": "REPLACE", "replacement": {{"name": "Specific Place Name", "description": "One sentence on what it is.", "locationName": "Specific Place Name", "latitude": 15.54, "longitude": 73.75, "estimatedCost": 300}}, "reason": "One short sentence."}},
+  {{"activityId": "id from the list", "kind": "REPLACE", "replacement": {{{ref_field}"name": "Specific Place Name", "description": "One sentence on what it is.", "locationName": "Specific Place Name", "latitude": 15.54, "longitude": 73.75, "estimatedCost": 300}}, "reason": "One short sentence."}},
   {{"activityId": "id from the list", "kind": "REMOVE", "reason": "One short sentence."}}
 ]}}
 """

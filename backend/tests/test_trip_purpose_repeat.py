@@ -221,7 +221,7 @@ status, log = run_job(tid)
 check("trip READY", status == "READY", status)
 check("validated on the first attempt (no correction round)", len(ATTEMPTS) == 1, len(ATTEMPTS))
 check("cache key: no style part (account styles LUXURY, NIGHTLIFE)", KEYS and "luxury" not in KEYS[-1]
-      and "nightlife" not in KEYS[-1] and KEYS[-1].endswith(":purpose_event:area_ChIJec:pv3"), KEYS)
+      and "nightlife" not in KEYS[-1] and KEYS[-1].rsplit(":g", 1)[0].endswith(":purpose_event:area_ChIJec:pv3"), KEYS)
 
 print("\n== 3. place verify skips the generic blocks")
 r = rows(tid)
@@ -259,7 +259,7 @@ lt = make_trip(purpose_type="leisure", text=None, area=None)
 status, log = run_job(lt)
 check("leisure with the repeated blocks: FAILED after 4 attempts", status == "FAILED" and len(ATTEMPTS) == 4,
       (status, len(ATTEMPTS)))
-check("leisure key: byte-identical to before", KEYS[-1] == "itinerary:bengaluru:2d:luxury_nightlife:premium:from_noorigin",
+check("leisure key: as before + the group / budget part", KEYS[-1].rsplit(":g", 1)[0] == "itinerary:bengaluru:2d:luxury_nightlife:premium:from_noorigin",
       KEYS[-1])
 check("leisure key via the builder: unchanged", build_itinerary_cache_key("Bengaluru", 2, "LUXURY, NIGHTLIFE", "PREMIUM",
                                                                          "Kolkata", purpose_type="leisure")

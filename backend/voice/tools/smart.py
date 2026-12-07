@@ -483,6 +483,22 @@ def _ask_save_budget(user_id: str, trip_id: str, existing: float, said: float, l
     return _result(summary, step="ask", pending=pc)
 
 
+def _budget_refusal(s, row, said: float, lang: str):
+    """The fixed range, then budget_guard's check for this trip (days, people, distance): a spoken refusal with the
+    realistic minimum or maximum, or None when the amount can be used."""
+    if not (MIN_BUDGET_INR <= said <= MAX_BUDGET_INR):
+        key = "budget_low" if said < MIN_BUDGET_INR else "budget_high"
+        return _result(_t(key, lang, min=f"{MIN_BUDGET_INR:,}", max=f"{MAX_BUDGET_INR:,}"),
+                       step="failed", code="budget_out_of_range")
+    import budget_guard
+    check = budget_guard.assess_for_trip(s, row, said)
+    if check["ok"]:
+        return None
+    key = "budget_low" if check["verdict"] == "TOO_LOW" else "budget_high"
+    return _result(_t(key, lang, min=f"{check['floor']:,}", max=f"{check['ceiling']:,}"),
+                   step="failed", code="budget_unrealistic")
+
+
 def propose_optimize_budget(user_id: str, trip, budget_inr: Any, lang: str, redis_conn, conversation_id: str, db=None):
     """Budget AI by voice: the same engine as the app (budget_rebalance.py), both directions. The ask turn only reads;
     the amount and the changes are saved together at the confirm turn."""
@@ -496,10 +512,9 @@ def propose_optimize_budget(user_id: str, trip, budget_inr: Any, lang: str, redi
             return _result(_t("no_itinerary", lang), step="failed", code="no_itinerary")
 
         said = _parse_budget(budget_inr)
-        if said is not None and not (MIN_BUDGET_INR <= said <= MAX_BUDGET_INR):
-            key = "budget_low" if said < MIN_BUDGET_INR else "budget_high"
-            return _result(_t(key, lang, min=f"{MIN_BUDGET_INR:,}", max=f"{MAX_BUDGET_INR:,}"),
-                           step="failed", code="budget_out_of_range")
+        refusal = _budget_refusal(s, row, said, lang) if said is not None else None
+        if refusal is not None:
+            return refusal
         existing = _num((row.budget or {}).get("targetAmount")) or 0
         if said is None and existing <= 0:
             return _result(_t("need_budget", lang), step="failed", code="need_budget")
@@ -572,10 +587,9 @@ def propose_set_budget(user_id: str, trip, amount: Any, lang: str, redis_conn, c
         said = _parse_budget(amount)
         if said is None:
             return _result(_t("budget_ask_amount", lang), step="failed", code="need_budget")
-        if not (MIN_BUDGET_INR <= said <= MAX_BUDGET_INR):
-            key = "budget_low" if said < MIN_BUDGET_INR else "budget_high"
-            return _result(_t(key, lang, min=f"{MIN_BUDGET_INR:,}", max=f"{MAX_BUDGET_INR:,}"),
-                           step="failed", code="budget_out_of_range")
+        refusal = _budget_refusal(s, row, said, lang)
+        if refusal is not None:
+            return refusal
         existing = _num((row.budget or {}).get("targetAmount")) or 0
         if existing > 0 and abs(existing - said) < 0.5:
             return _result(_t("budget_same", lang, amount=_inr(existing)), step="no_change", code=None)
@@ -589,8 +603,8 @@ def propose_set_budget(user_id: str, trip, amount: Any, lang: str, redis_conn, c
 def _refit_hint(db, row, amount: float, lang: str) -> str:
     """After the budget is saved: when the plan's cost no longer matches it, say how to refit (a hint, nothing chained)."""
     try:
-        import budget_rebalance as BR
-        planned = BR.planned_cost(BR.load_rows(db, row))
+        import itinerary_service as svc
+        planned = svc.plan_cost(db, row.id)["total"]   # activities + travel, as the budget strip and Budget AI
     except Exception:
         return ""
     if planned <= 0 or abs(planned - amount) < 0.5:
@@ -643,7 +657,8 @@ def apply_confirmed(pending: Dict[str, Any], user_id: str, lang: str, redis_conn
                 route, _ = pages.resolve("itinerary", None, True)
             elif tool == "weather_replan":
                 actions = [a for a in (data.get("actions") or []) if normalize_action(a)][:MAX_ACTIONS]
-                res = svc.execute_refinement_actions_service(s, trip_id, actions)
+                # an indoor swap for rain isn't a budget change: no budget cap, done / booked stops are skipped
+                res = svc.execute_refinement_actions_service(s, trip_id, actions, enforce_budget=False)
                 done = int((res or {}).get("executedCount") or 0)
                 if done == 0:
                     return _result(_t("stale", lang), action="smart_failed", step="failed", code="stale")

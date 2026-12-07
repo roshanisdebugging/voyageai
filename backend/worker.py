@@ -128,7 +128,14 @@ def start_worker():
                 if final_status:
                     # The event is called ITINERARY_READY even when status is "FAILED": the name is kept for
                     # compatibility (the frontend listens for it and reads `status` to show ready or failed).
-                    publish_trip_event(trip_id=trip_id, status=final_status, event_type="ITINERARY_READY")
+                    import itinerary_service as _svc
+                    fail = _svc.FAILURES.pop(trip_id, None) if final_status == "FAILED" else None
+                    if fail:
+                        publish_trip_event(trip_id=trip_id, status=final_status, event_type="ITINERARY_READY",
+                                           reason=fail["reason"], deleted=fail["deleted"], user_id=fail["user_id"],
+                                           message=_svc.FAILURE_MESSAGES.get(fail["reason"], _svc.FAILURE_MESSAGES["error"]))
+                    else:
+                        publish_trip_event(trip_id=trip_id, status=final_status, event_type="ITINERARY_READY")
                 print(f"[WORKER COMPLETED] Trip {trip_id}: {final_status}; event published.\n", flush=True)
 
             else:

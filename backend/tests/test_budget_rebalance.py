@@ -42,6 +42,7 @@ database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=dat
 import models_db  # noqa: E402,F401
 import models_itinerary as MI  # noqa: E402
 import models_place  # noqa: E402,F401
+import models_package  # noqa: E402,F401  (travel there and back is part of the plan cost)
 import models_trip  # noqa: E402
 import budget_rebalance as BR  # noqa: E402
 from trip_lifecycle import today_ist  # noqa: E402

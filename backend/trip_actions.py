@@ -153,7 +153,16 @@ def swap_activity(db: Session, user_id: str, trip_id: str, activity_id: Optional
     act = owned[0]
     replacement = replacement or {}
     if replacement:
+        import open_places
+        from models_itinerary import ItineraryDayModel
         from trip_area import require_replacement_in_trip_area
+        # Opening hours (PLAN.md T4): a new place must be open at the activity's own date and slot. Raises
+        # open_places.PlaceClosed (409) / PlacesUnavailable (503) before anything changes.
+        day = db.query(ItineraryDayModel).filter(ItineraryDayModel.id == act.day_id).first()
+        changed = open_places.swap_changes_place(act, replacement)
+        place = open_places.guard_swap(trip, act, day.date if day else None, replacement)
+        if place is not None:
+            replacement = {**replacement, "latitude": place.lat, "longitude": place.lng}
         require_replacement_in_trip_area(trip, act, replacement.get("latitude") or None, replacement.get("longitude") or None)
         act.title = replacement.get("name") or replacement.get("title") or act.title
         act.description = replacement.get("description", act.description)
@@ -164,6 +173,7 @@ def swap_activity(db: Session, user_id: str, trip_id: str, activity_id: Optional
             act.longitude = replacement["longitude"]
         if replacement.get("estimatedCost"):
             act.estimated_cost_inr = replacement["estimatedCost"]
+        open_places.apply_place(act, place, changed)
         db.commit()
     return {"status": "SUCCESS", "activityId": activity_id}
 

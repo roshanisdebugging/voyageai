@@ -82,7 +82,12 @@ export interface ItineraryActivity {
   /** Place check (AI itineraries): Google's place id when found; null / missing = not checked (older trips too). */
   placeId?: string | null;
   verifyStatus?: PlaceVerifyStatus | null;
+  /** 'open' = checked against Google's opening hours for its day and time; null / missing = no hours check (older
+   *  trips, travel and generic lines). Closed places are never shown, so there is no 'closed' value. */
+  hoursStatus?: HoursStatus | null;
 }
+
+export type HoursStatus = 'open';
 
 export type PlaceVerifyStatus = 'verified' | 'not_found' | 'far';
 
@@ -104,6 +109,7 @@ export interface BudgetRebalanceChange {
     locationName?: string;
     cost: number;
     verifyStatus: PlaceVerifyStatus | null;
+    hoursStatus?: HoursStatus | null;
   } | null;
   /** rupees added (+) or saved (-) by this change, worked out on the server from the saved costs */
   delta: number;
@@ -186,6 +192,21 @@ export interface TripBudget {
   level?: BudgetLevel;
   targetAmount?: number | null;
   currency?: string;
+  /** What fitting the new plan to the budget did (the server trims the plan so it costs at most the budget). */
+  autoFit?: { removed: number; saved: number; fits: boolean; total: number; travel: number; over: number } | null;
+  /** What an upgrade keeps for stays and everyday meals (hotels have no price in the plan); a target, never a cut. */
+  reserve?: { stays: number; meals: number } | null;
+}
+
+/** POST /api/budget/check: is this amount realistic for the trip (length, group, distance)? */
+export interface BudgetCheck {
+  verdict: 'TOO_LOW' | 'TIGHT' | 'OK' | 'HIGH' | 'TOO_HIGH';
+  ok: boolean;
+  message: string;
+  floor: number;
+  comfortableMin: number;
+  ceiling: number;
+  suggestedAmount: number | null;
 }
 
 export interface TripDraft {

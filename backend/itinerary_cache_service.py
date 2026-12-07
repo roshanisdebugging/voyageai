@@ -14,15 +14,19 @@ PURPOSE_PLAN_VERSION = 3
 
 
 def build_itinerary_cache_key(destination: str, days: int, travel_style: str = "standard", pace: str = "moderate", origin: str = None,
-                              purpose_type: str = None, base_area_id: str = None, purpose_text: str = None) -> str:
+                              purpose_type: str = None, base_area_id: str = None, purpose_text: str = None,
+                              group_key: str = None) -> str:
     """Creates a normalized, deterministic cache key with sorted style tags.
     Leisure, pilgrimage and no purpose: exactly the key from before (cached plans stay valid). Business / event /
     other add the purpose type and the base area's place id ("other" also a hash of the user's words), so a hackathon
     trip never gets the tourist plan from the cache. Their key has no travel-style part: the account's styles
-    (luxury, nightlife, ...) are not in their prompt ("not applicable, follow the purpose rules")."""
+    (luxury, nightlife, ...) are not in their prompt ("not applicable, follow the purpose rules").
+    group_key (itinerary_service.budget_cache_part): the group and the budget per person per day, appended when given,
+    because activity costs are for the whole group and capped by the amount."""
     from trip_purpose import is_focused
+    suffix = f":{group_key}" if group_key else ""
     if not is_focused(purpose_type):
-        return _base_cache_key(destination, days, travel_style, pace, origin)
+        return _base_cache_key(destination, days, travel_style, pace, origin) + suffix
     norm_dest = str(destination or "india").strip().lower().replace(" ", "_")
     norm_pace = str(pace or "moderate").strip().lower().replace(" ", "_")
     norm_origin = str(origin).strip().lower().replace(" ", "_") if origin else "noorigin"
@@ -34,7 +38,7 @@ def build_itinerary_cache_key(destination: str, days: int, travel_style: str = "
     if purpose_type == "other":
         digest = hashlib.sha256(" ".join(str(purpose_text or "").lower().split()).encode("utf-8")).hexdigest()[:16]
         key += f":text_{digest}"
-    return key
+    return key + suffix
 
 
 def _base_cache_key(destination: str, days: int, travel_style: str = "standard", pace: str = "moderate", origin: str = None) -> str:

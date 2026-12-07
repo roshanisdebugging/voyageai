@@ -18,12 +18,16 @@ interface SwapRecommendation {
   description: string;
   date: string;
   startTime: string;
-  durationMinutes: number;
+  durationMinutes: number | null;
   locationName: string;
   latitude: number;
   longitude: number;
-  estimatedCost: number;
+  estimatedCost: number | null;
   reason: string;
+  /** Opening hours on: Google's place, open at the activity's date and time, and that day's hours. */
+  placeId?: string;
+  placeRef?: string;
+  hours?: string;
 }
 
 interface Message {
@@ -305,7 +309,10 @@ export const AIAssistantSheet: React.FC = () => {
         replacement: {
           name: recommendation.name,
           description: recommendation.description,
-          timeSlot: recommendation?.startTime ?? '10:00 AM',
+          // No start time: the server keeps the activity's own slot (never silently moved to 10 AM).
+          ...(recommendation?.startTime ? { timeSlot: recommendation.startTime } : {}),
+          // Opening hours on: Google's place, checked again on the server (409 when closed at that time).
+          ...(recommendation?.placeId ? { placeId: recommendation.placeId } : {}),
           locationName: recommendation.locationName,
           latitude: recommendation.latitude,
           longitude: recommendation.longitude,
@@ -323,7 +330,7 @@ export const AIAssistantSheet: React.FC = () => {
         {
           id: `ai-swap-${Date.now()}`,
           role: 'ai',
-          text: `**Activity Swapped!** Updated your itinerary to **${recommendation.name}** at ${recommendation?.startTime ?? '10:00 AM'} (${priceText(recommendation.estimatedCost)}). Budget and schedule updated.`
+          text: `**Activity Swapped!** Updated your itinerary to **${recommendation.name}**${recommendation?.startTime ? ` at ${recommendation.startTime}` : ''} (${priceText(recommendation.estimatedCost)}). Budget and schedule updated.`
         }
       ]);
 
@@ -417,7 +424,7 @@ export const AIAssistantSheet: React.FC = () => {
 
                               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-[var(--color-text-primary)] pt-1 border-t border-[var(--color-border)]">
                                 <span className="tabular-nums text-[var(--color-primary)] font-bold">
-                                  {rec?.startTime ?? '10:00 AM'} • {rec?.durationMinutes ?? 60} mins
+                                  {rec?.startTime ?? 'Same time'}{rec?.durationMinutes ? ` • ${rec.durationMinutes} mins` : ''}{rec?.hours ? ` • open ${rec.hours}` : ''}
                                 </span>
                                 <span className="font-extrabold text-[var(--color-text-primary)]">
                                   {priceText(rec.estimatedCost)}
@@ -534,7 +541,7 @@ export const AIAssistantSheet: React.FC = () => {
               <div className="p-3 rounded-2xl bg-[var(--color-surface-elevated)] border border-[var(--color-border)] text-xs">
                 <span className="text-[11px] uppercase font-bold text-[var(--color-primary)] tracking-wider">With Selected Alternative</span>
                 <h5 className="font-bold text-[var(--color-text-primary)] text-sm mt-0.5">{pendingSwap.recommendation.name}</h5>
-                <p className="text-[var(--color-text-secondary)] mt-1 font-medium">{pendingSwap?.recommendation?.startTime ?? '10:00 AM'} • {priceText(pendingSwap?.recommendation?.estimatedCost)}</p>
+                <p className="text-[var(--color-text-secondary)] mt-1 font-medium">{pendingSwap?.recommendation?.startTime ?? 'Same time'} • {priceText(pendingSwap?.recommendation?.estimatedCost)}</p>
                 <p className="text-[var(--color-text-secondary)] font-medium">{pendingSwap.recommendation.locationName}</p>
               </div>
             </div>

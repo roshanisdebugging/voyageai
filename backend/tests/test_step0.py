@@ -36,6 +36,9 @@ database.engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_sam
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
+import open_places  # noqa: E402
+
+open_places.enabled = lambda: False   # no Google here; the hours pool has its own tests
 from fastapi.testclient import TestClient  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from task_queue import TASK_QUEUE_KEY  # noqa: E402

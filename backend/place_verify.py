@@ -12,6 +12,8 @@ proximity and name matching) and gives each activity a verify_status:
   None       not checked: TRANSIT, a generic item with no named venue, a work / event trip's planSlot block (the
              event, a hotel-room session; purpose_plan.py), or the step stopped (quota / paused /
              error / time limit / call cap). Nothing is stored for these.
+Activities that already carry Google's placeId (itinerary_service.enforce_open: a place from the opening-hours
+pool) are not looked up again; they are "verified" and still take part in the distance check.
 Storage policy = plan_card_itinerary's for resolved stops: only Google's place_id and coordinates are kept
 (verified and far). Google's name, rating, photos or any other content are never stored. Title, description,
 time and cost are never changed, and no activity is ever removed.
@@ -136,6 +138,12 @@ def verify_itinerary(schema, trip, search_fn: Callable = None, *, time_limit_s: 
         venues: Dict[str, List[Tuple[int, int]]] = {}
         for di, day in enumerate(schema.days):
             for ai, act in enumerate(day.activities):
+                if getattr(act, "placeId", None) and getattr(act, "googleLat", None) is not None:
+                    # Already Google's place (itinerary_service.enforce_open, from the hours pool): no look-up,
+                    # but it takes part in the distance check below like any verified stop.
+                    out[(di, ai)] = {"status": VERIFIED, "place_id": act.placeId, "latitude": act.googleLat,
+                                     "longitude": act.googleLng}
+                    continue
                 v = venue_of(act, dest_name)
                 if v:
                     venues.setdefault(v.lower(), []).append((di, ai))

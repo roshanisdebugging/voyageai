@@ -13,6 +13,7 @@ import { PURPOSE_OPTIONS, PURPOSE_TEXT_MAX, purposeReviewRow, purposeTextProblem
 import { applyDraftToState, buildCreateTripPayload, type WizardState } from '../wizardState';
 import { MapPin, Calendar, Sparkles, ArrowLeft, RefreshCw, AlertCircle, Wallet, Baby, User, Users, Briefcase } from 'lucide-react';
 import { TripReviewChecklist } from './TripReviewChecklist';
+import { useBudgetCheck } from '../useBudgetCheck';
 import './trip-planner.css';
 import { PlanLimitError } from '../../../services/billingApi';
 import { limitMessage } from '../../../components/billing/upgradeModel';
@@ -263,6 +264,9 @@ export const TripCreationWizard: React.FC = () => {
   const nights = Math.max(0, days - 1);
   const totalTravelers = adults + children;
   const perPersonPerDay = Math.round(budgetAmount / Math.max(1, adults + 0.5 * children) / days);
+  // Realistic for this trip (length, group, distance)? ₹10 or ₹100 crore is stopped here, before any plan is made.
+  const budgetCheck = useBudgetCheck(budgetAmount, days, adults, children, origin, destination);
+  const budgetBlocked = budgetCheck?.ok === false;
 
   const validationProblem = (): string | null => {
     if (!destination) return 'Choose where you are going.';
@@ -272,6 +276,7 @@ export const TripCreationWizard: React.FC = () => {
     if (adults < 1) return 'At least one adult must travel.';
     if (totalTravelers > MAX_TRAVELERS) return `A trip can have at most ${MAX_TRAVELERS} travelers.`;
     if (!budgetAmount || budgetAmount < MIN_BUDGET) return `Enter a budget of at least ${formatInr(MIN_BUDGET)}.`;
+    if (budgetBlocked && budgetCheck) return budgetCheck.message;
     if (origin && !cleanOriginName(origin.name)) return `Starting city: choose a city name (letters only, at most ${ORIGIN_MAX_CHARS} characters), or clear it.`;
     if (showsBaseArea(purposeType)) {
       const textProblem = purposeTextProblem(purposeText);
@@ -371,6 +376,20 @@ export const TripCreationWizard: React.FC = () => {
         About <span className="text-(--itinerary-accent) font-semibold">{formatInr(perPersonPerDay)}</span> per person per day
         {children > 0 && ' (children count as half)'}. Covers stays, food, travel and activities.
       </p>
+      {budgetCheck && budgetCheck.message && (
+        <div role={budgetBlocked ? 'alert' : 'status'}
+          className={`space-y-2 rounded-[14px] px-3 py-2 text-[12px] font-semibold ${budgetBlocked
+            ? 'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300'
+            : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'}`}>
+          <p>{budgetCheck.message}</p>
+          {budgetBlocked && budgetCheck.suggestedAmount ? (
+            <button type="button" onClick={() => setBudgetAmount(budgetCheck.suggestedAmount as number)}
+              className="min-h-9 rounded-xl border border-current px-3 text-[11px] font-bold">
+              Use {formatInr(budgetCheck.suggestedAmount)}
+            </button>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 
@@ -664,7 +683,7 @@ export const TripCreationWizard: React.FC = () => {
               <div className="rounded-2xl border border-(--itinerary-border) bg-(--color-surface-elevated) p-4">{budgetInput}</div>
               <PreferenceFooter
                 onContinue={() => goToStep(REVIEW_STEP)}
-                disabled={!budgetAmount || budgetAmount < MIN_BUDGET}
+                disabled={!budgetAmount || budgetAmount < MIN_BUDGET || budgetBlocked}
               />
             </div>
           )}

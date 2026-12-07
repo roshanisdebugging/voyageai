@@ -7,6 +7,8 @@ import { Portal } from '../common/Portal';
 /**
  * In-app notice when the server finishes an itinerary (ITINERARY_READY over the WebSocket).
  * READY offers to open the itinerary page, where the PDF download lives.
+ * FAILED shows the server's reason. A new trip that failed was deleted (nothing saved or counted), so it offers to
+ * plan it again; a failed regenerate kept the old plan, so it offers to open the trip.
  */
 export const ItineraryReadyNotice: React.FC = () => {
   const navigate = useNavigate();
@@ -14,12 +16,22 @@ export const ItineraryReadyNotice: React.FC = () => {
 
   if (!readyNotice) return null;
   const isReady = readyNotice.status === 'READY';
+  const deleted = !isReady && Boolean(readyNotice.deleted);
 
   const openTrip = () => {
-    setCurrentTripId(readyNotice.tripId);
     dismissReadyNotice();
+    if (deleted) {
+      navigate('/trips/new');
+      return;
+    }
+    setCurrentTripId(readyNotice.tripId);
     navigate('/trip/itinerary');
   };
+
+  // The server's messages already say the trip "wasn't made or counted"; a regenerate keeps the old plan instead.
+  const failedText = deleted
+    ? readyNotice.message || "Something went wrong while making this trip, so it wasn't made or counted. Please try again."
+    : `Something went wrong, so your previous plan for ${readyNotice.tripTitle} is unchanged. Please try again later.`;
 
   return (
     <Portal>
@@ -35,10 +47,10 @@ export const ItineraryReadyNotice: React.FC = () => {
         </div>
         <div className="min-w-0 flex-1 wrap-anywhere">
           <h2 id="itinerary-ready-title" className="text-sm font-extrabold">
-            {isReady ? 'Your itinerary is ready to download.' : "We couldn't make your itinerary."}
+            {isReady ? 'Your itinerary is ready to download.' : deleted ? `We couldn't make ${readyNotice.tripTitle}.` : "We couldn't make a new itinerary."}
           </h2>
           <p id="itinerary-ready-description" className="mt-0.5 text-xs text-(--itinerary-muted)">
-            {isReady ? `${readyNotice.tripTitle}. Shall I take you to the page?` : `${readyNotice.tripTitle}. Open the trip to try again.`}
+            {isReady ? `${readyNotice.tripTitle}. Shall I take you to the page?` : failedText}
           </p>
         </div>
         <button
@@ -63,7 +75,7 @@ export const ItineraryReadyNotice: React.FC = () => {
           onClick={openTrip}
           className="min-h-11 rounded-2xl bg-(--color-primary) px-2 py-2.5 text-xs font-extrabold text-white hover:brightness-[0.93] dark:text-[#092319]"
         >
-          {isReady ? 'Yes, take me there' : 'Open trip'}
+          {isReady ? 'Yes, take me there' : deleted ? 'Plan it again' : 'Open trip'}
         </button>
       </div>
     </div>

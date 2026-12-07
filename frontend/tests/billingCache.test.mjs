@@ -24,7 +24,7 @@ persist.setCacheOwner('user_1');
 middleware({ type: 'billing/test' });
 await new Promise((resolve) => setTimeout(resolve, 650));
 const saved = JSON.parse(store.get(KEY));
-assert.equal(saved.cacheVersion, 2);
+assert.equal(saved.cacheVersion, 3); // 3: itinerary activities carry hoursStatus
 assert.equal(saved.ownerUserId, 'user_1');
 assert.deepEqual(Object.keys(saved.slices.billing).sort(), ['data', 'isInitialized', 'lastFetchedAt', 'status']);
 
@@ -37,10 +37,12 @@ assert.equal(loaded.statusError, null);
 assert.equal(loaded.loading, false);
 assert.equal(loaded.error, null);
 
-// an older cache version is discarded
-store.set(KEY, JSON.stringify({ ...saved, cacheVersion: 1 }));
-assert.equal(persist.loadPersistedState(), undefined);
-assert.equal(store.has(KEY), false);
+// an older cache version is discarded (2 = before hoursStatus, 1 = older)
+for (const old of [1, 2]) {
+  store.set(KEY, JSON.stringify({ ...saved, cacheVersion: old }));
+  assert.equal(persist.loadPersistedState(), undefined);
+  assert.equal(store.has(KEY), false);
+}
 
 // purge removes it
 store.set(KEY, JSON.stringify(saved));

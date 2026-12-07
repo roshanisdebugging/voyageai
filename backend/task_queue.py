@@ -31,15 +31,21 @@ def enqueue_itinerary_generation(trip_id: str) -> bool:
         print(f"[TASK QUEUE ERROR] Failed to enqueue task: {e}", flush=True)
         return False
 
-def publish_trip_event(trip_id: str, status: str, event_type: str = "ITINERARY_READY"):
+def publish_trip_event(trip_id: str, status: str, event_type: str = "ITINERARY_READY", *,
+                       reason: str = None, deleted: bool = False, user_id: str = None, message: str = None):
     """Publishes a completion event to Redis Pub/Sub.
-    ITINERARY_READY is also sent with status "FAILED"; the name is kept for compatibility (clients read `status`)."""
+    ITINERARY_READY is also sent with status "FAILED"; the name is kept for compatibility (clients read `status`).
+    FAILED also carries reason / message, and deleted=True + the owner's user_id when the new trip was deleted
+    (PLAN.md T7): the owner can no longer be looked up from the trip row."""
     try:
-        payload = json.dumps({
-            "event": event_type,
-            "trip_id": trip_id,
-            "status": status
-        })
+        body = {"event": event_type, "trip_id": trip_id, "status": status}
+        if reason:
+            body["reason"] = reason
+            body["message"] = message
+        if deleted:
+            body["deleted"] = True
+            body["user_id"] = user_id
+        payload = json.dumps(body)
         redis_conn.publish(TRIP_EVENTS_CHANNEL, payload)
         logger.info(f"[EVENT PUBLISHED] {event_type} for {trip_id}")
         print(f">>> [PUB/SUB EVENT] Published {event_type} for {trip_id}", flush=True)
