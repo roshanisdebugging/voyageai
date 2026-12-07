@@ -47,6 +47,16 @@ check(all(agent._stt_pin(ctx(v)) is None for v in ("hi", "en", "bn", "auto", Non
 check(agent._stt_pin(None) is None and agent._stt_pin(SimpleNamespace(context=None)) is None, "no slot / no context: no pin")
 check(agent._stt_pin(ctx("zz")) == "zz-IN", "a pack language: its Sarvam code")
 
+print("the real pack languages, in the agent's own venv (no database packages: a pack must not be installed here)")
+real = {code: lang for code, lang in dict.items(L.LANGUAGES) if lang.pack and code != "zz"}
+os.environ["VOICE_BETA_LANGUAGES"] = "zz," + ",".join(real)
+for code, lang in real.items():
+    check(agent._stt_pin(ctx(code)) == lang.sarvam_stt_code and L.speaker(code) == lang.speaker,
+          f"{code}: pinned to {lang.sarvam_stt_code}, voice {lang.speaker}", (agent._stt_pin(ctx(code)), L.speaker(code) if True else None))
+import acks  # noqa: E402
+check(all(code in acks.texts() and code in acks.line_texts()["stt_failed"] for code in real), "every pack has its ack and failure lines")
+os.environ["VOICE_BETA_LANGUAGES"] = "zz"
+
 print("transcribe_and_send")
 seen = []
 

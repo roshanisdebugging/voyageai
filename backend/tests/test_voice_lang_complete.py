@@ -254,14 +254,14 @@ check("the code has things to translate (the scan found them)",
 
 print("\n== 1. every language that has a pack (the real ones)")
 from voice import languages as L, lang_packs as LP
-real = [code for code, lang in L.LANGUAGES.items() if lang.pack]
+real = [code for code, lang in dict.items(L.LANGUAGES) if lang.pack]      # hidden (beta) ones too
 print(f"   languages with a pack: {real or 'none yet'}")
 for code in real:
     pack = LP.pack_module(code)
     miss = problems(pack, req)
     check(f"{code}: the pack is complete ({len(req['tables'])} tables, {len(req['words'])} word lists, "
           f"{len(req['strings'])} strings, {len(req['data'])} data, {len(req['funcs'])} helpers)", not miss, miss[:8])
-    lang = L.LANGUAGES[code]
+    lang = dict.__getitem__(L.LANGUAGES, code)
     check(f"{code}: the table entry has a speaker, an STT pin and a script range",
           bool(lang.speaker and lang.sarvam_stt_code and lang.script), (lang.speaker, lang.sarvam_stt_code, lang.script))
 check("a language without a pack is not marked as having one", all(not L.LANGUAGES[c].pack for c in ("hi", "en", "bn")))

@@ -675,3 +675,16 @@ def AFTER() -> None:
     for name in ("_AIRLINE_PHRASES", "_SAID_PHRASES"):
         phrases = getattr(booking_voice, name)
         phrases.sort(key=lambda item: -len(item[0]))
+
+# the spoken test set: (kind, text, expected) for scripts/check_lang_roundtrip.py; (kind, meaning, text) for the review
+ROUNDTRIP = [("yes", "ஆமா, சரி.", None), ("no", "இல்ல, வேண்டாம்.", None), ("cancel", "புக்கிங் ரத்து பண்ணுங்க.", None),
+             ("number", "ஐந்து பேர்.", 5), ("date", "இருபத்தைந்து டிசம்பர்.", (25, 12)),
+             ("travel", "ஜெய்ப்பூருக்கு ஒரு ட்ரிப் பிளான் பண்ணுங்க.", None)]
+SPEAK = [("travel", "Plan a trip to Jaipur", "ஜெய்ப்பூருக்கு ஒரு ட்ரிப் பிளான் பண்ணுங்க"),
+         ("date", "25 December to 2 January", "டிசம்பர் இருபத்தைந்து முதல் ஜனவரி ரெண்டு வரை"),
+         ("people", "Two adults, no children", "ரெண்டு பெரியவங்க, குழந்தைங்க யாரும் இல்ல"),
+         ("budget", "Budget fifty thousand", "பட்ஜெட் ஐம்பது ஆயிரம்"), ("yes", "Yes, okay", "ஆமா, சரி"),
+         ("no", "No, don't", "இல்ல, வேண்டாம்"), ("weather", "Will it rain tomorrow?", "நாளைக்கு மழை வருமா"),
+         ("nearby", "Is there a good restaurant nearby?", "பக்கத்துல நல்ல ரெஸ்டாரண்ட் இருக்கா"),
+         ("map", "Show it on the map", "மேப்ல காட்டுங்க"), ("cancel", "Cancel the booking", "புக்கிங் ரத்து பண்ணுங்க"),
+         ("unclear", "I don't get this (should be asked again)", "எனக்கு புரியல இது")]

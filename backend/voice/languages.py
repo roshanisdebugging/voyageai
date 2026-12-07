@@ -183,6 +183,12 @@ def template_lang(choice: Optional[str], conversation_id: Optional[str] = None) 
     return "en"
 
 
+def entry(choice: Optional[str]) -> Optional[Language]:
+    """The chosen Language as a plain table read, without installing its pack: for code that only needs a setting. The
+    LiveKit agent runs in its own venv, where a pack cannot be installed (no database packages there)."""
+    return LANGUAGES.get(normalize_choice(choice))
+
+
 def stt_languages(choice: Optional[str]) -> Optional[list]:
     """The STT pin for a chosen language ([stt_code]), or None for auto (VOICE_STT_LANGUAGES / auto-detect)."""
     lang = chosen(choice)
@@ -198,13 +204,13 @@ def tts_code(choice: Optional[str]) -> Optional[str]:
 def sarvam_stt_code(choice: Optional[str]) -> Optional[str]:
     """LiveKit's Sarvam STT pin for a chosen language ("ta-IN"), or None: auto, hi, en and bn keep today's request
     (language_code=unknown, Roman script). Only languages with sarvam_stt_code set are pinned."""
-    lang = chosen(choice)
+    lang = entry(choice)
     return lang.sarvam_stt_code if lang is not None else None
 
 
 def speaker(choice: Optional[str]) -> Optional[str]:
     """The Sarvam voice of a chosen language, or None (the global VOICE_TTS_SPEAKER, as before)."""
-    lang = chosen(choice)
+    lang = entry(choice)
     return lang.speaker if lang is not None else None
 
 
