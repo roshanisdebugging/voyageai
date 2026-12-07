@@ -4,7 +4,8 @@ App DB = throwaway SQLite, Redis = an in-memory fake, the model and Google = fak
 Checks: classify (cut / upgrade by any amount / fits / all locked), the lock rules (done, booked, transit, past day, free,
 checked plan, focused-trip placeholders), validation (costs come from the database, wrong direction, duplicates, out of
 area, Google no-match dropped / unavailable kept unchecked, Google's place_id and coordinates used), the greedy pick (cut
-closes the gap with no extra change, upgrade never goes over the budget, unreachable target), no model call when the plan
+closes the gap with no extra change, upgrade never goes over the budget, unreachable target), no limit on the number of
+changes (when the model's ideas fall short the server removes stops / turns swaps into removals until it fits), no model call when the plan
 fits, a failing model changes nothing, apply (only the chosen changes, budget saved, budget-only, stale, expired, used
 once, a failing save keeps the preview), undo (rows with the same ids, the budget, refused after a later edit, used once)
 and status.
@@ -230,22 +231,84 @@ check("cut: picks only what closes the gap (2900) and no more", rec == {ids["amb
 check("cut: the unpicked valid changes are still listed as alternatives", not ch[ids["palace"]]["recommended"] and not ch[ids["lunch"]]["recommended"])
 
 p2 = BR.propose_changes(database.SessionLocal(), tid, 1000, ai=FakeAI(cut_candidates(ids)), search_fn=search)
-check("cut: a target that can't be reached still gives the best plan and the exact shortfall",
-      not p2["reachesTarget"] and p2["plannedAfter"] == 8900 - 1500 - 1500 - 800 - 1100 and p2["shortfall"] == p2["plannedAfter"] - 1000
-      and all(c["recommended"] for c in p2["changes"]) and any("done, booked or fixed" in n for n in p2["notes"]), (p2["plannedAfter"], p2["notes"]))
+check("cut: a target that can't be reached removes everything that may change; only the locked cost (2800) is left",
+      not p2["reachesTarget"] and p2["plannedAfter"] == 2800 and p2["shortfall"] == 1800
+      and all(c["recommended"] and c["kind"] == "REMOVE" for c in p2["changes"]) and len(p2["changes"]) == 4
+      and any("done, booked or fixed" in n for n in p2["notes"]), (p2["plannedAfter"], p2["notes"]))
+
+# ---------------------------------------------------------------- no limit: the server closes the gap itself
+# The model suggests one swap for a ₹5,400 gap: the server removes the priciest stops it left alone, until it fits.
+p9 = BR.propose_changes(database.SessionLocal(), tid, 3500, ai=FakeAI([
+    {"activityId": ids["amber"], "kind": "REPLACE", "replacement": rep("Nahargarh Fort", 500)}]), search_fn=search)
+ch9 = {c["activityId"]: c for c in p9["changes"]}
+check("too few ideas: the swap is kept, the priciest other stops are removed, and the plan fits",
+      p9["reachesTarget"] and p9["plannedAfter"] == 3300 and ch9[ids["amber"]]["kind"] == "REPLACE"
+      and all(ch9[ids[n]]["kind"] == "REMOVE" and ch9[ids[n]]["reason"] == BR.FIT_REASON and ch9[ids[n]]["delta"] == -ch9[ids[n]]["before"]["cost"]
+              for n in ("dinner", "palace", "lunch"))
+      and all(c["recommended"] for c in p9["changes"]), (p9["plannedAfter"], sorted((c["kind"], c["before"]["title"]) for c in p9["changes"])))
+check("too few ideas: locked stops are never added, ids stay unique",
+      not set(ch9) & {ids[n] for n in ("jantar", "hawa", "transfer", "walk", "old")}
+      and sorted(c["id"] for c in p9["changes"]) == sorted(f"c{n}" for n in range(1, len(p9["changes"]) + 1)), sorted(ch9))
+
+# Every stop already has a swap, but swaps alone can't reach ₹3,000: the dearest swaps become removals, only as needed.
+p10 = BR.propose_changes(database.SessionLocal(), tid, 3000, ai=FakeAI([
+    {"activityId": ids["amber"], "kind": "REPLACE", "replacement": rep("Nahargarh Fort", 500)},
+    {"activityId": ids["dinner"], "kind": "REPLACE", "replacement": rep("Rawat Misthan Kachori", 300)},
+    {"activityId": ids["palace"], "kind": "REPLACE", "replacement": rep("Albert Hall Museum", 400)},
+    {"activityId": ids["lunch"], "kind": "REPLACE", "replacement": rep("Jaipur Wax Museum", 200)}]), search_fn=search)
+ch10 = {c["activityId"]: c for c in p10["changes"]}
+check("swaps not enough: the dearest swaps turn into removals until it fits, the cheapest swap stays",
+      p10["reachesTarget"] and p10["plannedAfter"] == 3000 and ch10[ids["lunch"]]["kind"] == "REPLACE"
+      and all(ch10[ids[n]]["kind"] == "REMOVE" and ch10[ids[n]]["reason"] == BR.FIT_SWAP_REASON and ch10[ids[n]]["after"] is None
+              for n in ("amber", "palace", "dinner")), (p10["plannedAfter"], {c["before"]["title"]: c["kind"] for c in p10["changes"]}))
+
+# The server-added removals apply (and undo) like any other change.
+R6 = FakeRedis()
+tid_g, ids_g = seed(budget=20000)
+with database.SessionLocal() as db:
+    pg = BR.propose(db, R6, USER, tid_g, 3500, ai=FakeAI([
+        {"activityId": ids_g["amber"], "kind": "REPLACE", "replacement": rep("Nahargarh Fort", 500)}]), search_fn=search)
+    rg = BR.apply(db, R6, USER, tid_g, pg["proposalId"], BR.recommended_ids(pg))
+check("server-added removals apply: the plan ends within the budget",
+      rg["applied"] == 4 and rg["plannedAfter"] == 3300 and db_act(ids_g["dinner"]) is None and db_act(ids_g["palace"]) is None
+      and db_act(ids_g["amber"])["title"] == "Nahargarh Fort", rg)
+with database.SessionLocal() as db:
+    BR.undo(db, R6, USER, tid_g)
+check("...and undo brings them back", db_act(ids_g["dinner"]) is not None and db_act(ids_g["amber"])["title"] == "Amber Fort")
+
+# A big plan (₹49,700 for a ₹10,000 budget) with many stops: no cap on the number of changes.
+tid_big, ids_big = seed(budget=10000)
+with database.SessionLocal() as db:
+    for n, (title, day, cost) in enumerate([("Hot Air Balloon", 1, 9000), ("Spa Day", 2, 7000), ("Panna Meena Stepwell", 3, 7000),
+                                            ("Camel Safari", 1, 4000), ("Sound and Light Show", 3, 3500),
+                                            ("Rambagh Palace Lunch", 2, 4200), ("Anokhi Museum", 3, 2700), ("Bapu Bazaar", 1, 800),
+                                            ("Bar Palladio", 2, 2600)]):
+        db.add(MI.ItineraryActivityModel(id=f"big{n}_{tid_big}", day_id=f"d{day}_{tid_big}", time_slot="05:00 PM", title=title,
+                                         activity_type="SIGHTSEEING", location_name=title, latitude=26.92, longitude=75.80,
+                                         estimated_cost_inr=cost))
+    db.commit()
+import ai_provider  # noqa: E402
+
+p11 = BR.propose_changes(database.SessionLocal(), tid_big, 10000, ai=ai_provider.MockAIProvider())
+rec11 = [c for c in p11["changes"] if c["recommended"]]
+check("big plan, mock model: ₹49,700 -> within ₹10,000, with more than 12 candidates and more than 5 picked",
+      p11["plannedBefore"] == 49700 and p11["reachesTarget"] and p11["plannedAfter"] <= 10000 and len(p11["changes"]) > 12 and len(rec11) > 5,
+      (p11["plannedAfter"], len(p11["changes"]), len(rec11)))
 
 # ---------------------------------------------------------------- Google unavailable keeps the candidate, unchecked
 GOOGLE["down"] = True
 p3 = BR.propose_changes(database.SessionLocal(), tid, 6000, ai=FakeAI([
     {"activityId": ids["amber"], "kind": "REPLACE", "replacement": rep("Nahargarh Fort", 500, 26.94, 75.81)}]), search_fn=search)
 GOOGLE["down"] = False
-a3 = p3["changes"][0]["after"] if p3["changes"] else {}
+swaps3 = [c for c in p3["changes"] if c["kind"] == "REPLACE"]
+a3 = swaps3[0]["after"] if swaps3 else {}
 check("Google down: the candidate is kept, marked unchecked, with the model's coordinates",
-      len(p3["changes"]) == 1 and a3.get("verifyStatus") is None and a3.get("placeId") is None and a3.get("latitude") == 26.94
+      len(swaps3) == 1 and swaps3[0]["activityId"] == ids["amber"] and a3.get("verifyStatus") is None and a3.get("placeId") is None and a3.get("latitude") == 26.94
       and any("couldn't be checked" in n for n in p3["notes"]), (p3["changes"], p3["notes"]))
 p3b = BR.propose_changes(database.SessionLocal(), tid, 6000, ai=FakeAI([
     {"activityId": ids["amber"], "kind": "REPLACE", "replacement": rep("Nahargarh Fort", 500, 28.5, 77.2)}]), search_fn=lambda q: Found(unavailable=True))
-check("Google down: the model's own coordinates are still checked against the trip area", p3b["changes"] == [], p3b["changes"])
+check("Google down: the model's own coordinates are still checked against the trip area (no swap; only removals)",
+      not any(c["kind"] == "REPLACE" for c in p3b["changes"]), p3b["changes"])
 
 # ---------------------------------------------------------------- upgrade
 up_candidates = [
@@ -425,8 +488,6 @@ with database.SessionLocal() as db:
         check("undo: another user can't undo", True)
 
 # ---------------------------------------------------------------- the real mock provider works end to end
-import ai_provider  # noqa: E402
-
 mock_ai = ai_provider.MockAIProvider()
 tid_m, ids_m = seed(budget=20000)
 pm = BR.propose_changes(database.SessionLocal(), tid_m, 6000, ai=mock_ai)

@@ -757,8 +757,6 @@ class MockAIProvider(AIProviderInterface):
                                             "locationName": place, "latitude": act.get("latitude"), "longitude": act.get("longitude"),
                                             "estimatedCost": cost + max(100, cost // 2)},
                             "reason": "A better-rated experience in the same area."})
-            if len(out) >= int(context.get("maxCandidates") or 12):
-                break
         return {"candidates": out}
 
     def generate_weather_replan(self, forecast: Dict[str, Any], activities: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1068,12 +1066,11 @@ Output ONLY valid JSON:
     def generate_budget_rebalance(self, context: Dict[str, Any]) -> Dict[str, Any]:
         direction = context.get("direction")
         gap = int(context.get("gap") or 0)
-        limit = int(context.get("maxCandidates") or 12)
         if direction == "CUT":
-            goal = (f"The plan costs ₹{gap:,} more than the budget. Propose changes that together save MORE than ₹{gap:,} "
-                    f"(extra candidates are fine: the server picks the best set).\n"
+            goal = (f"The plan costs ₹{gap:,} more than the budget. Propose as many changes as it takes to save MORE than "
+                    f"₹{gap:,} in total (extra candidates are fine: the server picks the best set).\n"
                     "- REPLACE: a cheaper real place of the same kind, in the same area and time slot.\n"
-                    "- REMOVE: only for a paid stop that adds little and has no cheaper equivalent.\n"
+                    "- REMOVE: drop a paid stop. Use removals freely whenever cheaper swaps alone can't close the gap.\n"
                     "Every replacement must cost LESS than the activity it replaces.")
         else:
             goal = (f"The budget is ₹{gap:,} above what the plan costs. Propose upgrades that together add up to AT MOST ₹{gap:,}. "
@@ -1098,7 +1095,6 @@ RULES:
 1. Only use activity ids from the list above.
 2. A replacement must be a real, named, specific place or experience that exists in or near {context.get('destination') or 'the destination'}. Never a generic name such as "local restaurant" or "city walk". Do not repeat a place that is already in the itinerary.
 3. Keep the replacement near the original (same area). Give a realistic total cost in rupees for the group, and the place's approximate latitude and longitude.
-4. At most {limit} candidates.
 
 Output ONLY valid JSON:
 {{"candidates": [

@@ -6,7 +6,8 @@ The model only PROPOSES places. This module decides everything that has to be co
   whether a replacement exists on Google and lies inside the trip's area, and which changes get picked to reach the target.
 
 Direction (planned = sum of the known activity costs, the same number the itinerary page's budget strip shows):
-  CUT      planned > budget  -> cheaper replacements, or removals when nothing cheaper fits
+  CUT      planned > budget  -> cheaper replacements and removals, as many as it takes to reach the budget (when the
+                                model's ideas fall short, the server removes the priciest remaining stops itself)
   UPGRADE  planned < budget  -> dearer replacements that together stay within the budget (any headroom, no threshold)
   FITS     planned == budget, or nothing in the trip can change (no model call)
 
@@ -45,9 +46,8 @@ REPLACE, REMOVE = "REPLACE", "REMOVE"
 
 PROPOSAL_TTL_S = 900
 UNDO_TTL_S = 86_400
-MAX_CANDIDATES = 12        # cost and latency caps only (one Google look-up per candidate); not budget thresholds
 MAX_OPTIONS_PER_ACTIVITY = 4   # alternatives tried per activity (the first that passes every check is kept)
-MAX_GOOGLE_CALLS = 12
+MAX_GOOGLE_CALLS = 12      # cost and latency cap only: replacements past it are kept, marked unchecked
 MAX_AI_ACTIVITIES = 40     # the model is shown at most this many changeable activities (largest cost first)
 LOOKUP_TIME_LIMIT_S = 15.0
 LOOKUP_WORKERS = 4
@@ -236,7 +236,6 @@ def build_ai_context(trip, rows: List[ActivityRow], direction: str, planned: int
         "gap": abs(planned - budget),
         "newBudget": budget,
         "planned": planned,
-        "maxCandidates": MAX_CANDIDATES,
         "destination": str(dest.get("name") or trip.title or "")[:120],
         "travelers": max(1, len(trip.travelers or [])),
         # A focused (business / event / other) trip: no style, and the traveller's own words are never sent.
@@ -277,8 +276,6 @@ def validate_candidates(raw: Any, rows: Dict[str, ActivityRow], trip, direction:
                 continue
             per_activity[row.id] = per_activity.get(row.id, 0) + 1
             prelim.append((rank, row, kind, {}, reason))
-            if len(prelim) >= MAX_CANDIDATES:
-                break
             continue
         rep = cand.get("replacement")
         name = str(rep.get("name") or "").strip()[:200] if isinstance(rep, dict) else ""
@@ -299,8 +296,6 @@ def validate_candidates(raw: Any, rows: Dict[str, ActivityRow], trip, direction:
         lat, lng = _num(rep.get("latitude")), _num(rep.get("longitude"))
         clean["latitude"], clean["longitude"] = (lat, lng) if lat is not None and lng is not None else (None, None)
         prelim.append((rank, row, kind, clean, reason))
-        if len(prelim) >= MAX_CANDIDATES:
-            break
 
     # One Google look-up per replacement, at most max_lookups, in parallel with a time limit. Not found = dropped;
     # Google unavailable / limit reached / too slow = kept and marked unchecked.
@@ -421,6 +416,43 @@ def select_changes(changes: List[Change], planned: int, budget: int, direction: 
     return changes, planned, planned <= budget
 
 
+FIT_REASON = "Removed so the plan fits the budget."
+FIT_SWAP_REASON = "Removed so the plan fits the budget (a cheaper swap wasn't enough)."
+
+
+def add_removals_to_reach(changes: List[Change], rows: List[ActivityRow], planned: int, budget: int,
+                          focused: bool) -> List[Change]:
+    """CUT, when the model's ideas can't close the gap: the server adds what's missing, so the plan reaches the budget
+    whenever the activities that may change allow it. No limit on how many.
+      1. a removal for each changeable paid activity the model left alone, most expensive first;
+      2. still short: swaps become removals, the dearest replacement first.
+    Only until the gap is covered; select_changes then picks the final set (and drops anything not needed)."""
+    gap = planned - budget
+    saving = -sum(c.delta for c in changes if c.delta < 0)
+    covered = {c.activity_id for c in changes}
+    rank = max((c.rank for c in changes), default=-1) + 1
+    extra = [r for r in rows if r.id not in covered and lock_reason(r, CUT, focused) is None and (r.cost or 0) > 0]
+    for r in sorted(extra, key=lambda r: -(r.cost or 0)):
+        if saving >= gap:
+            break
+        changes.append(Change(id="", kind=REMOVE, activity_id=r.id, day_number=r.day_number, date=r.date,
+                              time_slot=r.time_slot, before={"title": r.title, "locationName": r.location_name, "cost": r.cost or 0},
+                              after=None, delta=-(r.cost or 0), reason=FIT_REASON, rank=rank))
+        rank += 1
+        saving += r.cost or 0
+    for c in sorted((c for c in changes if c.kind == REPLACE), key=lambda c: -int((c.after or {}).get("cost") or 0)):
+        if saving >= gap:
+            break
+        kept = int((c.after or {}).get("cost") or 0)
+        if kept <= 0:
+            continue
+        c.kind, c.after, c.delta, c.reason = REMOVE, None, -int(c.before.get("cost") or 0), FIT_SWAP_REASON
+        saving += kept
+    for n, c in enumerate(changes):
+        c.id = f"c{n + 1}"
+    return changes
+
+
 # ---------------------------------------------------------------- propose
 
 def propose_changes(db: Session, trip_id: str, amount: Any, *, ai=None, search_fn: Optional[Callable] = None,
@@ -474,6 +506,9 @@ def propose_changes(db: Session, trip_id: str, amount: Any, *, ai=None, search_f
     changes = validate_candidates((raw or {}).get("candidates"), rows, trip, direction, search_fn=search_fn,
                                   verify=verify, focused=focused)
     changes, after, reaches = select_changes(changes, planned, budget, direction)
+    if direction == CUT and not reaches:
+        changes = add_removals_to_reach(changes, rows_list, planned, budget, focused)
+        changes, after, reaches = select_changes(changes, planned, budget, direction)
     unchecked = sum(1 for c in changes if c.kind == REPLACE and c.after and c.after.get("verifyStatus") is None and verify)
     result.update(plannedAfter=after, reachesTarget=reaches, shortfall=max(0, after - budget) if direction == CUT else 0,
                   changes=[c.to_dict() for c in changes])
