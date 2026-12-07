@@ -1,5 +1,5 @@
 """Language pack: Odia (od-IN). Colloquial spoken Odia, short polite sentences, no gendered first person.
-NOT reviewed by a native speaker (docs/lang_review/od.md). Off unless VOICE_BETA_LANGUAGES lists "od".
+NOT reviewed by a native speaker (docs/lang_review/od.md). A beta language (voice/languages.beta_enabled).
 Structure: voice/lang_packs/_build.py."""
 from voice.lang_packs._build import build, numbers_table
 

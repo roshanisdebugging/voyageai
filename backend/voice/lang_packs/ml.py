@@ -1,5 +1,5 @@
 """Language pack: Malayalam (ml-IN). Colloquial spoken Malayalam, short polite sentences, no gendered forms.
-NOT reviewed by a native speaker (docs/lang_review/ml.md). Off unless VOICE_BETA_LANGUAGES lists "ml".
+NOT reviewed by a native speaker (docs/lang_review/ml.md). A beta language (voice/languages.beta_enabled).
 Structure: voice/lang_packs/_build.py."""
 from voice.lang_packs._build import build, numbers_table
 

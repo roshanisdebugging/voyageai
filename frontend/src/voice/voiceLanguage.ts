@@ -29,8 +29,8 @@ export interface VoiceLanguageOption {
 /**
  * Languages offered ONLY on the LiveKit voice (the backend adds each with a language pack, voice/lang_packs/<code>.py,
  * and marks it livekit_only + beta in voice/languages.py). Tap-to-talk (/ws/voice) never offers them and never sends
- * them. A language is OFF in every committed build: it shows only when frontend/.env (never committed) lists its code
- * in VITE_VOICE_BETA_LANGUAGES (for example `ta`), and the server's backend/.env lists it in VOICE_BETA_LANGUAGES.
+ * them. They are ON by default (DEFAULT_BETA_LANGUAGES, the same list as the server's). VITE_VOICE_BETA_LANGUAGES
+ * replaces the list; set to an empty value it turns them all off. The server has its own VOICE_BETA_LANGUAGES.
  */
 const BETA_CATALOG = {
   ta: { id: 'ta', label: 'தமிழ்', short: 'த', spoken: 'Tamil (beta)', beta: true },
@@ -43,9 +43,13 @@ const BETA_CATALOG = {
   od: { id: 'od', label: 'ଓଡ଼ିଆ', short: 'ଓ', spoken: 'Odia (beta)', beta: true },
 } as const satisfies Record<string, VoiceLanguageOption>;
 
-function enabledBeta(): VoiceLanguageOption[] {
-  const raw = String((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_VOICE_BETA_LANGUAGES ?? '');
-  const wanted = raw.split(',').map(code => code.trim()).filter(Boolean);
+export const DEFAULT_BETA_LANGUAGES = 'ta,ml,te,kn,mr,gu,pa,od';
+
+/** value: VITE_VOICE_BETA_LANGUAGES. Unset -> the default list; "" -> none. */
+export function enabledBeta(
+  value: string | undefined = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_VOICE_BETA_LANGUAGES,
+): VoiceLanguageOption[] {
+  const wanted = (value ?? DEFAULT_BETA_LANGUAGES).split(',').map(code => code.trim().toLowerCase()).filter(Boolean);
   return Object.values(BETA_CATALOG).filter(option => wanted.includes(option.id));
 }
 

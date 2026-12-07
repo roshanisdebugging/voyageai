@@ -1,5 +1,5 @@
 """Language pack: Telugu (te-IN). Colloquial spoken Telugu, short polite "-ండి" sentences, no gendered forms.
-NOT reviewed by a native speaker (docs/lang_review/te.md). Off unless VOICE_BETA_LANGUAGES lists "te".
+NOT reviewed by a native speaker (docs/lang_review/te.md). A beta language (voice/languages.beta_enabled).
 Structure: voice/lang_packs/_build.py."""
 from voice.lang_packs._build import build, numbers_table
 

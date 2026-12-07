@@ -59,7 +59,7 @@ _ALL_LANGUAGES: Dict[str, Language] = {
     # booking_voice.py, draft.py, trip_purpose.py and voice/text_utils.py
     "bn": Language("bn", "Bengali (beta)", "বাংলা", stt_code="bn", tts_code="bn-IN",
                    prompt_name="Bengali (Bangla script)", has_templates=True),
-    # A language added by a pack (voice/lang_packs/ta.py). Off until VOICE_BETA_LANGUAGES=ta (see beta_enabled).
+    # A language added by a pack (voice/lang_packs/ta.py). A beta language (see beta_enabled).
     # Colloquial spoken Tamil in Tamil script; STT pinned to ta-IN (codemix), its own male voice.
     "ta": Language("ta", "Tamil (beta)", "தமிழ்", stt_code="ta", tts_code="ta-IN",
                    prompt_name="Tamil (colloquial spoken Tamil, Tamil script)", has_templates=True, pack=True,
@@ -95,13 +95,19 @@ _ALL_LANGUAGES: Dict[str, Language] = {
                    script=(0x0B00, 0x0B7F)),
 }
 
-# Beta languages (a pack, beta=True) are OFF until VOICE_BETA_LANGUAGES (comma separated codes, e.g. "ta") lists them in
-# the server's own .env. Off = the language is unknown: "auto" for a choice, "hi" for tkey, as if it were not in the table.
+# Beta languages (a pack, beta=True) are ON by default (DEFAULT_BETA_LANGUAGES). VOICE_BETA_LANGUAGES in the server's .env
+# (comma separated codes) replaces that list; set to an EMPTY value it turns them all off (kill switch). Off = the language
+# is unknown: "auto" for a choice, "hi" for tkey, as if it were not in the table.
+# The frontend keeps the same list (frontend/src/voice/voiceLanguage.ts).
 BETA_ENV = "VOICE_BETA_LANGUAGES"
+DEFAULT_BETA_LANGUAGES = "ta,ml,te,kn,mr,gu,pa,od"
 
 
 def beta_enabled(code: str) -> bool:
-    return code in {c.strip().lower() for c in (os.getenv(BETA_ENV) or "").split(",") if c.strip()}
+    raw = os.getenv(BETA_ENV)
+    if raw is None:             # unset: the default list. Set but empty: none.
+        raw = DEFAULT_BETA_LANGUAGES
+    return code in {c.strip().lower() for c in raw.split(",") if c.strip()}
 
 
 def _on(lang: Optional["Language"]) -> bool:
@@ -109,7 +115,7 @@ def _on(lang: Optional["Language"]) -> bool:
 
 
 class _VisibleLanguages(dict):
-    """LANGUAGES: hi / en / bn always, plus a beta language only while VOICE_BETA_LANGUAGES lists it. A language that is
+    """LANGUAGES: hi / en / bn always, plus a beta language only while it is on (beta_enabled). A language that is
     off is not in the table at all (not in get / in / iteration), so no caller needs to know about the switch. Reads the
     environment on every access (nothing is cached), so a server that sets the variable needs no restart logic."""
 

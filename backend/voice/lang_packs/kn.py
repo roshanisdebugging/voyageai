@@ -1,5 +1,5 @@
 """Language pack: Kannada (kn-IN). Colloquial spoken Kannada, short polite "-ರಿ" sentences, no gendered forms.
-NOT reviewed by a native speaker (docs/lang_review/kn.md). Off unless VOICE_BETA_LANGUAGES lists "kn".
+NOT reviewed by a native speaker (docs/lang_review/kn.md). A beta language (voice/languages.beta_enabled).
 Structure: voice/lang_packs/_build.py."""
 from voice.lang_packs._build import build, numbers_table
 

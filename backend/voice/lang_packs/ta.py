@@ -4,7 +4,7 @@ the way people say them (ட்ரிப், ஹோட்டல், பட்ஜ
 
 NOT yet reviewed by a native speaker (the owner reviews every string before the first paid TTS call).
 
-The language is OFF until the server's own .env has VOICE_BETA_LANGUAGES=ta (voice/languages.py). Speech-to-text is pinned
+On by default as a beta language; VOICE_BETA_LANGUAGES overrides the list (voice/languages.py). Speech-to-text is pinned
 to ta-IN in codemix mode, so Sarvam normally returns Tamil script; the word lists also carry the Roman spellings Sarvam
 may write (aamaam, illai, venaam ...) and Tamil / Roman digits are read as numbers by the code itself.
 

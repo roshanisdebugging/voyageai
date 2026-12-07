@@ -1,5 +1,5 @@
 """Language pack: Punjabi (pa-IN, Gurmukhi). Colloquial spoken Punjabi, short polite sentences, no gendered first person.
-NOT reviewed by a native speaker (docs/lang_review/pa.md). Off unless VOICE_BETA_LANGUAGES lists "pa".
+NOT reviewed by a native speaker (docs/lang_review/pa.md). A beta language (voice/languages.beta_enabled).
 Structure: voice/lang_packs/_build.py."""
 from voice.lang_packs._build import build, numbers_table
 

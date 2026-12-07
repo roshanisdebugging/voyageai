@@ -1,5 +1,5 @@
 """Language pack: Marathi (mr-IN). Colloquial spoken Marathi, short polite "-ा" sentences, no gendered first person.
-NOT reviewed by a native speaker (docs/lang_review/mr.md). Off unless VOICE_BETA_LANGUAGES lists "mr".
+NOT reviewed by a native speaker (docs/lang_review/mr.md). A beta language (voice/languages.beta_enabled).
 Marathi shares Devanagari with Hindi: words that mean something else in Hindi are NOT in the word lists (see ALIASES;
 tests/test_voice_lang_leak.py). Structure: voice/lang_packs/_build.py."""
 from voice.lang_packs._build import build, numbers_table

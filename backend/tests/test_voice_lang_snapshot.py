@@ -36,6 +36,7 @@ from unittest import mock
 import tests.voice_route_harness as H  # first: patches dotenv, the DB, Redis and the model
 
 BACKEND = Path(__file__).resolve().parents[1]
+os.environ["VOICE_BETA_LANGUAGES"] = ""      # this test expects the beta languages off (they are on by default)
 sys.path.insert(0, str(BACKEND / "livekit_voice"))      # the agent imports its modules from its own folder
 FIXTURE = Path(os.environ.get("SNAPSHOT_FIXTURE") or BACKEND / "tests" / "fixtures" / "voice_lang_snapshot.json")
 for name in ("ACK_TEXT_HI", "ACK_TEXT_EN", "ACK_TEXT_BN", "VOICE_STT_LANGUAGES", "VOICE_STT_PROMPT", "VOICE_TTS_SPEAKER",

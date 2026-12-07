@@ -1,7 +1,7 @@
 """
 Every pack language that has a CHECKS list, through the REAL code with ALL packs installed together (so two packs that
 read one word differently fail here): yes / no / cancel, numbers, months, day words, the beta gate through
-/internal/voice/turn, hidden without VOICE_BETA_LANGUAGES. (Tamil has its own longer test: test_voice_lang_tamil.py.)
+/internal/voice/turn, hidden with an empty VOICE_BETA_LANGUAGES. (Tamil has its own longer test: test_voice_lang_tamil.py.)
 
 No real STT, TTS, AI or network call. Run from backend/:  python -m tests.test_voice_lang_packs [code ...]
 """
@@ -14,7 +14,7 @@ import tests.voice_route_harness as H  # first: patches dotenv, the DB, Redis an
 
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "livekit_voice"))
-os.environ.pop("VOICE_BETA_LANGUAGES", None)
+os.environ["VOICE_BETA_LANGUAGES"] = ""      # set but empty: every beta language off
 
 from voice import agent, booking_voice as BV, bn_words as BN, confirm_words as CW, draft as D, languages as L  # noqa: E402
 from voice import lang_packs as LP  # noqa: E402
@@ -30,7 +30,7 @@ def check(name, cond, detail=""):
 
 CODES = [c for c, lang in dict.items(L.LANGUAGES) if lang.pack and hasattr(LP.pack_module(c), "CHECKS")]
 ONLY = [a for a in sys.argv[1:] if not a.startswith("-")] or CODES
-check("hidden: no pack language is visible without VOICE_BETA_LANGUAGES", not any(c in L.LANGUAGES for c in CODES))
+check("hidden: no pack language is visible with an empty VOICE_BETA_LANGUAGES", not any(c in L.LANGUAGES for c in CODES))
 os.environ["VOICE_BETA_LANGUAGES"] = ",".join(CODES)
 for code in [c for c, lang in dict.items(L.LANGUAGES) if lang.pack]:
     check(f"{code}: installs", LP.install(code))

@@ -8,7 +8,7 @@ Tamil (ta-IN, a pack: voice/lang_packs/ta.py) through the REAL code, not just th
      collection the pack extends is listed; a binding that still points at the OLD object is a failure
   4. the beta gate (livekit_voice/beta_gate.py via /internal/voice/turn): an unrecognised Tamil answer is asked again,
      a Tamil yes still runs; hi / en / bn are untouched
-  5. Tamil is hidden unless VOICE_BETA_LANGUAGES lists it
+  5. Tamil is hidden when VOICE_BETA_LANGUAGES is set without it
 
 No real STT, TTS, AI or network call. Run from backend/:  python -m tests.test_voice_lang_tamil
 """
@@ -23,7 +23,7 @@ import tests.voice_route_harness as H  # first: patches dotenv, the DB, Redis an
 
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "livekit_voice"))
-os.environ.pop("VOICE_BETA_LANGUAGES", None)
+os.environ["VOICE_BETA_LANGUAGES"] = ""      # set but empty: every beta language off
 
 results = []
 
@@ -42,7 +42,7 @@ CANCEL = ["ரத்து", "கேன்சல்", "விடுங்க", "
 UNKNOWN = ["என்ன சொல்றீங்க", "எனக்கு புரியல இது", "blah blah", "மழை எப்போ"]
 
 print("== 1. before the pack: Tamil is not understood (and Tamil is hidden)")
-check("Tamil is hidden without VOICE_BETA_LANGUAGES", "ta" not in L.LANGUAGES and not L.beta_enabled("ta"))
+check("Tamil is hidden with an empty VOICE_BETA_LANGUAGES", "ta" not in L.LANGUAGES and not L.beta_enabled("ta"))
 check("before install: 'ஆமா' / 'இல்ல' are not yes / no", agent.yes_or_no("ஆமா") is None and agent.yes_or_no("இல்ல") is None)
 
 os.environ["VOICE_BETA_LANGUAGES"] = "ta"

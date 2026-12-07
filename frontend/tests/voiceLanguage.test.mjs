@@ -79,12 +79,35 @@ S.voiceSocket.ws = null;
 
 // ---- the framework: beta languages that only the LiveKit voice offers (none ship yet; tested with a made-up one) ----
 const beta = [{ id: 'zz', label: 'ZZ', short: 'Z', spoken: 'Zed (beta)', beta: true }];
-check('no beta language ships yet (the lists are exactly as before)', V.LIVEKIT_BETA_LANGUAGES.length === 0);
+const EIGHT = ['ta', 'ml', 'te', 'kn', 'mr', 'gu', 'pa', 'od'];
+const BASE = ['auto', 'hi', 'en', 'bn'];
+const ids = list => JSON.stringify(list.map(o => o.id));
+check('the default beta list is exactly the eight', V.DEFAULT_BETA_LANGUAGES === EIGHT.join(',')
+  && ids(V.LIVEKIT_BETA_LANGUAGES) === JSON.stringify(EIGHT) && ids(V.enabledBeta(undefined)) === JSON.stringify(EIGHT));
+check('every one of them is marked beta', V.LIVEKIT_BETA_LANGUAGES.every(o => o.beta === true && o.spoken.endsWith('(beta)')));
+check('an env value replaces the list', ids(V.enabledBeta('ta, MR')) === '["ta","mr"]' && V.enabledBeta('zz').length === 0);
+check('an empty env value turns them all off', V.enabledBeta('').length === 0 && V.enabledBeta('  ').length === 0);
+check('hi / en / bn and Auto are the same four entries', ids(V.VOICE_LANGUAGES) === JSON.stringify(BASE));
+check('LiveKit lists the base four, then the eight', ids(V.voiceLanguagesFor('livekit')) === JSON.stringify([...BASE, ...EIGHT]));
+check('tap-to-talk (and a pending engine) never lists any of the eight',
+  ids(V.voiceLanguagesFor('websocket')) === JSON.stringify(BASE) && ids(V.voiceLanguagesFor(null)) === JSON.stringify(BASE));
+for (const code of EIGHT) {
+  store.setItem('cruiser_voice_language', code);
+  S.voiceSocket.ws = { readyState: 1, send: data => sent.push(JSON.parse(data)) };
+  check(`${code}: kept on LiveKit, read as "auto" on tap-to-talk`, V.getVoiceLanguage(store, 'livekit') === code
+    && V.getVoiceLanguage(store, 'websocket') === 'auto');
+  S.voiceSocket.start('conv1', '/home', null, null, null);
+  S.voiceSocket.confirm('conv1', 'p1');
+  S.voiceSocket.cancel('conv1', 'p1');
+  check(`${code}: never sent to /ws/voice (start, confirm, cancel)`, sent.slice(-3).every(m => m.language === 'auto'),
+    JSON.stringify(sent.slice(-3).map(m => m.language)));
+}
+S.voiceSocket.ws = null;
 check('tap-to-talk (websocket) never lists a beta language', V.voiceLanguagesFor('websocket', beta).every(o => o.id !== 'zz')
   && V.voiceLanguagesFor('websocket', beta).length === 4 && V.voiceLanguagesFor(null, beta).length === 4);
 check('LiveKit lists the base four, then the beta one, flagged beta', JSON.stringify(V.voiceLanguagesFor('livekit', beta).map(o => o.id))
   === JSON.stringify(['auto', 'hi', 'en', 'bn', 'zz']) && V.voiceLanguagesFor('livekit', beta).at(-1).beta === true);
-check('LiveKit with no beta language lists exactly the four (as before)', V.voiceLanguagesFor('livekit').length === 4);
+check('LiveKit with the list switched off shows exactly the four (as before)', V.voiceLanguagesFor('livekit', V.enabledBeta('')).length === 4);
 check('a stored beta id is kept only when it is a known beta language', V.sanitizeVoiceLanguage('zz', beta) === 'zz'
   && V.sanitizeVoiceLanguage('zz') === 'auto' && V.sanitizeVoiceLanguage('qq', beta) === 'auto');
 store.setItem('cruiser_voice_language', 'zz');

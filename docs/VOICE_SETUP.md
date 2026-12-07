@@ -45,15 +45,31 @@ npm install
 - [ ] `frontend/.env`: `VITE_VOICE_ENGINE` is no longer needed (used only with an older backend without
       `/api/voice/engine`).
 
+### Beta languages
+
+Tamil, Malayalam, Telugu, Kannada, Marathi, Gujarati, Punjabi and Odia are on by default, marked "beta" in the language
+selector. No native speaker has reviewed them (their strings are in `docs/lang_review/`). Only the LiveKit voice offers
+them; tap-to-talk doesn't.
+
+| Setting | Where | Unset | A list (`ta,ml`) | Empty (`NAME=`) |
+|---|---|---|---|---|
+| `VOICE_BETA_LANGUAGES` | `backend/.env` | all eight | only those | none |
+| `VITE_VOICE_BETA_LANGUAGES` | `frontend/.env`, or the build's environment | all eight | only those | none |
+
+To turn them off, set both. After a change: restart uvicorn and the agent, and restart `npm run dev` or rebuild the
+frontend.
+
 ## 4. The pre-made spoken lines (once per machine and voice)
 
 ```powershell
 cd backend\livekit_voice
-.venv\Scripts\python make_acks.py
+.venv\Scripts\python make_acks.py --lang hi,en,bn          # shows the number of calls; makes nothing
+.venv\Scripts\python make_acks.py --lang hi,en,bn --yes    # makes them
 ```
 
 `make_acks.py --list` first prints every text and whether its file exists (no Sarvam call). Then: a few short Sarvam
-TTS calls (3 acks + 9 failure lines), one per file, only for files that don't exist yet. Without the line files the
+TTS calls (3 acks + 9 failure lines for Hindi, English and Bengali), one per file, only for files that don't exist yet.
+Each beta language needs 4 more: add its code to `--lang`. Without the line files the
 failures are still shown on the page, just not spoken. The files go in
 `ack_cache/` (gitignored, never copied into an image). Run it again after changing the TTS voice, model, pace, sample
 rate or any line's text.

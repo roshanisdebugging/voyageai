@@ -19,6 +19,7 @@ from unittest import mock
 import dotenv
 
 dotenv.load_dotenv = lambda *a, **k: None
+os.environ["VOICE_BETA_LANGUAGES"] = ""      # this test expects the beta languages off (they are on by default)
 os.environ["DATABASE_URL"] = "postgresql://x:y@127.0.0.1:1/none"
 os.environ["AI_PROVIDER"] = "mock"
 os.environ["SARVAM_API_KEY"] = "test-key-not-real"

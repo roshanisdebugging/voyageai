@@ -1,5 +1,5 @@
 """Language pack: Gujarati (gu-IN). Colloquial spoken Gujarati, short polite sentences, no gendered first person.
-NOT reviewed by a native speaker (docs/lang_review/gu.md). Off unless VOICE_BETA_LANGUAGES lists "gu".
+NOT reviewed by a native speaker (docs/lang_review/gu.md). A beta language (voice/languages.beta_enabled).
 Structure: voice/lang_packs/_build.py."""
 from voice.lang_packs._build import build, numbers_table
 
