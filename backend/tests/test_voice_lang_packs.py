@@ -116,6 +116,20 @@ with H.TestClient(H.app) as client:
             b = turn(client, said, cid, code)
             check(f"{code} gate: yes {said!r} runs the open question",
                   any(a.get("type") == "map_focus" for a in b["reply"].get("ui_actions") or []), b["reply"])
+        for said in c.get("alias_yes", []):         # answered through the pack's ALIASES (this language only)
+            cid = conv()
+            pending(cid)
+            llm()
+            b = turn(client, said, cid, code)
+            check(f"{code} gate: {said!r} is a yes on a {code} turn",
+                  any(a.get("type") == "map_focus" for a in b["reply"].get("ui_actions") or []), b["reply"])
+            cid = conv()
+            pending(cid)
+            llm()
+            b = H.post_turn(client, H.turn_body(conversation_id=cid, text=said, language="hi-IN", voice_language="hi",
+                                                trip_id=...)).json()
+            check(f"{code}: the same {said!r} on a Hindi turn is NOT a yes",
+                  not any(a.get("type") == "map_focus" for a in b["reply"].get("ui_actions") or []), b["reply"])
         for said in c["no"][:2]:
             cid = conv()
             pending(cid)

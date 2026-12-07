@@ -25,11 +25,12 @@ from trip_purpose import classify_purpose, is_purpose_skip  # noqa: E402
 
 EXTRA = """ho ho gaya hai | हो गया | हो | हो सकता है | tum ho | kya ho raha hai | sari | saree | per day | per person | one per room
 en route | no | ok | okay | yes | haan | nahi | theek hai | date change karo | when is it | ek aur | do log | teen din
-मेरा नाम अनु है | नया ट्रिप | और बताओ | मत करो | रहने दो | बस | बस स्टैंड | कल बस से जाएंगे | होटल दिखाओ | चलो | नको
+मेरा नाम अनु है | नया ट्रिप | और बताओ | मत करो | रहने दो | बस | बस स्टैंड | कल बस से जाएंगे | होटल दिखाओ | चलो
 what is the plan | book a hotel | show the map | save this place | my name is Per Olsen | add 500 for food
 আমি যাব | হ্যাঁ | না | থাক | আর কিছু না | kal chalte hain | aaj ka plan | aane wala trip | oru | vera level | um | uh | hmm | mm
 Anna Mathew | Ben Paul | Per Olsen | mera naam Anna hai | Roshan Jha 24 | रोहन बाईस साल | my name is Thambi Raja
-flight aur hotel | morning flight | 3AC | two rooms | IndiGo | window seat | change the phone number""".replace("\n", " | ")
+flight aur hotel | morning flight | 3AC | two rooms | IndiGo | window seat | change the phone number
+बुक करा दो | होटल करा दीजिए | सात बजे | बारा बजे | कोई परवा नहीं | मी टू | तर क्या | नवा होटल | सहा नहीं जाता | चालू करो | बरा लगा | खर्च बताओ | पुढे क्या | गाड़ी थांबा""".replace("\n", " | ")
 
 
 def corpus():

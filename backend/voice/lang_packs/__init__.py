@@ -120,6 +120,24 @@ def _target(ref: str):
     return getattr(importlib.import_module(module), name)
 
 
+def alias(code: Optional[str], said: str) -> str:
+    """A pack's ALIASES: words that are a short answer in that language but an ordinary word in Hindi (Marathi "हो" =
+    yes), so they can't go into the shared word lists. Applied to that language's turns only, and only when EVERY word
+    of a short utterance is such a word or one of the pack's yes / no words; otherwise the text is unchanged."""
+    pack = pack_module(code)
+    aliases = getattr(pack, "ALIASES", None) if pack is not None else None
+    if not aliases:
+        return said
+    from voice.text_utils import words
+    said_words = words(said)
+    known = set(pack.WORDS["voice.agent:_YES"]) | set(pack.WORDS["voice.agent:_NO"]) | set(aliases)
+    if not said_words or len(said_words) > 4 or not all(w in known for w in said_words):
+        return said
+    if not any(w in aliases for w in said_words):
+        return said
+    return " ".join(aliases.get(w, w) for w in said_words)
+
+
 def text(key: str, lang: Optional[str]) -> Optional[str]:
     """A pack's inline string, or None."""
     pack = pack_module(lang)

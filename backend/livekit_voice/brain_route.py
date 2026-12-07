@@ -33,7 +33,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from voice import languages as voice_languages
+from voice import lang_packs, languages as voice_languages
 from livekit_voice import beta_gate, roman_bn
 from voice import messages as m
 from voice import pipeline
@@ -207,7 +207,8 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
     elif voice_languages.is_beta(ctx.language):
         # a beta language: an answer the code can't read at an open yes / no question is asked again (beta_gate.py)
         from redis_client import redis_conn as rc
-        ask_again = await run_in_threadpool(beta_gate.needs_reask, rc, body.user_id, body.conversation_id, body.text, trip)
+        result.text = lang_packs.alias(ctx.language, body.text)     # e.g. Marathi "हो" (yes); this language's turns only
+        ask_again = await run_in_threadpool(beta_gate.needs_reask, rc, body.user_id, body.conversation_id, result.text, trip)
     try:
         if ask_again:        # an unclear answer to an open yes / no question: nothing runs, the question stays
             from voice.agent import UNCLEAR_REPLY

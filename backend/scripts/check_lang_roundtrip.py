@@ -85,7 +85,7 @@ def main(argv) -> int:
         except Exception as err:
             print(f"  FAIL {kind:7} stt: {err}  said={text}")
             continue
-        ok, got = understood(kind, expected, res["text"], code)
+        ok, got = understood(kind, expected, lang_packs.alias(code, res["text"]) if kind in ("yes", "no") else res["text"], code)
         good += ok
         print(f"  {'PASS' if ok else 'FAIL'} {kind:7} said={text!r} heard={res['text']!r} language={res['language']} parsed={got}")
     print(f"{code}: {good}/{len(phrases)} understood; sarvam_calls={calls}")
