@@ -300,7 +300,3 @@ export const authService = {
     throw new Error('Could not save your preferences. Please check your connection and try again.');
   },
 };
-
-export const registerUser = async (data: RegisterPayload) => {
-  return authService.register(data);
-};

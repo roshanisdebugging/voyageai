@@ -459,33 +459,6 @@ def validate_destination_payload(dest: Dict[str, Any]) -> Tuple[bool, str]:
 
     return True, "Valid"
 
-def search_local_amenities(query: str, lat: float, lon: float, radius_km: float = 15.0) -> List[Dict[str, Any]]:
-    """
-    Search for POIs/amenities strictly bounded around coordinates via Google Places API (New).
-    """
-    if not query or len(query.strip()) < 2:
-        return []
-
-    from services.google_maps_service import search_nearby_places
-    clean_q = query.strip().lower()
-    radius_m = int(radius_km * 1000)
-    try:
-        places = _run_sync(search_nearby_places(lat, lon, radius=radius_m))
-        matched = [
-            p for p in places
-            if clean_q in p.get("name", "").lower()
-            or clean_q in p.get("category", "").lower()
-            or clean_q in (p.get("address") or "").lower()
-        ]
-        return matched if matched else places[:10]
-    except Exception as e:
-        print(f"[GOOGLE LOCAL AMENITIES ERR] {e}", flush=True)
-        return []
-
-def get_destination_highlights(destination: str) -> Dict[str, Any]:
-    from trips_service import generate_live_destination_highlights
-    return generate_live_destination_highlights(destination)
-
 def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     R = 6371000.0
     dlat = math.radians(lat2 - lat1)

@@ -289,14 +289,6 @@ def _build_model(name: str, system_prompt: str, grounded: bool, temperature: flo
         return None
 
 
-def get_grounded_model(m_name: str, system_prompt: str = JARVIS_SYSTEM_PROMPT):
-    return _build_model(m_name, system_prompt, grounded=True, temperature=0.4)
-
-
-def get_plain_model(m_name: str, system_prompt: str = JARVIS_SYSTEM_PROMPT):
-    return _build_model(m_name, system_prompt, grounded=False, temperature=0.4)
-
-
 def _sdk_was_grounded(resp) -> bool:
     """True only when Gemini says it used search results (grounding_metadata with chunks or queries)."""
     try:
@@ -1220,28 +1212,6 @@ async def stream_concierge_events(
     _log_turn(provider, ttft_ms, _ms_since(started), payload["grounded"], stream=True, outcome="ok")
 
 
-async def handle_tour_guide_chat(
-    user_id: str,
-    message: str,
-    mode: str,
-    trip_id: Optional[str] = None,
-    trip_destination: Optional[str] = None,
-    user_lat: Optional[float] = None,
-    user_lng: Optional[float] = None,
-) -> Dict[str, Any]:
-    return await asyncio.to_thread(
-        process_concierge_message,
-        user_id=user_id,
-        message=message,
-        mode=mode,
-        trip_id=trip_id,
-        destination_name=trip_destination,
-        trip_destination=trip_destination,
-        user_lat=user_lat,
-        user_lng=user_lng,
-    )
-
-
 # --------------------------------------------------------------------------
 # Legacy & auxiliary endpoints support
 # --------------------------------------------------------------------------
@@ -1319,10 +1289,6 @@ def resolve_active_place(req_place_id, message_text, session, nearby_places):
 
 def add_message_to_session(session, role, text, place_id=None):
     pass
-
-
-def fetch_nearby_places(lat, lng, radius=5000):
-    return search_nearby_pois(lat, lng, radius)
 
 
 def check_proactive_alert(session, lat, lng, places):

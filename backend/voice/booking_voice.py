@@ -1049,7 +1049,7 @@ _DECIDE_PHRASES += _phrases("আপনি ঠিক করুন", "আপনি
                             "যেটা ভালো", "আপনার পছন্দ")
 _DECIDE_WORDS |= _set("যেকোনো", "যেকোন")
 _YES_EXTRA |= _set("চলবে", "হ্যাঁ", "হ্যা", "হাঁ", "ঠিক", "ওকে", "অবশ্যই", "সঠিক", "আছে")
-_NO_WORDS |= _set("না", "নাহ", "নো", "ভুল", "নয়")
+_NO_WORDS |= _set("না", "নাহ", "নো", "ভুল", "নয়", "নেই", "নাই")   # "ঠিক নেই" (not okay) is a no, not a yes
 NUMBER_WORDS.update({canon(w): i for i, w in enumerate(_BN.BN_NUMBERS)})
 NUMBER_WORDS.update({canon(w): n for w, n in _BN.BN_NUMBER_VARIANTS.items()})
 _AGE_UNITS |= _set("বছর", "বছরের", "বছরে")

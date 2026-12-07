@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from voice import pages
 from voice.lang import detect_lang
+from voice.lang_packs import lt
 from voice.languages import tkey
 from voice.text_utils import canon, is_devanagari_letter, normalize_text as tu_normalize, words as tu_words
 
@@ -1758,7 +1759,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
     elif answer_to_pending == "yes":
         # "Taj Mahal kahan hai?" -> "... Map par dikhaun?" -> "haan": run the kept map actions, no LLM call.
         name = next((a.get("name") for a in pending if a.get("type") == "map_focus"), "")
-        result = AgentResult({"hi": f"{name}: map par dikha diya.", "en": f"Showing {name} on the map.", "bn": f"{name} ম্যাপে দেখাচ্ছি।"}[lang],
+        result = AgentResult(lt("agent.run_agent.1", lang, {"hi": f"{name}: map par dikha diya.", "en": f"Showing {name} on the map.", "bn": f"{name} ম্যাপে দেখাচ্ছি।"}, name=name),
                              ui_actions=pending, action="map_focus")
     elif answer_to_pending == "no":
         result = AgentResult(OK_NO_REPLY[lang], action="reply")
@@ -1838,6 +1839,8 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
             result.reply_text, result.reply_text)
     elif forced == "bn" and result.reply_text == FALLBACK_REPLY:
         result.reply_text = FALLBACK_REPLY_BN
+    elif forced in FALLBACK_BY_LANG and result.reply_text == FALLBACK_REPLY:     # a language added by a pack
+        result.reply_text = FALLBACK_BY_LANG[forced]
     ended = time.perf_counter()
     result.llm_ms = int(((llm_done or ended) - started) * 1000) if used_llm else 0
     result.prep_ms = int((prep_done - started) * 1000) if prep_done else 0

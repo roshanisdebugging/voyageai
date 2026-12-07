@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from voice import languages as voice_languages
+from livekit_voice import beta_gate, roman_bn
 from voice import messages as m
 from voice import pipeline
 from voice.ws import _check_rate_limits, _demo_voice_message, _parse_location, _resolve_trip, _screen_place
@@ -197,8 +198,23 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
     result = pipeline.TurnResult(turn_id=ctx.turn_id, ok=True, text=body.text,
                                  language=_brain_language(body.language), duration_ms=body.audio_ms)
     started = time.perf_counter()
+    ask_again = False
+    if roman_bn.is_bengali_turn(body.language, ctx.language):
+        # Sarvam writes Bengali in Roman letters; the voice code's Bengali words are in Bangla script (roman_bn.py).
+        from redis_client import redis_conn as rc
+        result.text, ask_again = await run_in_threadpool(roman_bn.prepare, rc, body.user_id, body.conversation_id,
+                                                         body.text, trip)
+    elif voice_languages.is_beta(ctx.language):
+        # a beta language: an answer the code can't read at an open yes / no question is asked again (beta_gate.py)
+        from redis_client import redis_conn as rc
+        ask_again = await run_in_threadpool(beta_gate.needs_reask, rc, body.user_id, body.conversation_id, body.text, trip)
     try:
-        await run_in_threadpool(pipeline.decide_reply, ctx, result)   # never raises by design; guarded anyway
+        if ask_again:        # an unclear answer to an open yes / no question: nothing runs, the question stays
+            from voice.agent import UNCLEAR_REPLY
+            forced = voice_languages.template_lang(ctx.language, body.conversation_id)
+            result.reply_text, result.action = UNCLEAR_REPLY[forced or "bn"], "unclear"
+        else:
+            await run_in_threadpool(pipeline.decide_reply, ctx, result)   # never raises by design; guarded anyway
     except Exception as err:
         from voice.agent import crash_error_info
         logger.exception("[VOICE] livekit turn=%s utt=%s crashed", ctx.turn_id, body.utterance_id)
@@ -240,6 +256,8 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
     from voice.tts import sarvam_language
     chosen = voice_languages.chosen(ctx.language)
     tts_language = sarvam_language(chosen.code if chosen is not None else detect_lang(result.reply_text, result.language))
+    if chosen is None:       # auto: detect_lang knows only Hindi / English; a Bangla reply gets the Bengali voice
+        tts_language = roman_bn.reply_tts_language(result.reply_text) or tts_language
     return {"ok": True, "brain_ms": brain_ms, "pre_ms": pre_ms, "reply": reply, "tts_language": tts_language}
 
 

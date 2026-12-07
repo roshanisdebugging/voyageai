@@ -6,10 +6,9 @@ uvicorn[standard]>=0.22.0       # [standard] brings websockets (for /ws/app, /ws
 pydantic>=2.0.0
 email-validator>=2.0.0          # pydantic EmailStr (registration)
 
-# Database (DATABASE_URL is postgresql://, which SQLAlchemy 2.x runs on psycopg by default)
+# Database (DATABASE_URL is postgresql://, which SQLAlchemy 2.x runs on psycopg2 by default)
 sqlalchemy>=2.0.0
 psycopg2-binary>=2.9.0
-psycopg[binary]>=3.1.0   # default driver for postgresql:// under SQLAlchemy 2.x
 
 # Cache, queue, rate limits (local Redis needs protocol=2, available from redis 5)
 redis>=5.0.0
@@ -35,7 +34,7 @@ prometheus-fastapi-instrumentator>=6.1.0
 # venv and deps (livekit_voice/requirements-agent.txt) so it can't change openai here.
 livekit-api>=1.2,<2
 
-# Optional: only for COST_GUARD_BACKEND=semantic (local embedding cost guard, see docs/COST_GUARD.md).
+# Optional: only for COST_GUARD_BACKEND=semantic (local embedding cost guard in cost_guard.py).
 # The default cost guard (openai) doesn't need them.
 numpy>=1.24.0
 fastembed>=0.7.4

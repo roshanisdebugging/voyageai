@@ -49,22 +49,40 @@ DEFAULT_LINES = {
 }
 
 
+def _pack_languages():
+    """(code, Language, pack) of every language added by a pack (voice/lang_packs/<code>.py); none for hi / en / bn."""
+    from voice import lang_packs
+    from voice.languages import LANGUAGES
+    for code, lang in LANGUAGES.items():
+        pack = lang_packs.pack_module(code) if lang.pack else None
+        if pack is not None:
+            yield code, lang, pack
+
+
 def texts() -> Dict[str, Tuple[str, str]]:
     out = {}
     for lang, (code, text) in DEFAULT_TEXTS.items():
         out[lang] = (code, (os.getenv(f"ACK_TEXT_{lang.upper()}") or text).strip())
+    for lang, entry, pack in _pack_languages():      # a pack's ACK line, in its own language's voice
+        if getattr(pack, "ACK", None):
+            out[lang] = (entry.tts_code, (os.getenv(f"ACK_TEXT_{lang.upper()}") or pack.ACK).strip())
     return out
 
 
 def line_texts() -> Dict[str, Dict[str, Tuple[str, str]]]:
     """{name: {lang: (code, text)}} with any LINE_<NAME>_<LANG> override."""
-    return {name: {lang: (code, (os.getenv(f"LINE_{name.upper()}_{lang.upper()}") or text).strip())
-                   for lang, (code, text) in langs.items()} for name, langs in DEFAULT_LINES.items()}
+    out = {name: {lang: (code, (os.getenv(f"LINE_{name.upper()}_{lang.upper()}") or text).strip())
+                  for lang, (code, text) in langs.items()} for name, langs in DEFAULT_LINES.items()}
+    for lang, entry, pack in _pack_languages():      # a pack's failure lines
+        for name, text in getattr(pack, "LINES", {}).items():
+            out.setdefault(name, {})[lang] = (entry.tts_code, (os.getenv(f"LINE_{name.upper()}_{lang.upper()}") or text).strip())
+    return out
 
 
 def _voice_key(code: str, text: str, rate: int) -> str:
     from tts_live import tts_service, tts_speaker
-    parts = [text, code, tts_speaker(), tts_service.tts_model(), str(tts_service.tts_pace()), str(rate)]
+    from voice.languages import speaker_for_tts_code      # a language with its own voice; hi / en / bn: the global one
+    parts = [text, code, speaker_for_tts_code(code) or tts_speaker(), tts_service.tts_model(), str(tts_service.tts_pace()), str(rate)]
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:12]
 
 
@@ -141,13 +159,25 @@ def listing(rate: Optional[int] = None) -> list:
     return [(key, text, path.exists()) for key, path, _code, text, _max in _items(rate)]
 
 
-def make(rate: Optional[int] = None) -> Dict[str, str]:
+def _lang_of(key: str) -> str:
+    return key.rsplit("-", 1)[1]
+
+
+def missing(langs, rate: Optional[int] = None) -> list:
+    """The keys make() would send to Sarvam for these languages (one call each). No network."""
+    rate = rate or tts_live.sample_rate()
+    return [key for key, p, _c, _t, _m in _items(rate) if _lang_of(key) in langs and not p.exists()]
+
+
+def make(rate: Optional[int] = None, langs=None) -> Dict[str, str]:
     """Creates the missing ack and line files (one REST TTS call per missing file; existing ones cost nothing).
     Returns {key: "made 0.62 s" / "exists 0.62 s" / "error ..."}."""
     rate = rate or tts_live.sample_rate()
     CACHE.mkdir(exist_ok=True)
     report = {}
     for key, p, code, text, max_s in _items(rate):
+        if langs is not None and _lang_of(key) not in langs:
+            continue
         if p.exists():
             report[key] = f"exists {len(p.read_bytes()) / 2 / rate:.2f} s"
             continue

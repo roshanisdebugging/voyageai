@@ -18,8 +18,3 @@ redis_conn = redis.Redis(
     retry=Retry(NoBackoff(), 0),
     protocol=2
 )
-
-
-def get_redis():
-    """Dependency / accessor for Redis"""
-    return redis_conn

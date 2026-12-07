@@ -616,11 +616,25 @@ def backend_down_code(code: str) -> bool:
             or (code.startswith("http_5") and len(code) == 8))
 
 
+def _stt_pin(slot) -> Optional[str]:
+    """Sarvam's language code when the user chose a language that has one (a pack language), else None (as before)."""
+    try:
+        from voice.languages import sarvam_stt_code
+        return sarvam_stt_code(((slot.context if slot else None) or {}).get("voice_language"))
+    except Exception:
+        return None
+
+
 def spoken_language(chosen: Optional[str], stt_language: Optional[str], last: str = "hi") -> str:
-    """hi / en / bn for a pre-made line: the voice language chosen on the page, else the STT language, else `last`."""
+    """hi / en / bn for a pre-made line: the voice language chosen on the page, else the STT language, else `last`.
+    A chosen language added by a pack is its own code (its lines are in acks.py)."""
     chosen = str(chosen or "").lower()
     if chosen in ("hi", "en", "bn"):
         return chosen
+    if chosen:
+        from voice.languages import LANGUAGES      # a language added by a pack is its own code
+        if chosen in LANGUAGES and LANGUAGES[chosen].pack:
+            return chosen
     code = (stt_language or "").lower()
     if code:
         return "en" if code.startswith("en") else "bn" if code.startswith("bn") else "hi"
@@ -1945,7 +1959,8 @@ async def transcribe_and_send(uid: str, pcm: bytes, ended: float, stats: Session
     saving; then the Sarvam text goes to the brain in order (turns)."""
     text, language = "", None
     try:
-        results = await transcribe_both(pcm)
+        pin = _stt_pin(slot)
+        results = await (transcribe_both(pcm, pin=pin) if pin else transcribe_both(pcm))   # no pin: the call as before
         line = describe if LOG_TRANSCRIPTS else describe_counts   # words only with VOICE_LOG_TRANSCRIPTS=1
         logger.info("%s %s", uid, " | ".join(line(name, r) for name, r in results.items()))
         for name, r in results.items():

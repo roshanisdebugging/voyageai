@@ -1,14 +1,6 @@
 // src/utils/mockIndicator.ts
 
 /**
- * If data is mock or error flag is set,
- * generates a repeated "MOCK MOCK" string pattern for watermarks.
- */
-export const getMockRepeater = (count: number = 8): string => {
-  return Array(count).fill("MOCK").join(" • ");
-};
-
-/**
  * Checks whether a payload or item is mock data from backend fallbacks.
  */
 export const isMockPayload = (item: any): boolean => {

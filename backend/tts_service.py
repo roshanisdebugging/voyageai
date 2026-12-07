@@ -90,7 +90,8 @@ def _sarvam_error_code(response) -> str:
         return ""
 
 
-def resolve_speaker(speaker: Optional[str], model: Optional[str] = None) -> Optional[str]:
+def resolve_speaker(speaker: Optional[str], model: Optional[str] = None,
+                    language_speaker: Optional[str] = None) -> Optional[str]:
     """
     bulbul:v3: the v3 name, old aliases mapped (meera -> ritu, arvind -> rahul), anything unknown -> ritu.
     Any other model (bulbul:v4-flash): its voice IDs differ from v3's, so the ID is passed through exactly as given in
@@ -98,6 +99,8 @@ def resolve_speaker(speaker: Optional[str], model: Optional[str] = None) -> Opti
     (name_lang_style) is passed through; a v3 name is dropped (None: Sarvam uses the model's default voice).
     """
     model = model or tts_model()
+    if language_speaker and not is_v3(model):
+        return language_speaker.strip()     # a language added by a pack has its own voice; None = everything as before
     if not is_v3(model):
         configured = (os.getenv("VOICE_TTS_SPEAKER") or "").strip()
         if configured:
@@ -142,6 +145,7 @@ def synthesize_speech_sarvam(
     raise_errors: bool = False,
     max_chars: int = VOICE_REPLY_MAX_CHARS,
     session: Optional[requests.Session] = None,
+    language_speaker: Optional[str] = None,
 ) -> Optional[str]:
     """
     Speech via Sarvam (SARVAM_TTS_MODEL, default bulbul:v3) as Base64-encoded WAV
@@ -165,7 +169,7 @@ def synthesize_speech_sarvam(
         return None
 
     model, pace, sample_rate = tts_model(), tts_pace(), tts_sample_rate()
-    resolved_spk = resolve_speaker(speaker, model)
+    resolved_spk = resolve_speaker(speaker, model, language_speaker)
     clean_text = trim_for_tts(text, max(1, min(int(max_chars or VOICE_REPLY_MAX_CHARS), 2500)))
     if not clean_text:
         if raise_errors:

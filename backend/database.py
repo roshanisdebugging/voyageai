@@ -118,16 +118,6 @@ def get_db_context():
                 pass
 
 # ----------------------------------------------------------------------------
-# 3. High-Speed Raw SQL Connection (Replaces psycopg2 ThreadedPool)
-# ----------------------------------------------------------------------------
-@contextmanager
-def get_raw_connection():
-    """Ultra-fast raw connection straight from SQLAlchemy's pool"""
-    with engine.connect() as conn:
-        yield conn
-        conn.commit()
-
-# ----------------------------------------------------------------------------
 # 4. Schema Initialization
 # ----------------------------------------------------------------------------
 def init_db():

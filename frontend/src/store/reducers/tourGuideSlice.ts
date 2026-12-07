@@ -125,7 +125,6 @@ const { slice } = createCacheSlice<Message>()({
   },
 });
 
-export const tourGuideSlice = slice;
 export const {
   appendGuideMessage,
   removeGuideMessage,

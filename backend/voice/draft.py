@@ -25,6 +25,7 @@ from trip_lifecycle import clean_place_name  # the one starting-city name rule, 
 from voice.text_utils import canon, words as tu_words
 from voice import bn_words as BN
 from voice.bn_words import BN_MONTHS
+from voice.lang_packs import fn, lt
 from voice.languages import tkey
 
 DRAFT_TTL_SECONDS = 30 * 60
@@ -244,12 +245,16 @@ def _said_parts(args: Dict[str, Any], which: str) -> Optional[Tuple[int, Optiona
 
 def say_date(d: date, lang: Optional[str] = None) -> str:
     """"12 December" (hi / en, as before); Bengali: "12 ডিসেম্বর"."""
+    if (hook := fn("draft.say_date", lang)) is not None:
+        return hook(d)
     if lang == "bn":
         return f"{d.day} {BN_MONTHS[d.month - 1]}"
     return f"{d.day} {MONTHS[d.month - 1]}"
 
 
 def nights_words(n: int, lang: str) -> str:
+    if (hook := fn("draft.nights_words", lang)) is not None:
+        return hook(n)
     if lang == "en":
         return f"{n} night{'s' if n != 1 else ''}"
     if lang == "bn":
@@ -645,7 +650,7 @@ def question_for(missing: List[str], lang: str, days_known: bool = False, ask_or
     parts = []
     for f in fields:
         if f == "start_date" and days_known:
-            parts.append({"hi": "Kab se jaana hai?", "en": "From which date?", "bn": "কোন তারিখ থেকে?"}[lang])
+            parts.append(lt("draft.question_for.1", lang, {"hi": "Kab se jaana hai?", "en": "From which date?", "bn": "কোন তারিখ থেকে?"}))
         else:
             parts.append(QUESTIONS[f][lang])
     return " ".join(parts)
@@ -653,6 +658,8 @@ def question_for(missing: List[str], lang: str, days_known: bool = False, ask_or
 
 def people_words(adults: int, children: int, lang: str) -> str:
     """2, 1 -> "do bade log, ek bachcha" / "2 adults, 1 child"."""
+    if (hook := fn("draft.people_words", lang)) is not None:
+        return hook(adults, children)
     if lang == "en":
         out = f"{adults} adult{'s' if adults != 1 else ''}"
         return out + (f", {children} child{'ren' if children != 1 else ''}" if children else "")

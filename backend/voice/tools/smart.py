@@ -31,6 +31,7 @@ from trip_lifecycle import MAX_BUDGET_INR, MIN_BUDGET_INR   # the one budget ran
 from trip_area import PlaceOutsideTripArea
 from voice import pages
 from voice import pending as P
+from voice.lang_packs import fn
 from voice.languages import tkey
 
 logger = logging.getLogger("voice")
@@ -272,6 +273,8 @@ def summarize_replacements(actions: List[Dict[str, Any]], lang: str, past: bool 
     if not parts:
         return ""
     more = len(actions) - len(parts)
+    if (hook := fn("smart.summarize_replacements", lang)) is not None:
+        return hook(parts, more, past)
     if lang == "en":
         body = " and ".join(f"{o} with {n}" for o, n in parts) + (f", and {more} more" if more > 0 else "")
         return f"Replaced {body}" if past else f"replace {body}"
