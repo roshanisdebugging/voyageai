@@ -39,6 +39,7 @@ import main  # noqa: E402
 import openai_client  # noqa: E402
 import itinerary_service as svc  # noqa: E402
 import weather_service  # noqa: E402
+import budget_rebalance  # noqa: E402
 from models_itinerary import ItineraryActivityModel, ItineraryDayModel, ItineraryModel  # noqa: E402
 from models_trip import TripModel  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
@@ -72,7 +73,8 @@ def seed_trip(user, start_offset=1, budget=None, with_itinerary=True):
         db.add(TripModel(
             id=tid, user_id=user, title="Jaipur trip", start_date=d(start_offset), end_date=d(start_offset + 2), total_days=3,
             destination_json=json.dumps({"name": "Jaipur", "latitude": 26.91, "longitude": 75.79}), travelers_json="[]",
-            budget_json=json.dumps({"targetAmount": budget} if budget else {}), created_at=NOW, updated_at=NOW))
+            budget_json=json.dumps({"targetAmount": budget} if budget else {}), created_at=NOW, updated_at=NOW,
+            itinerary_status="READY" if with_itinerary else "GENERATING"))
         if with_itinerary:
             iid = f"it_{uuid.uuid4().hex[:8]}"
             db.add(ItineraryModel(id=iid, trip_id=tid, created_at=NOW, updated_at=NOW))
@@ -400,26 +402,88 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(wea
     check("nan / inf budgets count as not said", smart._parse_budget(float("nan")) is None and smart._parse_budget(float("inf")) is None
           and smart._parse_budget(1_000_000_000) == 1_000_000_000)
     r = ra("budget 1000 hai", USER_A, C7, TG, queue=[("tool", ("optimize_budget", {"budget_inr": 1000}))])
-    check("budget said -> suggestions + a question with the saving",
-          r.pending_confirmation and r.reply_text.startswith("₹2,000 bachane ke liye") and "ki jagah" in r.reply_text, r.reply_text)
+    check("budget said -> suggestions + a question with the saving and the new total",
+          r.pending_confirmation and r.reply_text.startswith("₹1,000 ke budget mein laane ke liye") and "ki jagah" in r.reply_text
+          and ", aur 2 aur" in r.reply_text and "₹2,250 bachenge, total ₹750 ho jayega" in r.reply_text, r.reply_text)
     check("the new budget is NOT saved just by asking", budget_of(TG) == {} and titles(TG) == before_g, budget_of(TG))
-    with CountCalls("execute_refinement_actions_service") as ec:
+    with mock.patch.object(budget_rebalance, "apply", wraps=budget_rebalance.apply) as ba:
         r = ra("haan", USER_A, C7, TG)
-    check("confirm -> activities replaced and the budget saved", r.action == "smart_applied" and ec.count == 1
-          and budget_of(TG).get("targetAmount") == 1000 and titles(TG) != before_g, (r.reply_text, budget_of(TG)))
+    after_g = titles(TG)
+    check("confirm -> one engine apply: activities changed and the budget saved together", r.action == "smart_applied" and ba.call_count == 1
+          and budget_of(TG).get("targetAmount") == 1000 and after_g != before_g and len(after_g) < len(before_g), (r.reply_text, budget_of(TG)))
+    check("the spoken result names the swaps and counts the rest (1 stop was removed)", "ki jagah" in r.reply_text and "aur 2 aur" in r.reply_text
+          and len(before_g) - len(after_g) == 1, r.reply_text)
     check("budget: itinerary opens (no day)", r.ui_actions[-1] == {"type": "navigate", "to": "/trip/itinerary"}, r.ui_actions)
+
+    # a higher budget on a plan that already fits: upgrades are offered (not 'within budget')
     TH, _, _ = seed_trip(USER_A, budget=100000)
     clear_rate(USER_A)
-    r = ra("kharcha kam karo", USER_A, C7, TH, queue=[("tool", ("optimize_budget", {}))])
-    check("already within budget -> says so, no pending", r.reply_text == smart.TEXT["within_budget"]["hi"] and r.pending_confirmation is None)
+    before_h = titles(TH)
+    r = ra("kharcha badha diya, plan achha karo", USER_A, C7, TH, queue=[("tool", ("optimize_budget", {}))])
+    check("budget above the plan -> an upgrade question (no threshold)", r.pending_confirmation and "extra lagenge" in r.reply_text
+          and r.reply_text.startswith("₹1,00,000 ke budget ke liye") or (r.pending_confirmation and "extra lagenge" in r.reply_text), r.reply_text)
+    check("upgrade: nothing saved by asking", titles(TH) == before_h)
+    r = ra("haan", USER_A, C7, TH)
+    check("upgrade confirm -> costs went up, never above the budget",
+          r.action == "smart_applied" and sum(c for _, c in titles(TH)) > sum(c for _, c in before_h) and sum(c for _, c in titles(TH)) <= 100000, r.reply_text)
+    # the plan fits exactly: nothing to do and no amount said -> says so
+    TE, _, _ = seed_trip(USER_A, budget=3000)
+    clear_rate(USER_A)
+    r = ra("budget mein fit karo", USER_A, C7, TE, queue=[("tool", ("optimize_budget", {}))])
+    check("plan equals the budget -> says it already fits, no pending", r.reply_text == smart.TEXT["within_budget"]["hi"] and r.pending_confirmation is None, r.reply_text)
+    # a small raise where no upgrade fits: the amount is not lost, it asks to save it
+    TJ, _, _ = seed_trip(USER_A, budget=3000)
+    clear_rate(USER_A)
+    r = ra("budget 3050 kar do aur plan achha karo", USER_A, C7, TJ, queue=[("tool", ("optimize_budget", {"budget_inr": 3050}))])
+    check("no upgrade fits an amount that was said -> asks to save the budget", r.pending_confirmation
+          and r.reply_text == smart.TEXT["budget_no_upgrade_save_q"]["hi"].format(new="₹3,050"), r.reply_text)
+    r = ra("haan", USER_A, C7, TJ)
+    check("confirming saves the budget and hints that the plan no longer matches", r.action == "smart_applied" and budget_of(TJ).get("targetAmount") == 3050
+          and smart.TEXT["budget_refit_hint"]["hi"].format(planned="₹3,000") in r.reply_text, (r.reply_text, budget_of(TJ)))
     TI, _, _ = seed_trip(USER_A, budget=1000)
     clear_rate(USER_A)
     r = ra("budget mein fit karo", USER_A, C7, TI, queue=[("tool", ("optimize_budget", {}))])
-    check("existing budget is used when none is said", r.pending_confirmation and "₹2,000" in r.reply_text, r.reply_text)
-    with mock.patch.object(svc, "execute_refinement_actions_service", side_effect=RuntimeError("boom")):
+    check("existing budget is used when none is said", r.pending_confirmation and "₹2,250 bachenge" in r.reply_text, r.reply_text)
+    with mock.patch.object(budget_rebalance, "apply", side_effect=RuntimeError("boom")):
         before_i = titles(TI)
         r = ra("haan", USER_A, C7, TI)
     check("a failing apply -> 'could not change' line, trip unchanged", r.action == "smart_failed" and titles(TI) == before_i)
+    # atomic: the budget save failing leaves the activities as they were, and the budget unsaved
+    TK, _, _ = seed_trip(USER_A)
+    clear_rate(USER_A)
+    before_k = titles(TK)
+    ra("budget 1000 hai", USER_A, C7, TK, queue=[("tool", ("optimize_budget", {"budget_inr": 1000}))])
+    with mock.patch.object(svc, "set_trip_budget_amount", side_effect=RuntimeError("boom")):
+        r = ra("haan", USER_A, C7, TK)
+    check("apply is one transaction: a failing budget save changes nothing", r.action == "smart_failed" and titles(TK) == before_k and budget_of(TK) == {}, (r.reply_text, budget_of(TK)))
+    # stale: the plan was edited between the question and 'haan'
+    TM, ACT_M, _ = seed_trip(USER_A)
+    clear_rate(USER_A)
+    ra("budget 1000 hai", USER_A, C7, TM, queue=[("tool", ("optimize_budget", {"budget_inr": 1000}))])
+    with database.SessionLocal() as db:
+        db.query(ItineraryActivityModel).filter(ItineraryActivityModel.id == ACT_M["Hotel Spa"]).update({"estimated_cost_inr": 50})
+        db.commit()
+    before_m = titles(TM)
+    r = ra("haan", USER_A, C7, TM)
+    check("a plan edited since the question -> 'stale', nothing written (budget included)", r.reply_text == smart.TEXT["stale"]["hi"]
+          and titles(TM) == before_m and budget_of(TM) == {}, (r.reply_text, budget_of(TM)))
+    # set_trip_budget: the confirm hint when the plan no longer matches
+    TN, _, _ = seed_trip(USER_A)
+    clear_rate(USER_A)
+    ra("budget 9000 kar do", USER_A, C7, TN, queue=[("tool", ("set_trip_budget", {"amount": 9000}))])
+    r = ra("haan", USER_A, C7, TN)
+    check("set_trip_budget confirm: hint to refit when the plan costs something else", r.action == "smart_applied"
+          and smart.TEXT["budget_set_done"]["hi"].format(new="₹9,000") in r.reply_text
+          and smart.TEXT["budget_refit_hint"]["hi"].format(planned="₹3,000") in r.reply_text, r.reply_text)
+    # pure: removals are spoken in every language; every new key has hi, en and bn
+    rm = [{"type": "REMOVE_ACTIVITY", "activityTitle": "Local Market", "replacement": {}},
+          {"type": "REPLACE_ACTIVITY", "activityTitle": "Amber Fort", "replacement": {"name": "Walk"}}]
+    check("summary speaks a removal (hi / en / bn)", smart.summarize_replacements(rm, "hi") == "Local Market hata doon aur Amber Fort ki jagah Walk rakh doon"
+          and smart.summarize_replacements(rm, "en") == "drop Local Market and replace Amber Fort with Walk"
+          and smart.summarize_replacements(rm, "en", past=True) == "Dropped Local Market and replaced Amber Fort with Walk"
+          and "বাদ দেব" in smart.summarize_replacements(rm, "bn"), smart.summarize_replacements(rm, "en"))
+    new_keys = ("budget_cut_q", "budget_up_q", "budget_no_upgrade_save_q", "budget_shortfall", "budget_refit_hint")
+    check("every new text exists in hi, en and bn", all(set(smart.TEXT[k]) >= {"hi", "en", "bn"} and all(smart.TEXT[k][l].strip() for l in ("hi", "en", "bn")) for k in new_keys))
 
     # ---------------- logs: codes and timings only, never the user's words or place names
     log_lines = []

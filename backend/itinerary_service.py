@@ -592,41 +592,6 @@ def optimize_day_flow_service(db: Session, trip_id: str, day_id: str, goal: str 
         "activities": result_activities
     }
 
-def optimize_budget_service(db: Session, trip_id: str) -> Dict[str, Any]:
-    trip = db.query(TripModel).filter(TripModel.id == trip_id).first()
-    if not trip:
-        raise ValueError("Trip not found")
-
-    itin = db.query(ItineraryModel).filter(ItineraryModel.trip_id == trip_id).first()
-    if not itin:
-        raise ValueError("Itinerary not found for trip")
-
-    days = db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itin.id).all()
-    all_activities = []
-    total_act_cost = 0
-
-    for d in days:
-        acts = db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == d.id).all()
-        for a in acts:
-            total_act_cost += (a.estimated_cost_inr or 0)
-            all_activities.append({
-                "id": a.id,
-                "dayId": d.id,
-                "timeSlot": a.time_slot,
-                "title": a.title,
-                "locationName": a.location_name,
-                "estimatedCostInr": a.estimated_cost_inr,
-                "latitude": a.latitude,
-                "longitude": a.longitude
-            })
-
-    trip_budget = trip.budget or {}
-    if not trip_budget.get("targetAmount"):
-        raise ValueError("This trip has no budget amount. Add a budget to the trip to optimize it.")
-    current_costs = {"totalProjected": total_act_cost}
-
-    return ai_provider_service.generate_budget_optimization(trip_budget, current_costs, all_activities)
-
 def weather_replan_service(db: Session, trip_id: str, forecast_override: Dict[str, Any] = None) -> Dict[str, Any]:
     trip = db.query(TripModel).filter(TripModel.id == trip_id).first()
     if not trip:
@@ -739,9 +704,10 @@ def execute_refinement_actions_service(db: Session, trip_id: str, actions: List[
     }
 
 
-def set_trip_budget_amount(db: Session, trip_id: str, amount: float) -> Dict[str, Any]:
+def set_trip_budget_amount(db: Session, trip_id: str, amount: float, *, commit: bool = True) -> Dict[str, Any]:
     """Saves the trip's budget amount (rupees) and the level derived from it, keeping its other budget fields.
-    Used by the itinerary page's "Set budget", voice set_trip_budget and voice optimize_budget."""
+    Used by the itinerary page's "Set budget", voice set_trip_budget and Budget AI (budget_rebalance.apply, which passes
+    commit=False so the budget and the activity changes are saved in ONE transaction and the caller commits)."""
     trip = db.query(TripModel).filter(TripModel.id == trip_id).first()
     if not trip:
         raise ValueError("Trip not found")
@@ -760,7 +726,8 @@ def set_trip_budget_amount(db: Session, trip_id: str, amount: float) -> Dict[str
     budget["level"] = budget_level_for(amount, int(trip.total_days or 1), adults, children)
     try:
         trip.budget = budget
-        db.commit()
+        if commit:
+            db.commit()
     except Exception:
         db.rollback()
         raise

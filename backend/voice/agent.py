@@ -150,7 +150,9 @@ Call exactly one tool when it fits:
   day_after_tomorrow (NOT tomorrow). Needs an open trip.
 - optimize_day: reorder ONE day ("aaj ka route chhota karo", "day 2 optimize karo"). goal = MINIMIZE_TRAVEL_TIME
   (default), RELAXED ("relaxed karo"), MORE_SIGHTS ("zyada jagah dikhao"). Needs an open trip.
-- optimize_budget: make the plan fit the budget ("budget mein fit karo", "kharcha kam karo"). Set budget_inr
+- optimize_budget: make the plan fit the budget, in BOTH directions: cheaper swaps or removals when the plan is over
+  ("budget mein fit karo", "kharcha kam karo"), better swaps when there is room ("budget badha diya, plan achha
+  karo", "upgrade my plan to 60000", "বাজেট বাড়িয়েছি, প্ল্যান ভালো করো"). Set budget_inr
   ONLY when the user says an amount, e.g. the answer to "kitna budget hai?" ("50 hazaar" -> 50000).
   While a trip is being planned by voice (see "Trip being planned" below), a budget amount or "budget X kar
   do" is update_trip_draft, NEVER optimize_budget.
@@ -440,7 +442,8 @@ OPTIMIZE_BUDGET_TOOL: Dict[str, Any] = {
     "type": "function",
     "function": {
         "name": "optimize_budget",
-        "description": "Make the open trip's plan fit its budget with cheaper swaps. Asks before changing.",
+        "description": "Make the open trip's plan fit its budget: cheaper swaps or removals when it is over, better swaps when the "
+                       "budget is higher. Asks before changing.",
         "parameters": {
             "type": "object",
             "properties": {"budget_inr": {"type": _nullable("number"),

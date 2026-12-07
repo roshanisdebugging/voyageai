@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useStore } from 'react-redux';
-import type { Trip, TripDraft, CreateTripPayload, TripStatus, Itinerary, ItineraryStatus, TripStay, TripTransport, TripExpense } from './types';
+import type { Trip, TripDraft, CreateTripPayload, TripStatus, Itinerary, ItineraryStatus, TripStay, TripTransport, TripExpense, BudgetRebalanceProposal, BudgetRebalanceApplied } from './types';
 import { tripRepository } from './tripRepository';
 import { useAuth } from '../../auth/AuthContext';
 import { wsClient, WsError } from '../../services/wsClient';
@@ -45,7 +45,13 @@ interface TripContextType {
   swapActivity: (tripId: string, activityId: string, payload: { itineraryId?: string; dayId?: string; replacement: any }) => Promise<void>;
   refetchItinerary: (tripId?: string) => Promise<void>;
   optimizeDayItinerary: (tripId: string, dayId: string, goal?: string) => Promise<any>;
-  optimizeBudget: (tripId: string) => Promise<any>;
+  /** Budget AI preview for a new budget: nothing is saved. Throws with the server's words when it can't be made. */
+  proposeBudgetRebalance: (tripId: string, amount: number) => Promise<BudgetRebalanceProposal>;
+  /** Saves the budget and the ticked changes in one go (proposalId null / no ids = save the budget only). */
+  applyBudgetRebalance: (tripId: string, proposalId: string | null, changeIds: string[], amount: number) => Promise<BudgetRebalanceApplied>;
+  undoBudgetRebalance: (tripId: string, undoId: string) => Promise<void>;
+  /** The last Budget AI apply that can still be undone (null when none / expired). */
+  lastBudgetUndo: (tripId: string) => Promise<{ undoId: string; changes: number; previousAmount: number | null; appliedAt: string } | null>;
   weatherReplan: (tripId: string) => Promise<any>;
   executeRefinement: (tripId: string, actions: any[]) => Promise<any>;
   setActivityDone: (tripId: string, activityId: string, done: boolean) => Promise<void>;
@@ -475,9 +481,62 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return data;
   }, [reconcileItinerary]);
 
-  const optimizeBudget = useCallback(async (tripId: string): Promise<any> => {
-    return wsClient.sendRequest('trips:optimize_budget', { trip_id: tripId });
+  /**
+   * Budget AI call: WS first. A server refusal (a WsError with a status: stale plan 409, expired preview 410, rate
+   * limit...) is final and is shown as is; only a transport failure falls back to the REST route, which answers the same.
+   */
+  const rebalanceCall = useCallback(async (
+    action: string, payload: Record<string, unknown>,
+    rest: { path: string; method: 'GET' | 'POST'; body?: unknown },
+  ): Promise<any> => {
+    try {
+      return await wsClient.sendRequest(action, payload);
+    } catch (err) {
+      if (err instanceof WsError && err.status !== undefined) throw err;
+      const http = await fetchWithAuth(`${getApiBaseUrl()}${rest.path}`, {
+        method: rest.method,
+        ...(rest.method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rest.body ?? {}) } : {}),
+      });
+      const body = await http.json().catch(() => ({}));
+      if (!http.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Budget AI could not finish. Please try again.');
+      return body;
+    }
   }, []);
+
+  const proposeBudgetRebalance = useCallback(async (tripId: string, amount: number): Promise<BudgetRebalanceProposal> => {
+    return rebalanceCall('trips:budget_rebalance_propose', { trip_id: tripId, amount },
+      { path: `/api/trips/${tripId}/budget/rebalance`, method: 'POST', body: { amount } });
+  }, [rebalanceCall]);
+
+  const applyBudgetRebalance = useCallback(async (
+    tripId: string, proposalId: string | null, changeIds: string[], amount: number,
+  ): Promise<BudgetRebalanceApplied> => {
+    const res = await rebalanceCall('trips:budget_rebalance_apply',
+      { trip_id: tripId, proposalId: proposalId || '', changeIds, amount },
+      { path: `/api/trips/${tripId}/budget/rebalance/${proposalId || 'none'}/apply`, method: 'POST', body: { changeIds, amount } });
+    if (res?.trip?.id === tripId) dispatch(upsertTrip(res.trip));
+    else dispatch(fetchUserTrips({ force: true }));
+    await reconcileItinerary(tripId);
+    return { undoId: res?.undoId ?? null, applied: res?.applied ?? 0, plannedAfter: res?.plannedAfter ?? 0 };
+  }, [rebalanceCall, dispatch, reconcileItinerary]);
+
+  const undoBudgetRebalance = useCallback(async (tripId: string, undoId: string): Promise<void> => {
+    const res = await rebalanceCall('trips:budget_rebalance_undo', { trip_id: tripId, undoId },
+      { path: `/api/trips/${tripId}/budget/rebalance/undo`, method: 'POST', body: { undoId } });
+    if (res?.trip?.id === tripId) dispatch(upsertTrip(res.trip));
+    else dispatch(fetchUserTrips({ force: true }));
+    await reconcileItinerary(tripId);
+  }, [rebalanceCall, dispatch, reconcileItinerary]);
+
+  const lastBudgetUndo = useCallback(async (tripId: string) => {
+    try {
+      const res = await rebalanceCall('trips:budget_rebalance_status', { trip_id: tripId },
+        { path: `/api/trips/${tripId}/budget/rebalance/status`, method: 'GET' });
+      return res?.lastUndo ?? null;
+    } catch {
+      return null;   // only decides whether the Undo button shows
+    }
+  }, [rebalanceCall]);
 
   const weatherReplan = useCallback(async (tripId: string): Promise<any> => {
     return wsClient.sendRequest('trips:weather_replan', { trip_id: tripId });
@@ -569,7 +628,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       swapActivity,
       refetchItinerary,
       optimizeDayItinerary,
-      optimizeBudget,
+      proposeBudgetRebalance,
+      applyBudgetRebalance,
+      undoBudgetRebalance,
+      lastBudgetUndo,
       weatherReplan,
       executeRefinement,
       setActivityDone,

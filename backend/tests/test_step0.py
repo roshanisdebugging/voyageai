@@ -147,14 +147,15 @@ with client.websocket_connect("/ws/app") as ws_a, client.websocket_connect("/ws/
     # ---------- 0a: every trip action refuses another user's trip
     actions = ["trips:get_itinerary", "trips:get_stays", "trips:add_stay", "trips:get_transports",
                "trips:add_transport", "trips:get_expenses", "trips:add_expense", "trips:weather_replan",
-               "trips:optimize_day", "trips:optimize_budget", "trips:refine", "trips:regenerate_itinerary",
+               "trips:optimize_day", "trips:budget_rebalance_propose", "trips:budget_rebalance_apply",
+               "trips:budget_rebalance_undo", "trips:budget_rebalance_status", "trips:refine", "trips:regenerate_itinerary",
                "trips:swap_activity", "trips:delete"]
     refused = []
     for action in actions:
         f = call(ws_b, action, {"trip_id": trip_id, "activity_id": act_id, "day_id": "x"}, tok_b)
         if f["status"] != 404:
             refused.append((action, f["status"]))
-    check("all 14 trip actions refuse another user's trip", not refused, refused)
+    check("all 17 trip actions refuse another user's trip", not refused, refused)
     for action in actions[:3]:
         f = call(ws_b, action, {"trip_id": trip_id}, None)
         if f["status"] != 401:
@@ -164,8 +165,39 @@ with client.websocket_connect("/ws/app") as ws_a, client.websocket_connect("/ws/
     # ---------- 0c: smart actions end to end by tap (mock AI, real weather horizon logic)
     f = call(ws_a, "trips:optimize_day", {"trip_id": trip_id, "day_id": days[0]["id"]}, tok_a)
     check("optimize day works on own trip", f["status"] == 200, f.get("error"))
-    f = call(ws_a, "trips:optimize_budget", {"trip_id": trip_id}, tok_a)
-    check("optimize budget works on own trip", f["status"] == 200, f.get("error"))
+    f = call(ws_a, "trips:budget_rebalance_propose", {"trip_id": trip_id, "amount": 5000}, tok_a)
+    check("Budget AI preview works on own trip", f["status"] == 200, f.get("error"))
+
+    # ---------- Budget AI: propose -> apply -> undo over WS, and the REST mirrors / error codes
+    hdr = {"Authorization": f"Bearer {tok_a}"}
+    prop = f.get("data") or {}
+    rec_ids = [c["id"] for c in prop.get("changes", []) if c.get("recommended")]
+    check("preview has a proposal id and a direction", bool(prop.get("proposalId")) and prop.get("direction") in ("CUT", "UPGRADE"), prop)
+    f = call(ws_a, "trips:budget_rebalance_apply", {"trip_id": trip_id, "proposalId": prop.get("proposalId"),
+                                                    "changeIds": rec_ids, "amount": 5000}, tok_a)
+    check("apply saves the budget and the changes", f["status"] == 200 and f["data"]["budget"]["targetAmount"] == 5000
+          and f["data"]["applied"] == len(rec_ids) and f["data"].get("undoId"), f)
+    undo_id = (f.get("data") or {}).get("undoId")
+    f2 = call(ws_a, "trips:budget_rebalance_apply", {"trip_id": trip_id, "proposalId": prop.get("proposalId"),
+                                                     "changeIds": rec_ids, "amount": 5000}, tok_a)
+    check("a second apply of the same preview is 410", f2["status"] == 410, f2)
+    f = call(ws_a, "trips:budget_rebalance_status", {"trip_id": trip_id}, tok_a)
+    check("status reports the last undo", f["status"] == 200 and (f["data"].get("lastUndo") or {}).get("undoId") == undo_id, f)
+    f = call(ws_b, "trips:budget_rebalance_undo", {"trip_id": trip_id, "undoId": undo_id}, tok_b)
+    check("another user cannot undo", f["status"] == 404, f)
+    f = call(ws_a, "trips:budget_rebalance_undo", {"trip_id": trip_id, "undoId": undo_id}, tok_a)
+    check("undo restores the old budget", f["status"] == 200 and f["data"]["budget"]["targetAmount"] == 45000, f)
+    r = client.post(f"/api/trips/{trip_id}/budget/rebalance", json={"amount": 5000}, headers=hdr)
+    check("REST preview works", r.status_code == 200 and r.json().get("proposalId"), r.text[:200])
+    r = client.post(f"/api/trips/{trip_id}/budget/rebalance", json={"amount": 5}, headers=hdr)
+    check("REST preview rejects a silly amount (400)", r.status_code == 400, r.text[:200])
+    r = client.post(f"/api/trips/{trip_id}/budget/rebalance/nope/apply", json={"changeIds": [], "amount": 5000}, headers=hdr)
+    check("REST apply of an unknown preview is 410", r.status_code == 410, r.text[:200])
+    r = client.post(f"/api/trips/{trip_id}/budget/rebalance/none/apply", json={"changeIds": [], "amount": 40000}, headers=hdr)
+    check("REST apply with no preview saves the budget only", r.status_code == 200
+          and r.json()["budget"]["targetAmount"] == 40000, r.text[:200])
+    r = client.get(f"/api/trips/{trip_id}/budget/rebalance/status", headers={"Authorization": f"Bearer {tok_b}"})
+    check("REST status refuses another user's trip", r.status_code == 404, r.text[:200])
     f = call(ws_a, "trips:weather_replan", {"trip_id": trip_id}, tok_a)
     check("weather replan far ahead says no forecast yet (no fake weather)",
           f["status"] == 400 and "16 days" in (f.get("error") or ""), f)

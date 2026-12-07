@@ -2,11 +2,14 @@
  * Slim budget strip at the top of the itinerary: "Budget ₹25,000 · Planned ₹X · Spent ₹Y" with a progress bar.
  * No budget -> "No budget set" + "Set budget" (a number field, saved through TripContext.setTripBudget).
  * Voice changes (set_trip_budget, add_expense, smart actions) refresh the trip and expenses, so this updates by itself.
+ * When the plan is over the budget (or a new budget just left room to spare) it offers "Fit plan to budget", which
+ * opens the Budget AI dialog (BudgetRebalanceDialog) for the saved budget.
  */
 import React, { useState } from 'react';
 import { Pencil, Wallet } from 'lucide-react';
 import { useTrip } from '../../features/trip/TripContext';
-import { budgetStripModel, parseBudgetInput, plannedCost, spentTotal } from './budgetStrip';
+import { budgetStripModel, inr, parseBudgetInput, plannedCost, spentTotal } from './budgetStrip';
+import { BudgetRebalanceDialog } from './BudgetRebalanceDialog';
 
 export const TripBudgetStrip: React.FC = () => {
   const { currentTrip, currentItinerary, expenses, setTripBudget } = useTrip();
@@ -14,6 +17,8 @@ export const TripBudgetStrip: React.FC = () => {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [justChanged, setJustChanged] = useState(false);
+  const [fitting, setFitting] = useState(false);
   if (!currentTrip) return null;
 
   const m = budgetStripModel(currentTrip.budget?.targetAmount, plannedCost(currentItinerary), spentTotal(expenses));
@@ -33,6 +38,7 @@ export const TripBudgetStrip: React.FC = () => {
     try {
       await setTripBudget(currentTrip.id, parsed.amount);
       setEditing(false);
+      setJustChanged(true);
     } catch (err) {
       // Not saved: say so and keep the field open.
       setError((err as Error)?.message || 'Could not save the budget. Please try again.');
@@ -41,6 +47,9 @@ export const TripBudgetStrip: React.FC = () => {
     }
   };
 
+  // Plan vs budget (not spent): over -> always offer to fit; room to spare -> offer once, right after the budget changed.
+  const gap = m.hasBudget && m.planned !== null ? m.planned - m.budget : 0;
+  const showFit = !editing && (gap > 0 || (justChanged && gap < 0));
   const barColor = m.overBudget ? 'bg-rose-500' : 'bg-[var(--color-primary)]';
   return (
     <section aria-label="Trip budget"
@@ -70,6 +79,19 @@ export const TripBudgetStrip: React.FC = () => {
       {m.overBudget && (
         <p className="text-[10px] font-semibold text-rose-700 dark:text-rose-400">Over budget</p>
       )}
+
+      {showFit && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--color-surface-elevated)] px-3 py-2">
+          <p className="min-w-0 text-[11px] font-semibold text-[var(--color-text-secondary)] tabular-nums">
+            {gap > 0 ? `Your plan is ${inr(gap)} over budget.` : `You have ${inr(-gap)} to spare.`}
+          </p>
+          <button type="button" onClick={() => setFitting(true)}
+            className="shrink-0 min-h-[32px] px-3 rounded-full bg-[var(--color-primary)] text-white dark:text-zinc-950 text-[11px] font-bold press-scale">
+            {gap > 0 ? 'Fit plan to budget' : 'Upgrade my plan'}
+          </button>
+        </div>
+      )}
+      {fitting && <BudgetRebalanceDialog tripId={currentTrip.id} initialAmount={m.budget} onDismiss={() => { setFitting(false); setJustChanged(false); }} />}
 
       {editing && (
         <form onSubmit={save} className="flex flex-wrap items-center gap-2">

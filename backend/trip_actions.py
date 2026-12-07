@@ -106,6 +106,42 @@ def set_trip_budget(db: Session, user_id: str, trip_id: str, amount: Any) -> Dic
     return {"budget": budget, "trip": serialize_trip(trip, db)}
 
 
+def _rebalance_redis():
+    from redis_client import redis_conn
+    return redis_conn
+
+
+def budget_rebalance_propose(db: Session, user_id: str, trip_id: str, amount: Any) -> Dict[str, Any]:
+    """Budget AI: the preview for a new budget (nothing is saved). See budget_rebalance.py."""
+    import budget_rebalance
+    return budget_rebalance.propose(db, _rebalance_redis(), user_id, trip_id, amount)
+
+
+def budget_rebalance_apply(db: Session, user_id: str, trip_id: str, proposal_id: Any, change_ids: Any, amount: Any = None) -> Dict[str, Any]:
+    """Saves the budget and the chosen changes in one transaction. proposal_id empty = save the budget only."""
+    import budget_rebalance
+    from trip_lifecycle import serialize_trip
+    ids = [str(i) for i in change_ids] if isinstance(change_ids, (list, tuple)) else []
+    res = budget_rebalance.apply(db, _rebalance_redis(), user_id, trip_id, str(proposal_id) if proposal_id else None, ids, amount)
+    trip = _owned_trip(db, user_id, trip_id)
+    db.refresh(trip)
+    return {**res, "trip": serialize_trip(trip, db)}
+
+
+def budget_rebalance_undo(db: Session, user_id: str, trip_id: str, undo_id: Any = None) -> Dict[str, Any]:
+    import budget_rebalance
+    from trip_lifecycle import serialize_trip
+    res = budget_rebalance.undo(db, _rebalance_redis(), user_id, trip_id, str(undo_id) if undo_id else None)
+    trip = _owned_trip(db, user_id, trip_id)
+    db.refresh(trip)
+    return {**res, "trip": serialize_trip(trip, db)}
+
+
+def budget_rebalance_status(db: Session, user_id: str, trip_id: str) -> Dict[str, Any]:
+    import budget_rebalance
+    return budget_rebalance.status(db, _rebalance_redis(), user_id, trip_id)
+
+
 def swap_activity(db: Session, user_id: str, trip_id: str, activity_id: Optional[str],
                   replacement: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not activity_id:

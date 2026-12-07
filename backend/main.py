@@ -35,7 +35,6 @@ from task_queue import enqueue_itinerary_generation
 from itinerary_service import (
     process_async_itinerary_generation,
     optimize_day_flow_service,
-    optimize_budget_service,
     weather_replan_service,
     execute_refinement_actions_service
 )
@@ -1040,7 +1039,8 @@ WS_TRIP_ACTIONS = {
     "trips:get_stays", "trips:add_stay",
     "trips:get_transports", "trips:add_transport",
     "trips:get_expenses", "trips:add_expense",
-    "trips:weather_replan", "trips:optimize_day", "trips:optimize_budget",
+    "trips:weather_replan", "trips:optimize_day",
+    "trips:budget_rebalance_propose", "trips:budget_rebalance_apply", "trips:budget_rebalance_undo", "trips:budget_rebalance_status",
     "trips:refine", "trips:regenerate_itinerary", "trips:swap_activity",
     "trips:set_activity_done", "trips:set_budget",
     # Booking stage 2 (questions only, nothing saved or sent): booking_flow.SCREEN_ACTIONS
@@ -1055,7 +1055,7 @@ WS_RATE_LIMITS = {
     "trips:regenerate_itinerary": ("ai_trip", 10),
     "trips:refine": ("ai_trip", 10),
     "trips:optimize_day": ("ai_trip", 10),
-    "trips:optimize_budget": ("ai_trip", 10),
+    "trips:budget_rebalance_propose": ("ai_trip", 10),
     "trips:weather_replan": ("ai_trip", 10),
 }
 WS_GENERAL_LIMIT = ("general", 120)
@@ -1562,11 +1562,21 @@ async def process_ws_action(
             raise ValueError("trip_id and day_id are required for optimize_day")
         return optimize_day_flow_service(db, trip_id, day_id, goal)
 
-    elif reqname == "trips:optimize_budget":
+    elif reqname.startswith("trips:budget_rebalance_"):
+        # Budget AI: preview -> apply (one transaction) -> undo. The engine is budget_rebalance.py; voice uses it too.
+        import trip_actions
         trip_id = data.get("trip_id") or data.get("tripId")
-        if not trip_id:
-            raise ValueError("trip_id is required for optimize_budget")
-        return optimize_budget_service(db, trip_id)
+        if reqname == "trips:budget_rebalance_propose":
+            return trip_actions.budget_rebalance_propose(db, user.id, trip_id, data.get("amount"))
+        if reqname == "trips:budget_rebalance_apply":
+            return trip_actions.budget_rebalance_apply(
+                db, user.id, trip_id, data.get("proposal_id") or data.get("proposalId"),
+                data.get("change_ids") or data.get("changeIds"), data.get("amount"))
+        if reqname == "trips:budget_rebalance_undo":
+            return trip_actions.budget_rebalance_undo(db, user.id, trip_id, data.get("undo_id") or data.get("undoId"))
+        if reqname == "trips:budget_rebalance_status":
+            return trip_actions.budget_rebalance_status(db, user.id, trip_id)
+        raise ValueError(f"Unknown action: {reqname}")
 
     elif reqname == "trips:refine":
         trip_id = data.get("trip_id") or data.get("tripId")
@@ -1670,6 +1680,11 @@ def _ws_error_status(err: Exception) -> int:
         return 422
     if isinstance(err, limits.PlanLimitError):
         return 402
+    import budget_rebalance
+    if isinstance(err, budget_rebalance.StaleProposal):
+        return 409
+    if isinstance(err, budget_rebalance.ProposalExpired):
+        return 410
     return 400
 
 
@@ -4098,18 +4113,70 @@ def optimize_day_flow_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.post("/api/trips/{trip_id}/itinerary/optimize-budget", dependencies=[Depends(ai_limiter)])
-def optimize_budget_endpoint(
+def _rebalance_rest(call):
+    """Runs a Budget AI call for a REST route and maps its errors (same codes as the WS frames)."""
+    import budget_rebalance
+    try:
+        return call()
+    except budget_rebalance.StaleProposal as err:
+        raise HTTPException(status_code=409, detail=str(err))
+    except budget_rebalance.ProposalExpired as err:
+        raise HTTPException(status_code=410, detail=str(err))
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@app.post("/api/trips/{trip_id}/budget/rebalance", dependencies=[Depends(ai_limiter)])
+def budget_rebalance_propose_endpoint(
+    trip_id: str,
+    payload: dict,
+    current_user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """REST fallback of WS trips:budget_rebalance_propose (Budget AI preview; nothing is saved)."""
+    import trip_actions
+    trip_id = verify_trip_ownership(trip_id, current_user.id, db).id
+    return _rebalance_rest(lambda: trip_actions.budget_rebalance_propose(db, current_user.id, trip_id, (payload or {}).get("amount")))
+
+
+@app.post("/api/trips/{trip_id}/budget/rebalance/undo", dependencies=[Depends(general_limiter)])
+def budget_rebalance_undo_endpoint(
+    trip_id: str,
+    payload: Optional[dict] = None,
+    current_user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    import trip_actions
+    trip_id = verify_trip_ownership(trip_id, current_user.id, db).id
+    return _rebalance_rest(lambda: trip_actions.budget_rebalance_undo(db, current_user.id, trip_id, (payload or {}).get("undoId")))
+
+
+@app.get("/api/trips/{trip_id}/budget/rebalance/status", dependencies=[Depends(general_limiter)])
+def budget_rebalance_status_endpoint(
     trip_id: str,
     current_user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    import trip_actions
     trip_id = verify_trip_ownership(trip_id, current_user.id, db).id
-    try:
-        res = optimize_budget_service(db, trip_id)
-        return res
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    return _rebalance_rest(lambda: trip_actions.budget_rebalance_status(db, current_user.id, trip_id))
+
+
+@app.post("/api/trips/{trip_id}/budget/rebalance/{proposal_id}/apply", dependencies=[Depends(general_limiter)])
+def budget_rebalance_apply_endpoint(
+    trip_id: str,
+    proposal_id: str,
+    payload: Optional[dict] = None,
+    current_user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """proposal_id "none" = save the budget only (body: amount)."""
+    import trip_actions
+    trip_id = verify_trip_ownership(trip_id, current_user.id, db).id
+    p = payload or {}
+    pid = None if proposal_id in ("none", "null", "-") else proposal_id
+    return _rebalance_rest(lambda: trip_actions.budget_rebalance_apply(db, current_user.id, trip_id, pid, p.get("changeIds"), p.get("amount")))
+
 
 @app.post("/api/trips/{trip_id}/itinerary/weather-replan", dependencies=[Depends(ai_limiter)])
 def weather_replan_endpoint(

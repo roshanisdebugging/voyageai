@@ -86,6 +86,52 @@ export interface ItineraryActivity {
 
 export type PlaceVerifyStatus = 'verified' | 'not_found' | 'far';
 
+/** Budget AI (backend/budget_rebalance.py): CUT = plan is over the budget, UPGRADE = room to spare, FITS = nothing to change. */
+export type RebalanceDirection = 'CUT' | 'UPGRADE' | 'FITS';
+
+export interface BudgetRebalanceChange {
+  id: string;
+  kind: 'REPLACE' | 'REMOVE';
+  activityId: string;
+  dayNumber: number;
+  date: string;
+  timeSlot: string;
+  before: { title: string; locationName?: string; cost: number };
+  /** null for REMOVE. verifyStatus null = not checked on Google. */
+  after: {
+    title: string;
+    description?: string;
+    locationName?: string;
+    cost: number;
+    verifyStatus: PlaceVerifyStatus | null;
+  } | null;
+  /** rupees added (+) or saved (-) by this change, worked out on the server from the saved costs */
+  delta: number;
+  reason: string;
+  recommended: boolean;
+}
+
+export interface BudgetRebalanceProposal {
+  /** null when the preview could not be stored (nothing can be applied) or there is nothing to change */
+  proposalId: string | null;
+  direction: RebalanceDirection;
+  currentBudget: number | null;
+  newBudget: number;
+  plannedBefore: number;
+  plannedAfter: number;
+  reachesTarget: boolean;
+  shortfall: number;
+  lockedCost: number;
+  changes: BudgetRebalanceChange[];
+  notes: string[];
+}
+
+export interface BudgetRebalanceApplied {
+  undoId: string | null;
+  applied: number;
+  plannedAfter: number;
+}
+
 export interface ItineraryDay {
   id: string;
   dayNumber: number;
