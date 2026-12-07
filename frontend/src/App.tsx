@@ -15,6 +15,7 @@ import { TripCreationWizard } from './features/trip/screens/TripCreationWizard';
 
 import { MobileHeader } from './components/layout/Navbar';
 import { DesktopSidebar } from './components/layout/Sidebar';
+import { TripToolsColumns } from './components/layout/TripToolsColumns';
 import { MobileBottomNav } from './components/layout/BottomNav';
 import { NotificationDrawer } from './components/common/NotificationDrawer';
 import { AIAssistantSheet } from './components/ai/AIAssistantDrawer';
@@ -152,15 +153,15 @@ const MainContent: React.FC<{ mapTools: React.ReactNode; guide: React.ReactNode 
   }
 
   if (tripView === 'food') {
-    return <FoodPage />;
+    return <TripToolsColumns><FoodPage /></TripToolsColumns>;
   }
 
   if (tripView === 'rides') {
-    return <RidesPage />;
+    return <TripToolsColumns><RidesPage /></TripToolsColumns>;
   }
 
   if (tripView === 'expenses') {
-    return <ExpensesPage />;
+    return <TripToolsColumns><ExpensesPage /></TripToolsColumns>;
   }
 
   return (
@@ -189,12 +190,12 @@ const MainContent: React.FC<{ mapTools: React.ReactNode; guide: React.ReactNode 
           <MapView tools={mapTools} />
         </React.Suspense></MapBoundary>
       } />
-      <Route path="/food" element={<FoodPage />} />
-      <Route path="/trip/food" element={<FoodPage />} />
-      <Route path="/rides" element={<RidesPage />} />
-      <Route path="/trip/rides" element={<RidesPage />} />
-      <Route path="/expenses" element={<ExpensesPage />} />
-      <Route path="/trip/expenses" element={<ExpensesPage />} />
+      <Route path="/food" element={<TripToolsColumns><FoodPage /></TripToolsColumns>} />
+      <Route path="/trip/food" element={<TripToolsColumns><FoodPage /></TripToolsColumns>} />
+      <Route path="/rides" element={<TripToolsColumns><RidesPage /></TripToolsColumns>} />
+      <Route path="/trip/rides" element={<TripToolsColumns><RidesPage /></TripToolsColumns>} />
+      <Route path="/expenses" element={<TripToolsColumns><ExpensesPage /></TripToolsColumns>} />
+      <Route path="/trip/expenses" element={<TripToolsColumns><ExpensesPage /></TripToolsColumns>} />
       <Route path="/trip/booking" element={<BookingFlowPage />} />
       <Route path="/trip/itinerary" element={<ItineraryView />} />
       <Route path="/trip/details" element={<ItineraryView />} />

@@ -1,8 +1,10 @@
-import React, { useCallback, useState } from 'react';
+import React from 'react';
 import { RefreshCw, Sparkles } from 'lucide-react';
 import { todayInIndia } from '../../../features/trip/tripRepository';
 import type { ItineraryDay, PlanCardMeta, Trip, TripTransport } from '../../../features/trip/types';
 import { formatDateRange } from '../../home/tripDates';
+import { TripToolsRow } from '../../layout/TripToolsRow';
+import { useIsRoomy } from '../../../hooks/useIsRoomy';
 import { PlanCardInfo, PlanDayLabel } from '../PlanCardInfo';
 import { TravelOriginBar } from '../TravelLeg';
 import { DayPicker } from './DayPicker';
@@ -11,22 +13,6 @@ import { GettingThere, TripStack } from './SideColumn';
 import { Timeline } from './Timeline';
 import { dayLabel, nextActivity } from './itineraryModel';
 import '../../../styles/desktop-itinerary.css';
-
-/** From this content width the summary gets its own column beside the plan. */
-const TWO_COLUMNS_PX = 720;
-
-function useIsRoomy() {
-  const [roomy, setRoomy] = useState(false);
-  const ref = useCallback((el: HTMLDivElement | null) => {
-    if (!el) return;
-    const measure = () => setRoomy(el.clientWidth >= TWO_COLUMNS_PX);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, roomy] as const;
-}
 
 interface Props {
   trip: Trip;
@@ -62,6 +48,7 @@ export const ItineraryDesktop: React.FC<Props> = (props) => {
   const meta = [formatDateRange(trip.startDate, trip.endDate), ready ? `${days.length} days` : null, props.travellers > 0 ? `${props.travellers} travellers` : null].filter(Boolean);
 
   const stack = <TripStack key="stack" trip={trip} dayCount={ready ? days.length : null} travellers={props.travellers} booking={props.booking} compact={!roomy} />;
+  const tools = <TripToolsRow key="tools" />;
   const transport = <GettingThere key="transport" trip={trip} transports={props.transports} />;
 
   const plan = (
@@ -126,10 +113,10 @@ export const ItineraryDesktop: React.FC<Props> = (props) => {
       {roomy ? (
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-6">
           {plan}
-          <aside key="side" aria-label="Trip details" className="d-side">{[stack, transport]}</aside>
+          <aside key="side" aria-label="Trip details" className="d-side">{[tools, stack, transport]}</aside>
         </div>
       ) : (
-        <div className="mt-6 flex flex-col gap-6">{[stack, plan, transport]}</div>
+        <div className="mt-6 flex flex-col gap-6">{[tools, stack, plan, transport]}</div>
       )}
       {props.overlays}
     </div>
