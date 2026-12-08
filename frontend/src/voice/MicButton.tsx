@@ -360,6 +360,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
 
   const handleTap = async () => {
     if (LIVE) {
+      void deviceLocation.ensureFresh(); // re-read if older than a minute; the new reading is pushed to the agent
       liveKitVoice.toggle(); // start the session (mic stays on) or end it
       return;
     }

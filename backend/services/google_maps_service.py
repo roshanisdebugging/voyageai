@@ -304,7 +304,7 @@ DEFAULT_NEARBY_TYPES = [
 
 
 GEOCODE_V4_URL = "https://geocode.googleapis.com/v4/geocode/location/{lat},{lng}"
-GEOCODE_V4_FIELDS = "results.formattedAddress,results.addressComponents"
+GEOCODE_V4_FIELDS = "results.formattedAddress,results.addressComponents,results.types,results.viewport"
 
 
 def _apply_components(result: Dict[str, Any], components: List[Dict[str, Any]]) -> None:
@@ -319,6 +319,31 @@ def _apply_components(result: Dict[str, Any], components: List[Dict[str, Any]]) 
             result["state"] = comp.get("longText")
         elif "country" in types:
             result["country"] = comp.get("longText")
+
+
+def _district(components_lists: List[List[Dict[str, Any]]]) -> Optional[str]:
+    """The district name: administrative_area_level_3 in most Indian states (level 2 is then a "... Division"),
+    else level 2."""
+    for level in ("administrative_area_level_3", "administrative_area_level_2"):
+        for components in components_lists:
+            for comp in components or []:
+                name = comp.get("longText")
+                if name and level in comp.get("types", []) and not name.endswith("Division"):
+                    return name
+    return None
+
+
+def _locality_km(results: List[Dict[str, Any]]) -> Optional[float]:
+    """How wide the locality is (its viewport's diagonal): a village is a few km, a town or city much more."""
+    for r in results:
+        if "locality" not in (r.get("types") or []):
+            continue
+        try:
+            lo, hi = r["viewport"]["low"], r["viewport"]["high"]
+            return round(haversine_meters(lo["latitude"], lo["longitude"], hi["latitude"], hi["longitude"]) / 1000, 1)
+        except (KeyError, TypeError):
+            return None
+    return None
 
 
 async def reverse_geocode(lat: float, lng: float) -> Dict[str, Any]:
@@ -365,6 +390,8 @@ async def reverse_geocode(lat: float, lng: float) -> Dict[str, Any]:
                         if result["city"] != "Current Location":
                             break
                     if result["city"] != "Current Location":
+                        result["district"] = _district([r.get("addressComponents") for r in results])
+                        result["locality_km"] = _locality_km(results)
                         await cache.set(cache_key, result, ttl_seconds=86400)
                         return result
             else:

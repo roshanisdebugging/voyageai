@@ -261,15 +261,16 @@ export class PhaseTracker {
 export interface VoiceContext {
   screen: string;
   trip_id: string | null;
-  location: { lat: number; lng: number; accuracy_m: number } | null;
+  location: { lat: number; lng: number; accuracy_m: number; at?: number } | null;
   screen_place: { place_id: string; name: string; address?: string } | null;
   voice_language: string;
 }
 
 /** Rounded as /ws/voice's start (5 decimals, whole metres); missing / non-finite -> null. */
-export function roundLocation(loc: { lat: number; lng: number; accuracy_m: number } | null | undefined) {
+export function roundLocation(loc: { lat: number; lng: number; accuracy_m: number; updatedAt?: number } | null | undefined) {
   if (!loc || ![loc.lat, loc.lng, loc.accuracy_m].every(Number.isFinite)) return null;
-  return { lat: Math.round(loc.lat * 1e5) / 1e5, lng: Math.round(loc.lng * 1e5) / 1e5, accuracy_m: Math.round(loc.accuracy_m) };
+  return { lat: Math.round(loc.lat * 1e5) / 1e5, lng: Math.round(loc.lng * 1e5) / 1e5, accuracy_m: Math.round(loc.accuracy_m),
+    ...(Number.isFinite(loc.updatedAt) ? { at: loc.updatedAt } : {}) }; // when the device read it
 }
 
 export function contextMessage(ctx: VoiceContext): string {

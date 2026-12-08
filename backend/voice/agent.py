@@ -962,7 +962,72 @@ def skip_purpose_area(redis_conn, user_id: str, conversation_id: str, d, lang: s
     return draft_next(redis_conn, user_id, conversation_id, d, lang, D.PURPOSE_SKIPPED[lang])
 
 
-def draft_next(redis_conn, user_id: str, conversation_id: str, d, lang: str, prefix: str = "") -> AgentResult:
+# The device's city is offered once per voice session. The marker holds no place, outlives the draft and the agent
+# memory (so a second trip in the same session isn't asked), and expires by itself.
+ORIGIN_OFFERED_TTL_S = 12 * 60 * 60
+
+
+def _origin_offered_key(user_id: str, conversation_id: str) -> str:
+    return f"voice:originoffered:{user_id}:{conversation_id}"
+
+
+def _offer_current_city(redis_conn, user_id: str, conversation_id: str, d, lang: str, prefix: str,
+                        origin_location: Tuple[float, float]) -> Optional[AgentResult]:
+    """"Aap abhi X mein hain. X se Y jaana hai?" when the device's city can be found. In the destination itself: a
+    local trip, no origin question at all. Anything unknown: None, the flow goes on as without a location."""
+    from voice import draft as D, origin_suggest
+    if redis_conn.get(_origin_offered_key(user_id, conversation_id)):
+        return None
+    ref = origin_suggest.current_city(origin_location)
+    if ref is None:
+        d.origin_suggest_tried = True
+        return None
+    from budget_guard import is_local_trip
+    if is_local_trip(ref, d.destination):
+        d.origin_local_for = (d.destination or {}).get("id")
+        _log_origin(d, conversation_id, "current_city_is_destination")
+        return None
+    d.origin_suggest_tried = True
+    redis_conn.setex(_origin_offered_key(user_id, conversation_id), ORIGIN_OFFERED_TTL_S, "1")
+    d.origin_suggestion, d.awaiting, d.last_asked = ref, "origin_suggest", ["origin_city"]
+    D.save(redis_conn, user_id, conversation_id, d)
+    _log_origin(d, conversation_id, "current_city_offered")
+    text = D.ORIGIN_SUGGEST[lang].format(city=ref.get("name", ""), destination=(d.destination or {}).get("name", ""))
+    return AgentResult(f"{prefix} {text}".strip(), action="trip_draft", step="suggest_origin",
+                       missing_count=len(d.missing_fields()))
+
+
+def _ask_origin_again(redis_conn, user_id: str, conversation_id: str, d, lang: str, prefix: str = "") -> AgentResult:
+    """"Kahan se jaana hai?" alone, after the offered city was not accepted."""
+    from voice import draft as D
+    d.origin_reask, d.awaiting, d.last_asked, d.origin_pending = False, None, ["origin_city"], True
+    d.origin_asked += 1
+    D.save(redis_conn, user_id, conversation_id, d)
+    return AgentResult(f"{prefix} {D.question_for([], lang, ask_origin=True)}".strip(), action="trip_draft",
+                       step="ask_origin", missing_count=len(d.missing_fields()))
+
+
+def answer_origin_suggest(redis_conn, user_id: str, conversation_id: str, d, said: Optional[str], lang: str,
+                          transcript: str) -> Optional[AgentResult]:
+    """The answer to the offered city. Only a yes sets it. "nahi" / "pata nahi" ask for the city. Anything else
+    drops the offer and returns None so the turn is handled as usual ("nahi, Patna se" sets Patna); if that gives
+    no city, "Kahan se jaana hai?" follows."""
+    from voice import draft as D
+    ref, d.origin_suggestion, d.awaiting = d.origin_suggestion, None, None
+    if said == "yes" and ref:
+        d.origin_city, d.dates_confirmed = ref, False
+        _log_origin(d, conversation_id, "current_city_yes")
+        return draft_next(redis_conn, user_id, conversation_id, d, lang)
+    if said == "no" or is_origin_skip(transcript):
+        _log_origin(d, conversation_id, "current_city_no")
+        return _ask_origin_again(redis_conn, user_id, conversation_id, d, lang)
+    d.origin_reask = True
+    D.save(redis_conn, user_id, conversation_id, d)
+    return None
+
+
+def draft_next(redis_conn, user_id: str, conversation_id: str, d, lang: str, prefix: str = "",
+               origin_location: Optional[Tuple[float, float]] = None) -> AgentResult:
     """What to say next for a draft. CODE decides: origin = destination? / ask (<= 2 things) / read back / ready."""
     from voice import draft as D, pending as P
     if d.origin_candidate:
@@ -977,6 +1042,12 @@ def draft_next(redis_conn, user_id: str, conversation_id: str, d, lang: str, pre
         name = (d.origin_city or {}).get("name", "")
         return AgentResult(f"{prefix} {D.ORIGIN_SAME[lang].format(name=name)}".strip(), action="trip_draft",
                            step="confirm_origin", missing_count=len(d.missing_fields()))
+    if d.origin_reask and d.origin_city is None and not d.origin_skipped:
+        return _ask_origin_again(redis_conn, user_id, conversation_id, d, lang, prefix)
+    if origin_location is not None and d.may_suggest_origin():
+        offer = _offer_current_city(redis_conn, user_id, conversation_id, d, lang, prefix, origin_location)
+        if offer is not None:
+            return offer
     step = d.next_step()
     missing = d.missing_fields()
     if step == "ask":
@@ -1012,7 +1083,8 @@ def draft_next(redis_conn, user_id: str, conversation_id: str, d, lang: str, pre
                        pending_confirmation={"id": pc["id"], "summary": pc["summary"]})
 
 
-def update_draft(redis_conn, user_id: str, conversation_id: str, args: Dict[str, Any], lang: str) -> AgentResult:
+def update_draft(redis_conn, user_id: str, conversation_id: str, args: Dict[str, Any], lang: str,
+                 origin_location: Optional[Tuple[float, float]] = None) -> AgentResult:
     from voice import draft as D, pending as P
     d = D.load(redis_conn, user_id, conversation_id)
     prefix = ""
@@ -1030,6 +1102,8 @@ def update_draft(redis_conn, user_id: str, conversation_id: str, args: Dict[str,
     skip_hint, d.skip_hint = d.skip_hint, False
     was_skipped = d.origin_skipped
     res = D.apply_update(d, {k: v for k, v in args.items() if k != "start_new"}, lang, _draft_today())
+    if args.get("origin_city") or skip_hint:      # an origin was mentioned: the device's city is never offered
+        d.origin_suggest_tried, d.origin_reask = True, False
     origin_note, origin_retry, cleared = "", "", False
     if res.date_rolled_forward or res.date_fields_missing:   # flags only, never the words or the date
         print(f"[TRIP DRAFT] event=dates date_rolled_forward={'true' if res.date_rolled_forward else 'false'} "
@@ -1105,7 +1179,7 @@ def update_draft(redis_conn, user_id: str, conversation_id: str, args: Dict[str,
         length = DAYS_LENGTH[tkey(lang)].format(n=res.draft.days) if res.draft.days else ""
         prefix = f"{name}{length}."
     prefix = f"{prefix} {origin_note} {area_note}".strip()
-    return draft_next(redis_conn, user_id, conversation_id, res.draft, lang, prefix)
+    return draft_next(redis_conn, user_id, conversation_id, res.draft, lang, prefix, origin_location)
 
 
 DAYS_LENGTH = {"hi": ", {n} din", "en": ", {n} days", "bn": ", {n} দিন"}   # "Goa, 3 din." after a new destination
@@ -1175,7 +1249,8 @@ def _plan_offer(d, said: Any):
     return card
 
 
-def answer_plan_offer(redis_conn, user_id: str, conversation_id: str, d, said: Optional[str], lang: str) -> Optional[AgentResult]:
+def answer_plan_offer(redis_conn, user_id: str, conversation_id: str, d, said: Optional[str], lang: str,
+                      origin_location: Optional[Tuple[float, float]] = None) -> Optional[AgentResult]:
     """The answer to \"... ka ek checked plan hai. Isse shuru karein?\". Only a yes accepts. \"nahi\" declines and
     continues; anything else declines and returns None so the turn is handled as usual."""
     import pilgrimage
@@ -1187,7 +1262,7 @@ def answer_plan_offer(redis_conn, user_id: str, conversation_id: str, d, said: O
         d.plan_offer, d.plan_card_id = "declined", None
         D.save(redis_conn, user_id, conversation_id, d)
         if said == "no":
-            return draft_next(redis_conn, user_id, conversation_id, d, lang, PLAN_DECLINED[lang])
+            return draft_next(redis_conn, user_id, conversation_id, d, lang, PLAN_DECLINED[lang], origin_location)
         return None
     d.plan_offer, d.plan_card_id = "accepted", card.id
     print(f"[PILGRIMAGE] accepted card={card.id} draft={conversation_id}", flush=True)
@@ -1198,7 +1273,7 @@ def answer_plan_offer(redis_conn, user_id: str, conversation_id: str, d, said: O
             d.dates_confirmed = False
         else:
             d.days = card.default_days
-    return draft_next(redis_conn, user_id, conversation_id, d, lang, PLAN_ACCEPTED[lang])
+    return draft_next(redis_conn, user_id, conversation_id, d, lang, PLAN_ACCEPTED[lang], origin_location)
 
 
 # A pending item was found and used ("smart_failed": it ran and the service failed; nothing changed).
@@ -1349,7 +1424,8 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
             user_id: Optional[str] = None, trip: Optional[TripInfo] = None,
             conversation_id: Optional[str] = None, redis_conn=None, trip_ctx=None,
             screen_place: Optional[Dict[str, Any]] = None,
-            location: Optional[Tuple[float, float]] = None, fast: bool = False) -> AgentResult:
+            location: Optional[Tuple[float, float]] = None, fast: bool = False,
+            origin_location: Optional[Tuple[float, float]] = None) -> AgentResult:
     """Check the model's choice and run the tool. user_id comes from the session, never from the model;
     location from the app (the user's own position, this turn only), never from the model.
     fast: the LiveKit path only (answer_question's fast path); False = exactly as before."""
@@ -1387,7 +1463,7 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
             return _failed("no_user", {"stage": "tool", "tool": name, "detail": f"missing {'/'.join(missing)}"})
         if name == "cancel_trip_draft":
             return cancel_trip(redis_conn, user_id, conversation_id, lang)
-        return update_draft(redis_conn, user_id, conversation_id, args, lang)
+        return update_draft(redis_conn, user_id, conversation_id, args, lang, origin_location)
 
     if name in {t["function"]["name"] for t in ACTION_TOOLS}:
         if not user_id or not conversation_id or redis_conn is None:
@@ -1677,7 +1753,8 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
               screen: Optional[str], trip: Optional[TripInfo], redis_conn=None,
               screen_place: Optional[Dict[str, Any]] = None,
               location: Optional[Tuple[float, float]] = None, language: Optional[str] = None,
-              fast: bool = False, trip_ctx_future=None) -> AgentResult:
+              fast: bool = False, trip_ctx_future=None,
+              origin_location: Optional[Tuple[float, float]] = None) -> AgentResult:
     """Blocking (HTTP): call from a threadpool. Never raises.
     language: the user's voice language (voice/languages.py). None / "auto" = as before (templates from the user's
     words, the model replies in the language spoken); a code = that language's templates and reply rule.
@@ -1706,6 +1783,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
     marks: Dict[str, float] = {"state": time.perf_counter()}   # step times for the logs only
     answer_to_pending = said if pending else None
     result: Optional[AgentResult] = None
+    origin_offer_open = False      # the offered city got neither yes nor no this turn
     trip_confirm_step = ((pending_conf is not None and pending_conf.get("tool") == "create_trip")
                          or (draft_state is not None and draft_state.awaiting == "date"))
     if said is None and trip_confirm_step:
@@ -1725,7 +1803,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
           and not (said == "no" and _starts_cancel(transcript))):
         # A checked plan was offered: only a yes accepts; anything else declines (and is handled as usual).
         result = answer_plan_offer(redis_conn, user_id, conversation_id, draft_state,
-                                   "yes" if plan_offer_yes(transcript) else said, lang)
+                                   "yes" if plan_offer_yes(transcript) else said, lang, origin_location)
         if result is None:
             draft_state = D.load(redis_conn, user_id, conversation_id)
     elif draft_state is not None and draft_state.awaiting == "date" and said == "yes":
@@ -1741,6 +1819,13 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
                              missing_count=len(draft_state.missing_fields()))
     elif draft_state is not None and said == "no" and _starts_cancel(transcript):
         result = cancel_trip(redis_conn, user_id, conversation_id, lang)
+    elif draft_state is not None and draft_state.awaiting == "origin_suggest":
+        from voice.confirm_words import is_positive_confirmation
+        result = answer_origin_suggest(redis_conn, user_id, conversation_id, draft_state,
+                                       "yes" if is_positive_confirmation(transcript) else said, lang, transcript)
+        if result is None:
+            origin_offer_open = True
+            draft_state = D.load(redis_conn, user_id, conversation_id)
     elif draft_state is not None and (skip_kind := origin_skip_kind(
             transcript, draft_state.origin_pending or draft_state.awaiting == "origin_check")) == "short":
         result = skip_origin(redis_conn, user_id, conversation_id, draft_state, lang)   # no model call
@@ -1816,7 +1901,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
             result = _decide(answer["tool_calls"], answer["content"], lang, has_trip=trip is not None,
                              user_id=user_id, trip=trip, conversation_id=conversation_id, redis_conn=redis_conn,
                              trip_ctx=trip_ctx, screen_place=screen_place, location=location,
-                             **({"fast": True} if fast else {}))
+                             origin_location=origin_location, **({"fast": True} if fast else {}))
             if pending_conf and result.pending_confirmation is None and not result.action.startswith("trip_"):
                 P.clear(redis_conn, user_id, conversation_id)   # a new topic cancels the pending confirmation
             if skip_kind == "long":
@@ -1834,6 +1919,11 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
             # Unexpected (a bug, or a tool/lookup failing): the full traceback goes to the server log only.
             logger.exception("[VOICE AGENT] turn crashed in the agent")
             result = _failed(type(err).__name__, crash_error_info(err, tool_name))
+    if origin_offer_open and result.action in ("reply", "unclear"):
+        # The answer to the offered city was nothing we could use: ask for the city.
+        after = D.load(redis_conn, user_id, conversation_id)
+        if after is not None and after.origin_reask:
+            result = _ask_origin_again(redis_conn, user_id, conversation_id, after, lang)
     if forced == "en":    # the Hinglish-only lines, in English for a user who chose English
         result.reply_text = {FALLBACK_REPLY: FALLBACK_REPLY_EN, UNCLEAR_REPLY["en"]: UNCLEAR_REPLY_EN}.get(
             result.reply_text, result.reply_text)
@@ -1849,7 +1939,9 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
     if result.pending_actions:
         save_pending(redis_conn, user_id, conversation_id, result.pending_actions)
     # booking answers (names, phone) stay out of the memory; so do acks and the trip confirm (memory just cleared)
-    if result.action not in ("error", "booking", "ack", "trip_confirm", "edit_unsupported"):
+    # (nor the offered city: it isn't kept anywhere beyond the draft until the user says yes)
+    if result.action not in ("error", "booking", "ack", "trip_confirm", "edit_unsupported") \
+            and result.step != "suggest_origin":
         save_turn(redis_conn, user_id, conversation_id, transcript, result.reply_text)
     _record_steps(result, started, marks, prep_done, llm_done, ended, time.perf_counter())
     logger.info("[VOICE AGENT] action=%s%s%s llm_ms=%s prep_ms=%s tool_ms=%s%s%s%s", result.action,

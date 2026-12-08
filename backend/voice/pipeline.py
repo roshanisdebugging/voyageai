@@ -46,6 +46,7 @@ class TurnContext:
     screen: Optional[str] = None
     trip: Optional[TripInfo] = None  # the open trip, already ownership-checked (title + dates only)
     location: Optional[Tuple[float, float]] = None  # the user's position from the app (this turn only; never logged)
+    origin_location: Optional[Tuple[float, float]] = None  # the same position, only when read in the last 10 minutes
     screen_place: Optional[dict] = None  # step 5: {place_id, name, address} of the place page on screen (checked shape)
     truncated: bool = False          # cut at 30 s
     turn_number: int = 0             # n-th recording on this connection (error log)
@@ -142,6 +143,8 @@ def decide_reply(ctx: TurnContext, result: TurnResult) -> None:
         return
     try:
         extra = {"language": choice} if forced else {}     # auto: run_agent is called exactly as before
+        if getattr(ctx, "origin_location", None):          # a fresh position: its city may be offered as the origin
+            extra["origin_location"] = ctx.origin_location
         if getattr(ctx, "fast", False):                    # LiveKit only; /ws/voice: no new arguments
             extra.update(fast=True, trip_ctx_future=getattr(ctx, "trip_ctx_future", None))
         agent = run_agent(text, result.language, user_id=ctx.user_id,

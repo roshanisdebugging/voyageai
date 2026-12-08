@@ -421,6 +421,7 @@ TABLES = {
     "voice.draft:ORIGIN_CHECK": "{name}-ல இருந்து தொடங்கறீங்களா? சரியா?",
     "voice.draft:ORIGIN_GIVE_UP": "{name}-ம் கிடைக்கல, அதனால தொடங்கற ஊர் இல்லாம பண்றேன்.",
     "voice.draft:ORIGIN_RETRY": "{name} கிடைக்கல. திரும்ப சொல்லுங்க, இல்லன்னா ஸ்கிப் சொல்லுங்க?",
+    "voice.draft:ORIGIN_SUGGEST": "நீங்க இப்போ {city}-ல இருக்கீங்க. {city}-ல இருந்து {destination}-க்கு போறீங்களா?",
     "voice.draft:ORIGIN_SAME": "{name}-ல இருந்து {name}-க்கு போறீங்களா? சரியா?",
     "voice.draft:OWN_PURPOSE": "உங்க {text}-க்காக",
     "voice.draft:PROBLEMS": {

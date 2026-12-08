@@ -186,10 +186,11 @@ class VoiceSocket {
    * screenPlace (step 5): the place page on screen, so "yeh jagah save karo" knows it (server checks the shape).
    */
   start(conversationId: string, screen: string, tripId: string | null = null,
-    location: { lat: number; lng: number; accuracy_m: number } | null = null,
+    location: { lat: number; lng: number; accuracy_m: number; updatedAt?: number } | null = null,
     screenPlace: { place_id: string; name: string; address?: string } | null = null): boolean {
     const loc = location && Number.isFinite(location.lat) && Number.isFinite(location.lng) && Number.isFinite(location.accuracy_m)
-      ? { lat: Math.round(location.lat * 1e5) / 1e5, lng: Math.round(location.lng * 1e5) / 1e5, accuracy_m: Math.round(location.accuracy_m) }
+      ? { lat: Math.round(location.lat * 1e5) / 1e5, lng: Math.round(location.lng * 1e5) / 1e5, accuracy_m: Math.round(location.accuracy_m),
+          at: location.updatedAt } // when the device read it: only a recent one is offered as the starting city
       : undefined;
     // language: the user's voice language (voiceLanguage.ts), read at every turn so a change applies to the next one.
     return this.sendJson({ type: 'start', conversation_id: conversationId, screen, trip_id: tripId, location: loc,

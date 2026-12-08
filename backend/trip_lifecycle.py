@@ -367,6 +367,9 @@ def create_trip_for_user(
         raise TripValidationError(str(err))
 
     origin = _parse_origin(trip_data.get("origin"))
+    from budget_guard import is_local_trip
+    if is_local_trip(origin, destination):
+        origin = None      # a local trip: stored and planned like one with no starting city (no intercity transport)
     purpose_type, purpose_text, base_area = _parse_purpose(trip_data, destination)
     origin_city = get_or_create_city(db, origin) if origin else None
 

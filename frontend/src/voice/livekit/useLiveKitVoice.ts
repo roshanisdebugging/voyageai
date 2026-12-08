@@ -14,7 +14,7 @@ import { LIVE_IDLE_STATE, liveKitVoice, loadLiveKit, type LiveState } from './li
 export interface LiveInputs {
   pathname: string;
   tripId: string | null;
-  location: { lat: number; lng: number; accuracy_m: number } | null;
+  location: { lat: number; lng: number; accuracy_m: number; updatedAt?: number } | null;
 }
 
 const noSubscribe = () => () => {};
@@ -75,7 +75,7 @@ export function useLiveKitVoice(enabled: boolean, inputs: LiveInputs): LiveState
 
   // A change during a session goes to the agent at once (unchanged context is not re-sent).
   const loc = roundLocation(inputs.location);
-  const locKey = loc ? `${loc.lat},${loc.lng},${loc.accuracy_m}` : '';
+  const locKey = loc ? `${loc.lat},${loc.lng},${loc.accuracy_m},${loc.at ?? ''}` : '';
   useEffect(() => {
     if (enabled) liveKitVoice.pushContext();
   }, [enabled, inputs.pathname, inputs.tripId, locKey, granted]);

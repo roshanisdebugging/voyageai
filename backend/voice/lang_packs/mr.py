@@ -112,6 +112,7 @@ d.origin_check = {name} मधून निघताय का?
 d.origin_give_up = {name} पण सापडलं नाही, म्हणून निघायचं शहर न घेता करतो.
 d.origin_retry = {name} सापडलं नाही. पुन्हा सांगा, किंवा स्किप म्हणा?
 d.origin_same = {name} मधून {name} लाच जाताय का?
+d.origin_suggest = तुम्ही आत्ता {city} मध्ये आहात. {city} मधून {destination} ला जायचं आहे का?
 d.own_purpose = तुमच्या {text} साठी
 d.readback = {start} ते {end}, {nights}{why}. बरोबर?
 d.readback_from = {frm} हून {to} ला, {start} ते {end}, {nights}, {who}{why}. बरोबर?

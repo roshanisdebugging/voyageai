@@ -81,6 +81,12 @@ class TripDraftState:
                                                    # "<name> se? Sahi hai?" (asked once) before it becomes the origin
     origin_checked: bool = False                   # that check was asked once already: never a second time
     skip_hint: bool = False                        # this turn's words said "don't know where from" (set by code)
+    # The device's city offered as the origin ("Aap abhi X mein hain..."): held only until the answer, never the
+    # coordinates. Only a yes makes it the origin.
+    origin_suggestion: Optional[Dict[str, Any]] = None
+    origin_suggest_tried: bool = False             # looked up once, or an origin was mentioned: never offer (again)
+    origin_reask: bool = False                     # the offer got something else: ask "Kahan se jaana hai?" next
+    origin_local_for: Optional[str] = None         # the destination id the device is already in: a local trip
     # The optional purpose ("Kis kaam se ja rahe hain?") and, for business / event / other, the base area
     # ("Kis area mein zyada rehna ya kaam hai?"). Same discipline as the origin: asked once, after it, in a free slot.
     purpose_type: Optional[str] = None             # trip_purpose.PURPOSE_TYPES, set ONLY by code from the words
@@ -99,7 +105,11 @@ class TripDraftState:
 
     def wants_origin(self) -> bool:
         """Ask for the starting city? Only once, and never after a skip."""
-        return self.origin_city is None and not self.origin_skipped and self.origin_asked == 0
+        return self.origin_city is None and not self.origin_skipped and self.origin_asked == 0 and not self.is_local()
+
+    def is_local(self) -> bool:
+        """The device is in this destination: no starting city to ask for (until the destination changes)."""
+        return self.origin_local_for is not None and self.origin_local_for == (self.destination or {}).get("id")
 
     def wants_purpose(self) -> bool:
         """Ask why? Once, after the origin question, never after a skip, never for a checked plan (a pilgrimage)."""
@@ -114,6 +124,10 @@ class TripDraftState:
 
     def origin_is_destination(self) -> bool:
         return (not self.origin_same_ok) and same_place(self.origin_city, self.destination)
+
+    def may_suggest_origin(self) -> bool:
+        """Offer the device's city? Only before any origin was set, said, asked for or skipped."""
+        return bool(self.destination) and not self.is_local() and self.origin_city is None and self.origin_candidate is None             and not (self.origin_skipped or self.origin_asked or self.origin_failed or self.origin_suggest_tried)
 
     def next_step(self) -> str:
         if self.missing_fields() or self.wants_origin() or self.wants_purpose() or self.wants_area():
@@ -332,6 +346,15 @@ def same_place(a: Optional[Dict[str, Any]], b: Optional[Dict[str, Any]]) -> bool
     return bool(names(a) & names(b))
 
 
+def place_ref(hit: Dict[str, Any], name: str) -> Dict[str, Any]:
+    """A place search hit -> the DestinationReference the draft keeps (destination, starting city)."""
+    from voice.tools.lookups import city_state
+    city, state = city_state(hit)
+    return {"id": hit.get("place_id") or hit.get("id"), "name": hit.get("name") or name, "city": city or hit.get("name"),
+            "region": state, "country": "India", "latitude": float(hit["latitude"]), "longitude": float(hit["longitude"]),
+            "displayName": hit.get("displayName") or hit.get("name") or name}
+
+
 @dataclass
 class UpdateResult:
     draft: TripDraftState
@@ -450,12 +473,7 @@ def apply_update(draft: TripDraftState, args: Dict[str, Any], lang: str, today: 
         hit = find_place_fn(name)
         if not hit:
             return None, PROBLEMS["place_not_found"][k].format(name=name)
-        from voice.tools.lookups import city_state
-        city, state = city_state(hit)
-        ref = {"id": hit.get("place_id") or hit.get("id"), "name": hit.get("name") or name, "city": city or hit.get("name"),
-               "region": state, "country": "India", "latitude": float(hit["latitude"]), "longitude": float(hit["longitude"]),
-               "displayName": hit.get("displayName") or hit.get("name") or name}
-        return ref, None
+        return place_ref(hit, name), None
 
     if args.get("destination"):
         ref, err = place(args["destination"])
@@ -650,6 +668,9 @@ ORIGIN_RETRY = {"hi": "{name} nahi mila, phir se bolenge ya skip karein?",
                 "en": "I couldn't find {name}. Say it again, or say skip?", "bn": "{name} খুঁজে পেলাম না। আবার বলবেন, নাকি স্কিপ করবেন?"}
 ORIGIN_GIVE_UP = {"hi": "{name} bhi nahi mila, starting city ke bina aage badhte hain.",
                   "en": "I couldn't find {name} either, so we'll go on without a starting city.", "bn": "{name}-ও খুঁজে পেলাম না, কোথা থেকে যাচ্ছেন সেটা ছাড়াই এগোচ্ছি।"}
+ORIGIN_SUGGEST = {"hi": "Aap abhi {city} mein hain. {city} se {destination} jaana hai?",
+                  "en": "You're in {city} right now. Are you going from {city} to {destination}?",
+                  "bn": "আপনি এখন {city}-এ আছেন। {city} থেকে {destination} যাবেন?"}
 ORIGIN_CHECK = {"hi": "{name} se? Sahi hai?", "en": "Starting from {name}? Is that right?", "bn": "{name} থেকে যাচ্ছেন? ঠিক আছে?"}
 ORIGIN_SAME = {"hi": "{name} se {name} hi jaana hai? Sahi hai?", "en": "Starting from {name} and going to {name}? Is that right?", "bn": "{name} থেকে {name}-এই যাচ্ছেন? ঠিক আছে?"}
 

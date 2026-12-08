@@ -36,6 +36,7 @@ TABLE_KEYS = {
         "TYPE_HINT", "TYPE_ONLY", "UNCLEAR")},
     **{f"d.{k.lower()}": f"voice.draft:{k}" for k in
        ("AREA_GIVE_UP", "AREA_RETRY", "NEAR_AREA", "ORIGIN_CHECK", "ORIGIN_GIVE_UP", "ORIGIN_RETRY", "ORIGIN_SAME",
+        "ORIGIN_SUGGEST",
         "OWN_PURPOSE", "READBACK", "READBACK_FROM", "SUMMARY")},
     "pg.no_trip": "voice.pages:NO_TRIP_REPLY", "pg.which": "voice.pages:WHICH_PAGE_REPLY",
     "empty": "voice.pipeline:EMPTY_BY_LANG", "act.ask_which": "voice.tools.actions:ASK_WHICH",

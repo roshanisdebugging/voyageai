@@ -110,6 +110,7 @@ d.origin_check = {name} ରୁ ବାହାରୁଛନ୍ତି?
 d.origin_give_up = {name} ବି ମିଳିଲା ନାହିଁ, ତେଣୁ ବାହାରିବା ସହର ଛାଡି କରୁଛୁ।
 d.origin_retry = {name} ମିଳିଲା ନାହିଁ। ପୁଣି କୁହନ୍ତୁ, ନା ସ୍କିପ କହିବେ?
 d.origin_same = {name} ରୁ {name} କୁ ହିଁ ଯିବେ?
+d.origin_suggest = ଆପଣ ଏବେ {city} ରେ ଅଛନ୍ତି। {city} ରୁ {destination} ଯିବେ?
 d.own_purpose = ଆପଣଙ୍କ {text} ପାଇଁ
 d.readback = {start} ରୁ {end}, {nights}{why}। ଠିକ ଅଛି?
 d.readback_from = {frm} ରୁ {to}, {start} ରୁ {end}, {nights}, {who}{why}। ଠିକ ଅଛି?

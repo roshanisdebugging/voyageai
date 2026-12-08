@@ -8,6 +8,7 @@ import { PreferenceOption } from '../../../components/preferences/PreferenceOpti
 import { PreferenceProgress } from '../../../components/preferences/PreferenceProgress';
 import { PreferenceFooter } from '../../../components/preferences/PreferenceFooter';
 import { PlaceSearchField } from '../components/PlaceSearchField';
+import { CurrentLocationChip } from '../components/CurrentLocationChip';
 import { cleanOriginName, ORIGIN_MAX_CHARS } from '../originName';
 import { PURPOSE_OPTIONS, PURPOSE_TEXT_MAX, purposeReviewRow, purposeTextProblem, showsBaseArea, type PurposeType } from '../tripPurpose';
 import { applyDraftToState, buildCreateTripPayload, type WizardState } from '../wizardState';
@@ -612,6 +613,7 @@ export const TripCreationWizard: React.FC = () => {
                 onChange={setOrigin}
                 optional
               />
+              {!origin && <CurrentLocationChip onPick={setOrigin} />}
               <p className="text-[11px] text-(--itinerary-muted) -mt-3">
                 Add your starting city and we'll suggest trains, flights or buses that fit your budget.
               </p>
@@ -720,6 +722,7 @@ export const TripCreationWizard: React.FC = () => {
                         onChange={setOrigin}
                         optional
                       />
+                      {!origin && <CurrentLocationChip onPick={setOrigin} />}
                     </div>
                   ),
                 },

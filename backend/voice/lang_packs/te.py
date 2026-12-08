@@ -110,6 +110,7 @@ d.origin_check = {name} నుంచి బయలుదేరుతున్న�
 d.origin_give_up = {name} కూడా దొరకలేదు, కాబట్టి స్టార్టింగ్ సిటీ లేకుండానే చేస్తాను.
 d.origin_retry = {name} దొరకలేదు. మళ్ళీ చెప్పండి, లేదా స్కిప్ అనండి?
 d.origin_same = {name} నుంచి {name}కే వెళ్తున్నారా?
+d.origin_suggest = మీరు ఇప్పుడు {city}లో ఉన్నారు. {city} నుంచి {destination}కి వెళ్ళాలా?
 d.own_purpose = మీ {text} కోసం
 d.readback = {start} నుంచి {end} వరకు, {nights}{why}. సరేనా?
 d.readback_from = {frm} నుంచి {to}కి, {start} నుంచి {end} వరకు, {nights}, {who}{why}. సరేనా?

@@ -110,6 +110,7 @@ d.origin_check = {name}-ൽ നിന്നാണോ തുടങ്ങുന്
 d.origin_give_up = {name}-ഉം കിട്ടിയില്ല, അതുകൊണ്ട് തുടങ്ങുന്ന സ്ഥലം ഇല്ലാതെ ചെയ്യാം.
 d.origin_retry = {name} കിട്ടിയില്ല. ഒന്നുകൂടി പറയൂ, അല്ലെങ്കിൽ സ്കിപ്പ് പറയണോ?
 d.origin_same = {name}-ൽ നിന്ന് {name}-ലേക്ക് തന്നെയാണോ പോകുന്നത്?
+d.origin_suggest = നിങ്ങൾ ഇപ്പോൾ {city}-ൽ ആണ്. {city}-ൽ നിന്ന് {destination}-ലേക്കാണോ പോകുന്നത്?
 d.own_purpose = നിങ്ങളുടെ {text}-നു വേണ്ടി
 d.readback = {start} മുതൽ {end} വരെ, {nights}{why}. ശരിയാണോ?
 d.readback_from = {frm}-ൽ നിന്ന് {to}-ലേക്ക്, {start} മുതൽ {end} വരെ, {nights}, {who}{why}. ശരിയാണോ?

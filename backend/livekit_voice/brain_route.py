@@ -37,7 +37,8 @@ from voice import lang_packs, languages as voice_languages
 from livekit_voice import beta_gate, roman_bn
 from voice import messages as m
 from voice import pipeline
-from voice.ws import _check_rate_limits, _demo_voice_message, _parse_location, _resolve_trip, _screen_place
+from voice.ws import (_check_rate_limits, _demo_voice_message, _parse_location, _parse_origin_location,
+                      _resolve_trip, _screen_place)
 
 logger = logging.getLogger("voice")  # has a handler (mount_voice); app loggers' INFO lines don't show
 # Step 9: tracebacks on the "voice" logger keep their frames but never the exception's message (it can quote the
@@ -191,6 +192,7 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
         turn_id=pipeline.new_turn_id(), user_id=body.user_id, session_id=body.conversation_id,
         conversation_id=body.conversation_id, screen=screen, trip=trip,
         location=_parse_location(body.location),                  # India only, accuracy <= 1 km, else None
+        origin_location=_parse_origin_location(body.location),    # also read in the last 10 minutes
         screen_place=_screen_place(body.screen_place, screen),     # only on /details/<that place_id>
         language=voice_languages.normalize_choice(body.voice_language),
         fast=fast, trip_ctx_future=prefetch[1] if prefetch is not None else None,

@@ -55,10 +55,21 @@ def travel_km(origin: Any, dest: Any) -> float:
     return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(h))) * ROAD_FACTOR
 
 
+LOCAL_TRIP_MAX_KM = 150      # same-named places farther apart than this are different towns
+
+
+def is_local_trip(origin: Any, dest: Any) -> bool:
+    """The starting city IS the destination ("Goa se Goa"): no journey there, so no transport and no travel money."""
+    if not isinstance(origin, dict) or not isinstance(dest, dict):
+        return False
+    from voice.draft import same_place     # lazy: voice.draft imports trip_lifecycle
+    return same_place(origin, dest) and travel_km(origin, dest) <= LOCAL_TRIP_MAX_KM
+
+
 def cheapest_round_trip(origin: Any, dest: Any, heads: int) -> int:
-    """The cheapest likely fare there and back for the whole group (0 with no starting city)."""
+    """The cheapest likely fare there and back for the whole group (0 with no starting city, or a local trip)."""
     km = travel_km(origin, dest)
-    if km <= 0:
+    if km <= 0 or is_local_trip(origin, dest):
         return 0
     return int(round(max(CHEAP_FARE_MIN, CHEAP_FARE_PER_KM * km) * max(1, heads) * 2))
 

@@ -528,6 +528,8 @@ def parse_page_message(data: bytes) -> Optional[Dict]:
         location = None
         if isinstance(loc, dict) and all(_number(loc.get(k)) is not None for k in ("lat", "lng", "accuracy_m")):
             location = {k: _number(loc[k]) for k in ("lat", "lng", "accuracy_m")}
+            if _number(loc.get("at")) is not None:      # when the device read it (the backend checks the age)
+                location["at"] = _number(loc["at"])
         place = msg.get("screen_place")
         screen_place = None
         if isinstance(place, dict) and _short_str(place.get("place_id"), 300) and _short_str(place.get("name"), 120):

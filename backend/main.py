@@ -1858,6 +1858,18 @@ def search_user_location(query: str = ""):
 
 # ── PLACES & GEOCODING ENDPOINTS ──
 
+@app.post("/api/location/origin-city", dependencies=[Depends(places_limiter)])
+def current_origin_city(payload: dict, current_user: AuthUser = Depends(get_current_user)):
+    """The city of the device's position, as a starting-city reference (the wizard's "Use current location" chip).
+    Body {lat, lng} (not in the URL, so it isn't in access logs). -> {city: DestinationReference | null}. Not stored."""
+    from voice import origin_suggest
+    try:
+        lat, lng = float(payload.get("lat")), float(payload.get("lng"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="lat and lng are required.")
+    return {"city": origin_suggest.current_city((lat, lng))}
+
+
 @app.get("/api/location/reverse", dependencies=[Depends(places_limiter)])
 async def location_reverse(lat: float, lng: float):
     """Reverse geocode coordinates using Google Geocoding proxy with Redis caching."""

@@ -103,6 +103,23 @@ def _parse_location(raw: Any) -> Optional[Tuple[float, float]]:
     return (round(lat, 5), round(lng, 5)) if in_india(lat, lng) else None
 
 
+ORIGIN_LOCATION_MAX_AGE_S = 10 * 60
+_CLOCK_SKEW_S = 2 * 60
+
+
+def _parse_origin_location(raw: Any) -> Optional[Tuple[float, float]]:
+    """_parse_location, but only for a reading taken in the last 10 minutes ({..., at: epoch ms}): the only one whose
+    city may be offered as the starting city. No "at" = unknown age = not used."""
+    position = _parse_location(raw)
+    if position is None:
+        return None
+    try:
+        age_s = time.time() - float(raw.get("at")) / 1000
+    except (TypeError, ValueError):
+        return None
+    return position if -_CLOCK_SKEW_S <= age_s <= ORIGIN_LOCATION_MAX_AGE_S else None
+
+
 def _resolve_trip(trip_id: Optional[str], user_id: str) -> Optional[pipeline.TripInfo]:
     """The open trip for the agent, only if it is the user's own. Title, dates and its (checked) ID."""
     if not trip_id:
@@ -265,6 +282,7 @@ async def _handle_text(ws: WebSocket, conn: _Conn, raw: str) -> bool:
             screen=screen,
             trip=trip,
             location=_parse_location(msg.get("location")),
+            origin_location=_parse_origin_location(msg.get("location")),
             screen_place=_screen_place(msg.get("screen_place"), screen),
             # the user's voice language (voice/languages.py); unknown / missing -> "auto" (as before)
             language=voice_languages.normalize_choice(msg.get("language")),

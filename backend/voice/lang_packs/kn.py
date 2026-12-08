@@ -110,6 +110,7 @@ d.origin_check = {name}ನಿಂದ ಹೊರಡ್ತಿದೀರಾ?
 d.origin_give_up = {name} ಕೂಡ ಸಿಗಲಿಲ್ಲ, ಹಾಗಾಗಿ ಹೊರಡೋ ಊರು ಇಲ್ಲದೇ ಮಾಡ್ತೀನಿ.
 d.origin_retry = {name} ಸಿಗಲಿಲ್ಲ. ಮತ್ತೆ ಹೇಳಿ, ಇಲ್ಲಾ ಸ್ಕಿಪ್ ಅನ್ನಿ?
 d.origin_same = {name}ನಿಂದ {name}ಗೇ ಹೋಗ್ತಿದೀರಾ?
+d.origin_suggest = ನೀವು ಈಗ {city}ನಲ್ಲಿದ್ದೀರಿ. {city}ನಿಂದ {destination}ಗೆ ಹೋಗಬೇಕಾ?
 d.own_purpose = ನಿಮ್ಮ {text}ಗಾಗಿ
 d.readback = {start} ರಿಂದ {end} ವರೆಗೆ, {nights}{why}. ಸರಿನಾ?
 d.readback_from = {frm}ನಿಂದ {to}ಗೆ, {start} ರಿಂದ {end} ವರೆಗೆ, {nights}, {who}{why}. ಸರಿನಾ?
