@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { useTrip } from '../../features/trip/TripContext';
 import type { NavTab } from '../../types';
 import { useVoiceAnchor } from '../../voice/useVoiceAnchor';
-import { Home, Calendar, CalendarDays, Compass, MapPin, MessagesSquare, Settings, MessageCircle, PanelLeftOpen, CircleArrowUp } from 'lucide-react';
+import { Home, Calendar, CalendarDays, Compass, MapPin, MessagesSquare, Settings, CircleQuestionMark, PanelLeftOpen, CircleArrowUp } from 'lucide-react';
 
 type RailItem = { label: string; path: string; icon: React.ElementType; active: boolean; tab?: NavTab };
 
@@ -13,11 +13,13 @@ export const DesktopSidebar: React.FC<{
   /** Set while the assistant panel is collapsed: the voice orb then lives here. */
   orbSlotRef: ((el: HTMLDivElement | null) => void) | null;
   onShowAssistant: () => void;
-}> = ({ orbSlotRef, onShowAssistant }) => {
+  /** The Help button. Does nothing until a handler is connected. */
+  onHelpClick?: () => void;
+}> = ({ orbSlotRef, onShowAssistant, onHelpClick = () => {} }) => {
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
   // With the orb in the rail the mic's messages go to the header and the bottom corner, never over the page title.
   useVoiceAnchor(orbSlotRef ? anchor : null, 'rail');
-  const { setActiveTab, setTripView, setNavigationTarget, openAiAssistant } = useApp();
+  const { setActiveTab, setTripView, setNavigationTarget } = useApp();
   const { currentTrip } = useTrip();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -77,9 +79,9 @@ export const DesktopSidebar: React.FC<{
         {places.map(render)}
       </nav>
       </div>
-      <button type="button" onClick={() => openAiAssistant()} title="AI Concierge" aria-label="AI Concierge" className={railButton(false)}>
-        <MessageCircle className="size-5" aria-hidden="true" />
-        <span>Concierge</span>
+      <button type="button" onClick={onHelpClick} title="Help" aria-label="Help" className={railButton(false)}>
+        <CircleQuestionMark className="size-5" aria-hidden="true" />
+        <span>Help</span>
       </button>
     </aside>
   );
