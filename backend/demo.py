@@ -220,6 +220,21 @@ FEATURE_KEYS = {
 }
 
 
+def count(kind: str, user_id: str, add: int = 1) -> None:
+    """Count `add` for the demo account without checking (the check ran earlier: a trip is checked at submit and
+    counted when it becomes READY, PLAN.md T7). Anyone else, or Redis down: nothing."""
+    if not _is_demo_user(user_id) or not add:
+        return
+    try:
+        from redis_client import redis_conn
+        pipe = redis_conn.pipeline()
+        pipe.incrby(_key(kind, user_id), add)
+        pipe.expire(_key(kind, user_id), 2 * 86_400)
+        pipe.execute()
+    except Exception:
+        pass
+
+
 def feature_status() -> dict:
     """{feature: True/False} by whether any of its key variables is set. Names only; never a value."""
     return {f: any(os.getenv(k, "").strip() for k in keys) for f, keys in FEATURE_KEYS.items()}

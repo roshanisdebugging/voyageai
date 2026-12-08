@@ -668,38 +668,58 @@ TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
 # No photos, reviews, ratings or hours: just what a named lookup needs.
 TEXT_SEARCH_FIELDS = "places.id,places.displayName,places.formattedAddress,places.location,places.types"
 TEXT_SEARCH_RATING_FIELDS = ",places.rating,places.userRatingCount"   # category search only
+# Opening hours (open_places.py, trip planning only): the weekly periods; rating comes with it for ranking.
+TEXT_SEARCH_HOURS_FIELDS = ",places.regularOpeningHours.periods,places.businessStatus"
 TEXT_SEARCH_CACHE_VERSION = "v1"
 TEXT_SEARCH_PAGE = 6
+
+
+class GoogleUnreachable(Exception):
+    """A strict caller (open_places.py) asked to be told when Google could not be reached, instead of getting []."""
 
 
 async def text_search_places(query: str, counter: Optional[GoogleCallCounter] = None, *,
                              included_type: Optional[str] = None,
                              bias: Optional[Tuple[float, float, float]] = None,
-                             with_rating: bool = False) -> List[Dict[str, Any]]:
+                             with_rating: bool = False,
+                             with_hours: bool = False,
+                             page_size: int = TEXT_SEARCH_PAGE,
+                             strict: bool = False) -> List[Dict[str, Any]]:
     """
     ONE Places Text Search (New) call (regionCode IN): name, address, coordinates and types for up to 6 places.
     Cached 1 hour like autocomplete. Raises GoogleQuotaError on a quota/paused error; other failures return [].
     Category search (voice "X ke paas restaurant"): included_type (a Google place type, not strict), bias =
     (lat, lng, radius_m) as a locationBias circle, with_rating adds rating + userRatingCount. Still one call.
+    with_hours (trip planning, open_places.py): also rating and regularOpeningHours.periods ("periods" in each
+    result; None when Google lists no hours). page_size: up to 20. strict: no key / HTTP error / network error
+    raise GoogleUnreachable instead of returning [] (an empty answer and an unreachable Google are different).
     """
     clean_q = (query or "").strip()
     if len(clean_q) < 2:
         return []
+    with_rating = with_rating or with_hours
+    page_size = max(1, min(int(page_size or TEXT_SEARCH_PAGE), 20))
     extra = ""
-    if included_type or bias or with_rating:
+    if included_type or bias or with_rating or with_hours or page_size != TEXT_SEARCH_PAGE:
         b = f"{bias[0]:.3f},{bias[1]:.3f},{int(bias[2])}" if bias else "-"
         extra = f":{included_type or '-'}:{b}:{'r' if with_rating else '-'}"
+        if with_hours or page_size != TEXT_SEARCH_PAGE:
+            extra += f":{'h' if with_hours else '-'}:{page_size}"
     cache_key = f"places:textsearch:{TEXT_SEARCH_CACHE_VERSION}:{clean_q.lower()}{extra}"
     cached_val = await cache.get(cache_key)
     if cached_val is not None:
         return cached_val
     if not GOOGLE_MAPS_SERVER_KEY:
+        if strict:
+            raise GoogleUnreachable("no_key")
         return []
     if await is_paused("textsearch"):
         raise GoogleQuotaError("textsearch")
+    mask = TEXT_SEARCH_FIELDS + (TEXT_SEARCH_RATING_FIELDS if with_rating else "") + \
+        (TEXT_SEARCH_HOURS_FIELDS if with_hours else "")
     headers = {"Content-Type": "application/json", "X-Goog-Api-Key": GOOGLE_MAPS_SERVER_KEY,
-               "X-Goog-FieldMask": TEXT_SEARCH_FIELDS + (TEXT_SEARCH_RATING_FIELDS if with_rating else "")}
-    payload: Dict[str, Any] = {"textQuery": clean_q, "regionCode": "IN", "languageCode": "en", "pageSize": TEXT_SEARCH_PAGE}
+               "X-Goog-FieldMask": mask}
+    payload: Dict[str, Any] = {"textQuery": clean_q, "regionCode": "IN", "languageCode": "en", "pageSize": page_size}
     if included_type:
         payload["includedType"] = included_type          # a preference, not strictTypeFiltering
     if bias:
@@ -714,6 +734,8 @@ async def text_search_places(query: str, counter: Optional[GoogleCallCounter] = 
             raise GoogleQuotaError("textsearch")
         if res.status_code != 200:
             print(f"[GOOGLE TEXT SEARCH] HTTP {res.status_code}", flush=True)
+            if strict:
+                raise GoogleUnreachable(f"http_{res.status_code}")
             return []
         results: List[Dict[str, Any]] = []
         for p in (res.json() or {}).get("places") or []:
@@ -730,13 +752,17 @@ async def text_search_places(query: str, counter: Optional[GoogleCallCounter] = 
                 "types": [t for t in (p.get("types") or []) if isinstance(t, str)],
                 **({"rating": p["rating"], "user_rating_count": p.get("userRatingCount")}
                    if with_rating and isinstance(p.get("rating"), (int, float)) else {}),
+                **({"periods": (p.get("regularOpeningHours") or {}).get("periods"),
+                    "business_status": p.get("businessStatus")} if with_hours else {}),
             })
         await cache.set(cache_key, results, ttl_seconds=3600)
         return results
-    except GoogleQuotaError:
+    except (GoogleQuotaError, GoogleUnreachable):
         raise
     except Exception as e:
         print(f"[GOOGLE TEXT SEARCH EXCEPTION] {type(e).__name__}", flush=True)
+        if strict:
+            raise GoogleUnreachable(type(e).__name__)
         return []
 
 
@@ -829,3 +855,52 @@ async def get_place_details(place_id: str, full: bool = False,
         print(f"[GOOGLE PLACE DETAIL EXCEPTION] {type(e).__name__}", flush=True)
 
     return None
+
+
+PLACE_HOURS_FIELDS = "id,displayName,location,types,rating,regularOpeningHours.periods,businessStatus"
+
+
+async def get_place_hours(place_id: str, counter: Optional[GoogleCallCounter] = None) -> Optional[Dict[str, Any]]:
+    """
+    ONE Place Details (New) call for a place's weekly opening hours (open_places.py: checking a swap target that
+    is not in the trip's place pool). Not cached here: open_places keeps the result in its own 5-day place cache.
+    {place_id, name, latitude, longitude, types, rating, periods} (periods None = Google lists no hours), or None
+    when Google has no such place. Raises GoogleQuotaError on quota/paused, GoogleUnreachable when it can't be
+    reached (no key, HTTP error other than 404, network error).
+    """
+    if not is_valid_place_id(place_id):
+        return None
+    if not GOOGLE_MAPS_SERVER_KEY:
+        raise GoogleUnreachable("no_key")
+    if await is_paused("details"):
+        raise GoogleQuotaError("details")
+    headers = {"Content-Type": "application/json", "X-Goog-Api-Key": GOOGLE_MAPS_SERVER_KEY,
+               "X-Goog-FieldMask": PLACE_HOURS_FIELDS}
+    try:
+        _count(counter)
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            res = await client.get(f"https://places.googleapis.com/v1/places/{place_id}", headers=headers)
+    except Exception as e:
+        print(f"[GOOGLE PLACE HOURS EXCEPTION] {type(e).__name__}", flush=True)
+        raise GoogleUnreachable(type(e).__name__)
+    if is_quota_error(res):
+        await mark_paused("details", res)
+        raise GoogleQuotaError("details")
+    if res.status_code == 404:
+        return None
+    if res.status_code != 200:
+        print(f"[GOOGLE PLACE HOURS] HTTP {res.status_code}", flush=True)
+        raise GoogleUnreachable(f"http_{res.status_code}")
+    data = res.json() or {}
+    loc = data.get("location") or {}
+    if loc.get("latitude") is None or loc.get("longitude") is None:
+        return None
+    return {
+        "place_id": data.get("id") or place_id,
+        "name": (data.get("displayName") or {}).get("text") or "",
+        "latitude": loc["latitude"], "longitude": loc["longitude"],
+        "types": [t for t in (data.get("types") or []) if isinstance(t, str)],
+        "rating": data.get("rating") if isinstance(data.get("rating"), (int, float)) else None,
+        "periods": (data.get("regularOpeningHours") or {}).get("periods"),
+        "business_status": data.get("businessStatus"),
+    }

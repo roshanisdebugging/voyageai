@@ -229,7 +229,7 @@ with mock.patch.object(I, "get_cached_itinerary", lambda key: None), \
     check("event trip: the prompt sent to the model has the block and the words as data",
           "TRIP PURPOSE (" in PROMPTS[-1] and '<traveller_words>"hackathon ke liye"</traveller_words>' in PROMPTS[-1]
           and '"Electronic City" (latitude 12.845' in PROMPTS[-1])
-    check("event trip: cached under a purpose key", KEYS[-1].endswith(":purpose_event:area_ChIJec:pv3"), KEYS[-1])
+    check("event trip: cached under a purpose key", KEYS[-1].rsplit(":g", 1)[0].endswith(":purpose_event:area_ChIJec:pv3"), KEYS[-1])
     with database.SessionLocal() as db:
         legs = db.query(TripTransportModel).filter(TripTransportModel.trip_id == t_ev).all()
     check("event trip without a starting city: the arrival leg is saved", len(legs) == 1 and legs[0].transport_type == "CAB"
@@ -238,7 +238,7 @@ with mock.patch.object(I, "get_cached_itinerary", lambda key: None), \
     t_le = make_trip("leisure")
     status = I.process_async_itinerary_generation(t_le, database.SessionLocal)
     check("leisure trip: READY, no block in the prompt", status == "READY" and "TRIP PURPOSE" not in PROMPTS[-1])
-    check("leisure trip: the old key", KEYS[-1] == "itinerary:bengaluru:3d:luxury_nightlife:premium:from_noorigin", KEYS[-1])
+    check("leisure trip: the old key + the group / budget part", KEYS[-1].rsplit(":g", 1)[0] == "itinerary:bengaluru:3d:luxury_nightlife:premium:from_noorigin", KEYS[-1])
     with database.SessionLocal() as db:
         legs = db.query(TripTransportModel).filter(TripTransportModel.trip_id == t_le).count()
     check("leisure trip without a starting city: no transport saved (as before)", legs == 0)

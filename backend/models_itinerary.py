@@ -43,4 +43,7 @@ class ItineraryActivityModel(Base):
     # place_verify.py (AI itineraries): Google's place_id when found, and verified / not_found / far (NULL = not checked)
     place_id = Column(String, nullable=True)
     verify_status = Column(String, nullable=True)
+    # open_places.py (PLAN.md T6): "open" = checked against Google's weekly hours at its date and time when planned
+    # or swapped in. NULL = not checked (older trips, transit / generic / work-event lines). Never Google's hours.
+    hours_status = Column(String(16), nullable=True)
     booking_reference_id = Column(String, nullable=True)

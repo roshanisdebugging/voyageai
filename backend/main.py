@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException, Header, Depends, Response, Request, 
 from fastapi.responses import HTMLResponse
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from typing import Optional, List, Dict, Any, Union
+from typing import Optional, List, Dict, Any, Tuple, Union
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 import json
@@ -35,7 +35,6 @@ from task_queue import enqueue_itinerary_generation
 from itinerary_service import (
     process_async_itinerary_generation,
     optimize_day_flow_service,
-    optimize_budget_service,
     weather_replan_service,
     execute_refinement_actions_service
 )
@@ -60,6 +59,18 @@ except Exception as e:
 
 
 
+def raise_if_trip_failed(trip_id: Optional[str], user_id: str) -> None:
+    """A new trip whose generation failed was deleted (PLAN.md T7). For an hour its id answers 410 with the
+    reason, so a page that missed the WS event shows the same error instead of a plain "not found"."""
+    if not trip_id or trip_id == "active_trip":
+        return
+    import itinerary_service
+    for candidate in (trip_id, f"trip_{trip_id}"):
+        failed = itinerary_service.failed_marker(candidate, user_id)
+        if failed:
+            raise HTTPException(status_code=410, detail=failed["message"], headers={"X-Trip-Failure": failed["reason"]})
+
+
 def _trip_owner_id(trip_id: str) -> Optional[str]:
     with SessionLocal() as db:
         trip = db.query(TripModel).filter(TripModel.id == trip_id).first()
@@ -69,7 +80,8 @@ def _trip_owner_id(trip_id: str) -> Optional[str]:
 async def broadcast_trip_update_to_clients(trip_id: str, payload: dict):
     """Called for each Redis Pub/Sub trip event. Only the trip owner's sockets are notified."""
     try:
-        owner_id = await run_in_threadpool(_trip_owner_id, trip_id)
+        routed_owner = payload.pop("_ownerId", None)          # a deleted (failed) new trip: no row to look up
+        owner_id = await run_in_threadpool(_trip_owner_id, trip_id) or routed_owner
         if not owner_id:
             return
         await connection_registry.push_to_user(owner_id, payload.get("type", "ITINERARY_READY"), payload)
@@ -202,6 +214,21 @@ from billing import limits  # noqa: E402
 @app.exception_handler(PlaceOutsideTripArea)
 async def place_outside_trip_area_handler(request: Request, exc: PlaceOutsideTripArea):
     return JSONResponse(status_code=422, content={"detail": exc.message, "error_code": exc.code})
+
+import open_places  # noqa: E402  (opening hours: swaps may only put in a place open at that slot)
+
+
+@app.exception_handler(open_places.PlaceClosed)
+async def place_closed_handler(request: Request, exc: open_places.PlaceClosed):
+    return JSONResponse(status_code=409, content={"detail": exc.message, "error_code": exc.code, "hours": exc.hours})
+
+
+@app.exception_handler(open_places.PlacesUnavailable)
+async def places_unavailable_handler(request: Request, exc: open_places.PlacesUnavailable):
+    return JSONResponse(status_code=503, content={"detail": SWAP_HOURS_DOWN, "error_code": "HOURS_UNAVAILABLE"})
+
+
+SWAP_HOURS_DOWN = "We can't check opening hours right now, so this can't be swapped. Please try again in a minute."
 
 @app.exception_handler(limits.PlanLimitError)
 async def plan_limit_handler(request: Request, exc: limits.PlanLimitError):
@@ -1040,7 +1067,8 @@ WS_TRIP_ACTIONS = {
     "trips:get_stays", "trips:add_stay",
     "trips:get_transports", "trips:add_transport",
     "trips:get_expenses", "trips:add_expense",
-    "trips:weather_replan", "trips:optimize_day", "trips:optimize_budget",
+    "trips:weather_replan", "trips:optimize_day",
+    "trips:budget_rebalance_propose", "trips:budget_rebalance_apply", "trips:budget_rebalance_undo", "trips:budget_rebalance_status",
     "trips:refine", "trips:regenerate_itinerary", "trips:swap_activity",
     "trips:set_activity_done", "trips:set_budget",
     # Booking stage 2 (questions only, nothing saved or sent): booking_flow.SCREEN_ACTIONS
@@ -1055,7 +1083,7 @@ WS_RATE_LIMITS = {
     "trips:regenerate_itinerary": ("ai_trip", 10),
     "trips:refine": ("ai_trip", 10),
     "trips:optimize_day": ("ai_trip", 10),
-    "trips:optimize_budget": ("ai_trip", 10),
+    "trips:budget_rebalance_propose": ("ai_trip", 10),
     "trips:weather_replan": ("ai_trip", 10),
 }
 WS_GENERAL_LIMIT = ("general", 120)
@@ -1328,6 +1356,7 @@ async def process_ws_action(
         candidates = [trip_id, f"trip_{trip_id}", trip_id.replace("trip_", "")]
         itinerary = db.query(ItineraryModel).filter(ItineraryModel.trip_id.in_(candidates)).first()
         if not itinerary:
+            raise_if_trip_failed(trip_id, user.id)
             return None
         days = db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itinerary.id).order_by(ItineraryDayModel.day_number).all()
         day_list = []
@@ -1358,7 +1387,8 @@ async def process_ws_action(
                         "isConfirmed": getattr(a, "is_confirmed", False),
                         "isDone": bool(getattr(a, "is_done", False)),
                         "placeId": getattr(a, "place_id", None),
-                        "verifyStatus": getattr(a, "verify_status", None)
+                        "verifyStatus": getattr(a, "verify_status", None),
+                        "hoursStatus": getattr(a, "hours_status", None)
                     }
                     for a in acts
                 ]
@@ -1562,11 +1592,21 @@ async def process_ws_action(
             raise ValueError("trip_id and day_id are required for optimize_day")
         return optimize_day_flow_service(db, trip_id, day_id, goal)
 
-    elif reqname == "trips:optimize_budget":
+    elif reqname.startswith("trips:budget_rebalance_"):
+        # Budget AI: preview -> apply (one transaction) -> undo. The engine is budget_rebalance.py; voice uses it too.
+        import trip_actions
         trip_id = data.get("trip_id") or data.get("tripId")
-        if not trip_id:
-            raise ValueError("trip_id is required for optimize_budget")
-        return optimize_budget_service(db, trip_id)
+        if reqname == "trips:budget_rebalance_propose":
+            return trip_actions.budget_rebalance_propose(db, user.id, trip_id, data.get("amount"))
+        if reqname == "trips:budget_rebalance_apply":
+            return trip_actions.budget_rebalance_apply(
+                db, user.id, trip_id, data.get("proposal_id") or data.get("proposalId"),
+                data.get("change_ids") or data.get("changeIds"), data.get("amount"))
+        if reqname == "trips:budget_rebalance_undo":
+            return trip_actions.budget_rebalance_undo(db, user.id, trip_id, data.get("undo_id") or data.get("undoId"))
+        if reqname == "trips:budget_rebalance_status":
+            return trip_actions.budget_rebalance_status(db, user.id, trip_id)
+        raise ValueError(f"Unknown action: {reqname}")
 
     elif reqname == "trips:refine":
         trip_id = data.get("trip_id") or data.get("tripId")
@@ -1670,12 +1710,25 @@ def _ws_error_status(err: Exception) -> int:
         return 422
     if isinstance(err, limits.PlanLimitError):
         return 402
+    if isinstance(err, open_places.PlaceClosed):
+        return 409
+    if isinstance(err, open_places.PlacesUnavailable):
+        return 503
+    import budget_rebalance
+    if isinstance(err, budget_rebalance.StaleProposal):
+        return 409
+    if isinstance(err, budget_rebalance.ProposalExpired):
+        return 410
     return 400
 
 
 def _ws_error_message(err: Exception) -> str:
     if isinstance(err, HTTPException):
         return str(err.detail)
+    if isinstance(err, open_places.PlaceClosed):
+        return err.message
+    if isinstance(err, open_places.PlacesUnavailable):
+        return SWAP_HOURS_DOWN
     if isinstance(err, (PermissionError, LookupError, ValueError, limits.PlanLimitError)):
         return str(err)
     return "Request failed"
@@ -1742,8 +1795,9 @@ async def websocket_tour_app_endpoint(websocket: WebSocket):
                     "status": status_code,
                     "data": err.payload() if isinstance(err, limits.PlanLimitError) else None,
                     "error": _ws_error_message(err),
-                    "error_code": (err.code if isinstance(err, PlaceOutsideTripArea)
-                                   else "PLAN_LIMIT" if isinstance(err, limits.PlanLimitError) else None),
+                    "error_code": (err.code if isinstance(err, (PlaceOutsideTripArea, open_places.PlaceClosed))
+                                   else "PLAN_LIMIT" if isinstance(err, limits.PlanLimitError)
+                                   else "HOURS_UNAVAILABLE" if isinstance(err, open_places.PlacesUnavailable) else None),
                     "type": "response",
                     "reqname": f"{action}:response",
                     "requestId": req_id
@@ -2469,9 +2523,95 @@ class SwapRecommendationRequest(BaseModel):
     activity_title: str
     category: Optional[str] = "Sights"
     day_number: Optional[int] = 1
+    activity_id: Optional[str] = None
+
+
+SWAP_OPTIONS_SHOWN = 3
+SWAP_CANDIDATES_TO_MODEL = 15
+
+
+def trip_taken_places(db: Session, trip) -> Tuple[set, set]:
+    """(place_ids, normalised titles) of every activity in the trip: a swap never offers one of them."""
+    from models_itinerary import ItineraryModel, ItineraryDayModel, ItineraryActivityModel
+    rows = (db.query(ItineraryActivityModel.place_id, ItineraryActivityModel.title, ItineraryActivityModel.location_name)
+            .join(ItineraryDayModel, ItineraryDayModel.id == ItineraryActivityModel.day_id)
+            .join(ItineraryModel, ItineraryModel.id == ItineraryDayModel.itinerary_id)
+            .filter(ItineraryModel.trip_id == trip.id).all())
+    ids = {r[0] for r in rows if r[0]}
+    names = {" ".join(str(t).lower().split()) for r in rows for t in (r[1], r[2]) if t}
+    return ids, names
+
+
+def open_swap_options(db: Session, activity, trip, *, pick_fn=None) -> Dict[str, Any]:
+    """Swap choices for one activity (PLAN.md T4): only Google places open at its date and slot, same kind, not in
+    the trip. The model only picks up to 3 of them (by ref) and writes the tag / cost / line; if it is down or picks
+    badly, the best rated fill the rest. Nothing invented. Raises open_places.PlacesUnavailable."""
+    import open_places
+    from models_itinerary import ItineraryDayModel
+    day = db.query(ItineraryDayModel).filter(ItineraryDayModel.id == activity.day_id).first()
+    date = day.date if day else None
+    taken_ids, taken_names = trip_taken_places(db, trip)
+    found = [p for p in open_places.swap_options(trip, activity, date, taken_ids)
+             if " ".join(p.name.lower().split()) not in taken_names]
+    if not found:
+        return {"alternatives": [], "empty": True, "message": "Nothing else is open at this time."}
+    candidates = found[:SWAP_CANDIDATES_TO_MODEL]
+    by_ref = {p.ref: p for p in candidates}
+    dest_name, _ = open_places.destination_parts(trip.destination)
+    picks: List[Dict[str, Any]] = []
+    try:
+        if pick_fn is not None:
+            raw = pick_fn(activity, candidates, date)
+        else:
+            from ai_provider import complete_json
+            lines = "\n".join(f"{p.ref} | {p.name} | {p.rating or '-'} | open {open_places.hours_text(p, date)}"
+                              for p in candidates)
+            prompt = (f"A traveler in {dest_name} wants to swap \"{activity.title}\" ({activity.activity_type}, "
+                      f"{activity.time_slot}, about INR {activity.estimated_cost_inr or 0}). Every place below is open "
+                      f"then. Pick the {SWAP_OPTIONS_SHOWN} best alternatives ONLY from this list, by ref:\n{lines}\n"
+                      'Return JSON: {"picks": [{"ref": "P...", "tag": "Must Visit | Cultural | Hidden Gem", '
+                      '"duration": "2 hours", "cost": 400, "description": "1 crisp sentence why."}]}')
+            raw = json.loads(complete_json(prompt, temperature=0.3, timeout=12))
+        for item in (raw or {}).get("picks") or []:
+            if isinstance(item, dict) and item.get("ref") in by_ref and all(x["ref"] != item["ref"] for x in picks):
+                picks.append(item)
+    except Exception as e:
+        print(f"[SWAP OPTIONS AI WARN] {type(e).__name__}", flush=True)
+    for p in candidates:                              # the model down or short: the best rated fill the rest
+        if len(picks) >= SWAP_OPTIONS_SHOWN:
+            break
+        if all(x["ref"] != p.ref for x in picks):
+            picks.append({"ref": p.ref})
+    out = []
+    for item in picks[:SWAP_OPTIONS_SHOWN]:
+        p = by_ref[item["ref"]]
+        try:
+            cost = max(0, int(float(item.get("cost"))))
+        except (TypeError, ValueError):
+            cost = None
+        out.append({"id": p.ref, "placeRef": p.ref, "placeId": p.place_id, "title": p.name,
+                    "category": "Food" if p.kind == "food" else "Sights",
+                    "activityType": activity.activity_type, "tag": str(item.get("tag") or "Open then")[:40],
+                    "duration": str(item.get("duration") or "")[:30], "cost": cost, "location": p.name,
+                    "latitude": p.lat, "longitude": p.lng, "rating": p.rating,
+                    "hours": open_places.hours_text(p, date),
+                    "description": str(item.get("description") or f"Open {open_places.hours_text(p, date)}.")[:300]})
+    return {"alternatives": out, "empty": False}
+
 
 @app.post("/api/trips/itinerary/swap-options", dependencies=[Depends(ai_trip_limiter)])
-def get_swap_options(req: SwapRecommendationRequest):
+def get_swap_options(req: SwapRecommendationRequest, current_user: AuthUser = Depends(get_user_or_guest),
+                     db: Session = Depends(get_db)):
+    import open_places
+    if open_places.enabled():
+        # Opening hours on: the options are built from the user's own activity (its date and slot), never invented.
+        if not current_user or current_user.id.startswith("guest_"):
+            raise HTTPException(status_code=401, detail="Please sign in to swap activities.")
+        owned = find_owned_activity(db, req.activity_id, current_user.id)
+        if not owned:
+            raise HTTPException(status_code=404, detail="Activity not found")
+        return open_swap_options(db, owned[0], owned[1])
+
     dest_clean = (req.destination or "Jaipur").strip().title()
     title_clean = (req.activity_title or "Activity").strip()
     cat_clean = req.category or "Sights"
@@ -2550,9 +2690,27 @@ def execute_swap(
     new_act = req.new_activity or {}
     new_title = new_act.get("title", "Alternative Spot")
     new_loc = new_act.get("location", new_act.get("location_name", "City Center"))
-    new_cost = int(new_act.get("cost", new_act.get("estimatedCost", 0)))
+    raw_cost = new_act.get("cost") if new_act.get("cost") is not None else new_act.get("estimatedCost")
+    try:
+        new_cost = int(raw_cost) if raw_cost is not None else None     # unknown (model down): keep the saved cost
+    except (TypeError, ValueError):
+        new_cost = None
     new_desc = new_act.get("description", f"Authentic experience in {new_loc}")
-    new_tag = new_act.get("tag", new_act.get("category", "Sights"))
+    new_tag = new_act.get("activityType") or new_act.get("tag", new_act.get("category", "Sights"))
+    checked_place = None
+    if open_places.enabled():
+        # Opening hours (PLAN.md T4): the user's own activity, and the new place must be open at its date and slot.
+        owned = find_owned_activity(db, req.old_activity_id, current_user.id)
+        if not owned or owned[1].id != target_trip.id:
+            raise HTTPException(status_code=404, detail="Activity not found to swap")
+        old_row = owned[0]
+        old_day = db.query(ItineraryDayModel).filter(ItineraryDayModel.id == old_row.day_id).first()
+        day_num = old_day.day_number if old_day else day_num
+        new_tag = new_act.get("activityType") or old_row.activity_type
+        checked_place = open_places.guard_swap(target_trip, old_row, old_day.date if old_day else None,
+                                               {**new_act, "name": new_title, "activityType": new_tag})
+        if checked_place is not None:
+            new_act = {**new_act, "latitude": checked_place.lat, "longitude": checked_place.lng}
     require_place_in_trip_area(target_trip, new_act.get("latitude"), new_act.get("longitude"))
 
     # 1. Update PostgreSQL Database
@@ -2571,7 +2729,7 @@ def execute_swap(
                         ItineraryActivityModel.id == req.old_activity_id
                     ).first()
 
-                    if not act_record:
+                    if not act_record and not open_places.enabled():
                         act_record = db.query(ItineraryActivityModel).filter(
                             ItineraryActivityModel.day_id == day_record.id
                         ).first()
@@ -2580,8 +2738,10 @@ def execute_swap(
                         act_record.title = new_title
                         act_record.location_name = new_loc
                         act_record.description = new_desc
-                        act_record.estimated_cost_inr = new_cost
+                        if new_cost is not None:
+                            act_record.estimated_cost_inr = new_cost
                         act_record.activity_type = new_tag
+                        open_places.apply_place(act_record, checked_place, act_record.title != new_title)
                         db.commit()
                         print(f"[DB SWAP SUCCESS] Swapped activity in trip '{target_trip.id}' Day {day_num} -> '{new_title}'", flush=True)
         except Exception as db_err:
@@ -2602,7 +2762,8 @@ def execute_swap(
                     if parsed.get("id") == req.old_activity_id or parsed.get("item_id") == req.old_activity_id:
                         parsed["title"] = new_title
                         parsed["location"] = new_loc
-                        parsed["cost"] = new_cost
+                        if new_cost is not None:
+                            parsed["cost"] = new_cost
                         parsed["description"] = new_desc
                     redis_conn.rpush(day_key, json.dumps(parsed))
             
@@ -2858,6 +3019,8 @@ def get_trip_by_id(
     current_user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    if not db.query(TripModel.id).filter(TripModel.id == trip_id).first():
+        raise_if_trip_failed(trip_id, current_user.id)
     trip = require_owned_trip(db, trip_id, current_user.id)
     close_finished_trips(db, [trip])
 
@@ -2897,7 +3060,8 @@ def get_trip_by_id(
                             "isConfirmed": a.is_confirmed,
                             "isDone": bool(a.is_done),
                             "placeId": getattr(a, "place_id", None),
-                            "verifyStatus": getattr(a, "verify_status", None)
+                            "verifyStatus": getattr(a, "verify_status", None),
+                            "hoursStatus": getattr(a, "hours_status", None)
                         }
                         for a in acts_by_day.get(d.id, [])
                     ]
@@ -3030,6 +3194,7 @@ def build_trip_export_payload(trip_id: str, db: Session) -> dict:
                     "isDone": bool(a.is_done),
                     "placeId": getattr(a, "place_id", None),
                     "verifyStatus": getattr(a, "verify_status", None),
+                    "hoursStatus": getattr(a, "hours_status", None),
                     "bookingRequired": a.booking_required,
                     "bookingReferenceId": a.booking_reference_id
                 })
@@ -3388,6 +3553,8 @@ def get_itinerary(
     trip = None
 
     if req_trip_id != "active_trip":
+        if not db.query(TripModel.id).filter(TripModel.id.in_([req_trip_id, f"trip_{req_trip_id}"])).first():
+            raise_if_trip_failed(req_trip_id, current_user.id)
         trip = verify_trip_ownership(req_trip_id, current_user.id, db)
     else:
         trip = db.query(TripModel).filter(TripModel.user_id == current_user.id).order_by(TripModel.created_at.desc()).first()
@@ -3421,7 +3588,8 @@ def get_itinerary(
                     "isConfirmed": a.is_confirmed,
                     "isDone": bool(a.is_done),
                     "placeId": getattr(a, "place_id", None),
-                    "verifyStatus": getattr(a, "verify_status", None)
+                    "verifyStatus": getattr(a, "verify_status", None),
+                    "hoursStatus": getattr(a, "hours_status", None)
                 })
 
             days_data.append({
@@ -3685,7 +3853,36 @@ def ai_concierge(
         
         activity = None
         if effective_activity_id:
-            activity = db.query(ItineraryActivityModel).filter(ItineraryActivityModel.id == effective_activity_id).first()
+            owned_act = find_owned_activity(db, effective_activity_id, current_user.id)   # only the user's own activity
+            activity = owned_act[0] if owned_act else None
+
+        if open_places.enabled():
+            # Opening hours (PLAN.md T4): the same server-built list as the swap modal, never the model's own ideas.
+            if activity is None:
+                return {"type": "activity_swap_recommendations", "tripId": effective_trip_id,
+                        "activityId": effective_activity_id, "recommendations": [],
+                        "reply": "Pick an activity in your plan and I'll suggest places open at that time."}
+            owned_trip = owned_act[1]
+            day = db.query(ItineraryDayModel).filter(ItineraryDayModel.id == activity.day_id).first()
+            opts = open_swap_options(db, activity, owned_trip)
+            recommendations = [{
+                "id": o["id"], "name": o["title"], "placeId": o["placeId"], "placeRef": o["placeRef"],
+                "description": o["description"], "date": day.date if day else None, "startTime": activity.time_slot,
+                "durationMinutes": None, "locationName": o["location"], "latitude": o["latitude"],
+                "longitude": o["longitude"], "estimatedCost": o["cost"], "activityType": activity.activity_type,
+                "hours": o["hours"], "reason": f"Open {o['hours']} on that day."} for o in opts["alternatives"]]
+            return {
+                "type": "activity_swap_recommendations",
+                "tripId": owned_trip.id,
+                "itineraryId": effective_itinerary_id,
+                "dayId": day.id if day else effective_day_id,
+                "activityId": activity.id,
+                "currentActivity": {"id": activity.id, "title": activity.title, "timeSlot": activity.time_slot,
+                                    "locationName": activity.location_name, "date": day.date if day else None},
+                "recommendations": recommendations,
+                "reply": (f"Found {len(recommendations)} places open at {activity.time_slot} for {activity.title}."
+                          if recommendations else "Nothing else is open at this time."),
+            }
 
         if activity:
             day = db.query(ItineraryDayModel).filter(ItineraryDayModel.id == activity.day_id).first()
@@ -3830,8 +4027,13 @@ def process_activity_swap_mutation(
     if trip_id and trip_id != "active_trip" and target_trip.id not in trip_id_candidates(trip_id):
         raise HTTPException(status_code=404, detail="Activity not found to swap")
 
-    require_replacement_in_trip_area(target_trip, activity, rep_data.get("latitude"), rep_data.get("longitude"))
     day = db.query(ItineraryDayModel).filter(ItineraryDayModel.id == activity.day_id).first()
+    # Opening hours (PLAN.md T4): a new place must be open at the activity's date and slot (its own unless one is sent).
+    place_changed = open_places.swap_changes_place(activity, rep_data)
+    checked_place = open_places.guard_swap(target_trip, activity, day.date if day else None, rep_data)
+    if checked_place is not None:
+        rep_data = {**rep_data, "latitude": checked_place.lat, "longitude": checked_place.lng}
+    require_replacement_in_trip_area(target_trip, activity, rep_data.get("latitude"), rep_data.get("longitude"))
 
     # 3. Apply Fields from replacement payload
     new_title = rep_data.get("name") or rep_data.get("title") or activity.title
@@ -3855,6 +4057,7 @@ def process_activity_swap_mutation(
     activity.estimated_cost_inr = new_cost
     if new_type:
         activity.activity_type = new_type
+    open_places.apply_place(activity, checked_place, place_changed)
 
     if "isConfirmed" in rep_data:
         activity.is_confirmed = bool(rep_data["isConfirmed"])
@@ -3903,7 +4106,10 @@ def process_activity_swap_mutation(
             "latitude": activity.latitude,
             "longitude": activity.longitude,
             "estimatedCostInr": activity.estimated_cost_inr,
-            "isConfirmed": activity.is_confirmed
+            "isConfirmed": activity.is_confirmed,
+            "placeId": activity.place_id,
+            "verifyStatus": activity.verify_status,
+            "hoursStatus": activity.hours_status
         }
     }
 
@@ -4098,18 +4304,70 @@ def optimize_day_flow_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.post("/api/trips/{trip_id}/itinerary/optimize-budget", dependencies=[Depends(ai_limiter)])
-def optimize_budget_endpoint(
+def _rebalance_rest(call):
+    """Runs a Budget AI call for a REST route and maps its errors (same codes as the WS frames)."""
+    import budget_rebalance
+    try:
+        return call()
+    except budget_rebalance.StaleProposal as err:
+        raise HTTPException(status_code=409, detail=str(err))
+    except budget_rebalance.ProposalExpired as err:
+        raise HTTPException(status_code=410, detail=str(err))
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@app.post("/api/trips/{trip_id}/budget/rebalance", dependencies=[Depends(ai_limiter)])
+def budget_rebalance_propose_endpoint(
+    trip_id: str,
+    payload: dict,
+    current_user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """REST fallback of WS trips:budget_rebalance_propose (Budget AI preview; nothing is saved)."""
+    import trip_actions
+    trip_id = verify_trip_ownership(trip_id, current_user.id, db).id
+    return _rebalance_rest(lambda: trip_actions.budget_rebalance_propose(db, current_user.id, trip_id, (payload or {}).get("amount")))
+
+
+@app.post("/api/trips/{trip_id}/budget/rebalance/undo", dependencies=[Depends(general_limiter)])
+def budget_rebalance_undo_endpoint(
+    trip_id: str,
+    payload: Optional[dict] = None,
+    current_user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    import trip_actions
+    trip_id = verify_trip_ownership(trip_id, current_user.id, db).id
+    return _rebalance_rest(lambda: trip_actions.budget_rebalance_undo(db, current_user.id, trip_id, (payload or {}).get("undoId")))
+
+
+@app.get("/api/trips/{trip_id}/budget/rebalance/status", dependencies=[Depends(general_limiter)])
+def budget_rebalance_status_endpoint(
     trip_id: str,
     current_user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    import trip_actions
     trip_id = verify_trip_ownership(trip_id, current_user.id, db).id
-    try:
-        res = optimize_budget_service(db, trip_id)
-        return res
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    return _rebalance_rest(lambda: trip_actions.budget_rebalance_status(db, current_user.id, trip_id))
+
+
+@app.post("/api/trips/{trip_id}/budget/rebalance/{proposal_id}/apply", dependencies=[Depends(general_limiter)])
+def budget_rebalance_apply_endpoint(
+    trip_id: str,
+    proposal_id: str,
+    payload: Optional[dict] = None,
+    current_user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """proposal_id "none" = save the budget only (body: amount)."""
+    import trip_actions
+    trip_id = verify_trip_ownership(trip_id, current_user.id, db).id
+    p = payload or {}
+    pid = None if proposal_id in ("none", "null", "-") else proposal_id
+    return _rebalance_rest(lambda: trip_actions.budget_rebalance_apply(db, current_user.id, trip_id, pid, p.get("changeIds"), p.get("amount")))
+
 
 @app.post("/api/trips/{trip_id}/itinerary/weather-replan", dependencies=[Depends(ai_limiter)])
 def weather_replan_endpoint(
@@ -4315,6 +4573,30 @@ def set_trip_budget_endpoint(
         return trip_actions.set_trip_budget(db, current_user.id, trip_id, (payload or {}).get("amount"))
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
+
+
+@app.post("/api/budget/check", dependencies=[Depends(general_limiter)])
+def check_budget_endpoint(
+    payload: dict,
+    current_user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Is this budget realistic? (budget_guard) Before a trip is made (the wizard) or a budget is set. Reads only.
+    Body: {amount, tripId} for a saved trip, or {amount, days, adults, children, origin?, destination?} where origin /
+    destination are {latitude, longitude}. -> {verdict, ok, message, floor, comfortableMin, ceiling, suggestedAmount}."""
+    import budget_guard
+    body = payload or {}
+    if body.get("tripId"):
+        trip = verify_trip_ownership(str(body["tripId"]), current_user.id, db)
+        return budget_guard.assess_for_trip(db, trip, body.get("amount"))
+
+    def _count(key: str, low: int, high: int, default: int) -> int:
+        try:
+            return min(high, max(low, int(body.get(key, default))))
+        except (TypeError, ValueError):
+            return default
+    return budget_guard.assess_budget(body.get("amount"), _count("days", 1, 30, 1), _count("adults", 1, 20, 1),
+                                      _count("children", 0, 20, 0), body.get("origin"), body.get("destination"))
 
 
 def _booking_rest(trip_id: str, action: str, payload: Optional[dict], current_user: AuthUser, db: Session):

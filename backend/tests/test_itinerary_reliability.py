@@ -44,8 +44,13 @@ import models_db  # noqa: E402,F401
 import models_itinerary  # noqa: E402
 import models_trip  # noqa: E402
 import models_place  # noqa: E402,F401
+import models_booking  # noqa: E402,F401  (a failed new trip deletes its booking requests too)
+import payment_models  # noqa: E402,F401  (a READY trip is counted in usage_events)
 import ai_provider  # noqa: E402
 import itinerary_service  # noqa: E402
+import open_places  # noqa: E402
+
+open_places.enabled = lambda: False   # no Google here; the hours pool has its own tests
 import openai_client  # noqa: E402
 
 database.Base.metadata.create_all(bind=database.engine)
@@ -141,7 +146,8 @@ def run(trip_id):
     db = database.SessionLocal()
     trip = db.query(models_trip.TripModel).filter_by(id=trip_id).first()
     itin = db.query(models_itinerary.ItineraryModel).filter_by(trip_id=trip_id).first()
-    out = (status, trip.itinerary_status, itin.provider_name if itin else None)
+    # A new trip whose generation failed is deleted (PLAN.md T7): its status reads "DELETED".
+    out = (status, trip.itinerary_status if trip else "DELETED", itin.provider_name if itin else None)
     db.close()
     return out
 
@@ -202,7 +208,7 @@ check("401 (bad OpenAI key): no OpenAI retry, straight to Groq", who_called() ==
 tid = make_trip(3)
 reset(openai=[Resp(500), Resp(500)], groq=[Resp(500)])
 status, istatus, provider = run(tid)
-check("OpenAI + Groq fail: trip FAILED, nothing saved", (status, istatus, provider) == ("FAILED", "FAILED", None),
+check("OpenAI + Groq fail: FAILED, the new trip is deleted, nothing saved", (status, istatus, provider) == ("FAILED", "DELETED", None),
       (status, istatus, provider))
 check("OpenAI + Groq fail: OpenAI x2 (5xx retry), Groq x1, then stop", who_called() == ["OPENAI", "OPENAI", "GROQ"], who_called())
 check("OpenAI + Groq fail: Gemini never called", gemini_calls == [])
@@ -217,7 +223,7 @@ try:
 except Exception as e:  # pragma: no cover
     crashed, status, istatus = True, None, str(e)
 check("no GROQ_API_KEY: no crash, Groq skipped (no Groq request), trip FAILED",
-      not crashed and who_called() == ["OPENAI"] and (status, istatus) == ("FAILED", "FAILED"), (who_called(), status))
+      not crashed and who_called() == ["OPENAI"] and (status, istatus) == ("FAILED", "DELETED"), (who_called(), status))
 os.environ["GROQ_API_KEY"] = "test-groq-key-not-real"
 
 # ---------------------------------------------------------------- 5. Groq 429
@@ -276,7 +282,7 @@ tid = make_trip(3)
 reset(openai=[requests.exceptions.ReadTimeout()], groq=[answer("this is not json"), answer("{\"days\": \"nope\"}")])
 status, istatus, provider = run(tid)
 check("invalid JSON from Groq: one Groq retry, then FAILED", who_called() == ["OPENAI", "GROQ", "GROQ"]
-      and (status, istatus, provider) == ("FAILED", "FAILED", None), (who_called(), status))
+      and (status, istatus, provider) == ("FAILED", "DELETED", None), (who_called(), status))
 check("the Groq retry uses the correction prompt", "IMPORTANT CORRECTION" in calls[2][1]["messages"][0]["content"])
 
 tid = make_trip(3)
@@ -346,7 +352,7 @@ with contextlib.redirect_stdout(out):
     status, istatus, provider = run(tid)
 log = out.getvalue()
 check("130 s on both: OpenAI timeout -> Groq timeout -> FAILED (after the fallback), reason 'timeout'",
-      (status, istatus) == ("FAILED", "FAILED") and who_called() == ["OPENAI", "GROQ"]
+      (status, istatus) == ("FAILED", "DELETED") and who_called() == ["OPENAI", "GROQ"]
       and 'reason="OPENAI: timeout; GROQ: timeout"' in log, (status, who_called(), log[-400:]))
 
 # the total budget: slow invalid answers use it up; the last call's read timeout is cut to the time left

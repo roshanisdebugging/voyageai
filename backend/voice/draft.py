@@ -417,7 +417,23 @@ PROBLEMS = {
     "budget_unclear": {"hi": "Budget samajh nahi aaya.", "en": "I didn't get the budget.", "bn": "বাজেটটা বুঝতে পারলাম না।"},
     "budget_min": {"hi": "Budget kam se kam {n} rupaye hona chahiye.", "en": "The budget must be at least ₹{n:,}.",
                    "bn": "বাজেট অন্তত ₹{n:,} হতে হবে।"},
+    # budget_guard: more than this trip (days, people, distance) can sensibly use
+    "budget_max": {"hi": "Is trip ke liye budget zyada se zyada {n} rupaye kaafi hai.",
+                   "en": "For this trip the budget can be at most ₹{n:,}.",
+                   "bn": "এই ট্রিপের জন্য বাজেট সর্বোচ্চ ₹{n:,} হতে পারে।"},
 }
+
+
+def _budget_check(draft: TripDraftState, amount: int) -> Optional[Dict[str, Any]]:
+    """budget_guard's check for this draft once its dates and adults are known (else None: trip creation checks it
+    again with everything)."""
+    start = parse_date(draft.start_date) if draft.start_date else None
+    end = parse_date(draft.end_date) if draft.end_date else None
+    days = (end - start).days + 1 if start and end else draft.days
+    if not days or not draft.adults:
+        return None
+    from budget_guard import assess_budget
+    return assess_budget(amount, days, draft.adults, draft.children or 0, draft.origin_city, draft.destination)
 
 
 def apply_update(draft: TripDraftState, args: Dict[str, Any], lang: str, today: date, find_place_fn=None) -> UpdateResult:
@@ -572,8 +588,14 @@ def apply_update(draft: TripDraftState, args: Dict[str, Any], lang: str, today: 
         elif b < MIN_BUDGET_INR:
             out.problems.append(PROBLEMS["budget_min"][k].format(n=MIN_BUDGET_INR))
         else:
-            draft.budget_inr = b
-            out.changed.append("budget_inr")
+            check = _budget_check(draft, b)
+            if check is not None and check["verdict"] == "TOO_LOW":
+                out.problems.append(PROBLEMS["budget_min"][k].format(n=check["floor"]))
+            elif check is not None and check["verdict"] == "TOO_HIGH":
+                out.problems.append(PROBLEMS["budget_max"][k].format(n=check["ceiling"]))
+            else:
+                draft.budget_inr = b
+                out.changed.append("budget_inr")
     return out
 
 

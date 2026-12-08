@@ -3,7 +3,7 @@ Step 6 smart actions by voice (voicefirst.md "Step 6 in detail", docs/voice-step
 
   weather_replan(day?)          read the real forecast first; bad weather -> suggest indoor swaps -> ask -> apply
   optimize_day(day?, goal?)     ask first; on "haan" reorder that day (the AI call + write happen only then)
-  optimize_budget(budget_inr?)  suggest cheaper swaps -> ask -> apply
+  optimize_budget(budget_inr?)  fit the plan to the budget, cheaper or better swaps (budget_rebalance.py) -> ask -> apply
 
 Nothing here changes data until the user confirms. The ask turn only reads (and asks the AI for suggestions);
 the confirm turn (apply_confirmed) is the only place that writes, through the existing services, after checking
@@ -90,6 +90,21 @@ TEXT: Dict[str, Dict[str, str]] = {
     "budget_change_q": {"hi": "Trip ka budget {old} se {new} kar doon?", "en": "Change the trip budget from {old} to {new}?", "bn": "ট্রিপের বাজেট {old} থেকে {new} করে দেব?"},
     "budget_set_q": {"hi": "Trip ka budget {new} rakh doon?", "en": "Set the trip budget to {new}?", "bn": "ট্রিপের বাজেট {new} রাখব?"},
     "budget_set_done": {"hi": "Ho gaya, budget ab {new} hai.", "en": "Done. The budget is now {new}.", "bn": "হয়ে গেছে, বাজেট এখন {new}।"},
+    # optimize_budget (the Budget AI engine, budget_rebalance.py): both directions
+    "budget_cut_q": {"hi": "{budget} ke budget mein laane ke liye {what}? {saving} bachenge, total {total} ho jayega.",
+                     "en": "To fit {budget}, shall I {what}? That saves {saving} and the plan total becomes {total}.",
+                     "bn": "{budget}-এর মধ্যে আনতে {what}? {saving} বাঁচবে, মোট হবে {total}।"},
+    "budget_up_q": {"hi": "{budget} ke budget ke liye {what}? {extra} extra lagenge, total {total} ho jayega.",
+                    "en": "To use your {budget} budget, shall I {what}? That adds {extra} and the plan total becomes {total}.",
+                    "bn": "{budget} বাজেটে কাজে লাগাতে {what}? {extra} বেশি লাগবে, মোট হবে {total}।"},
+    "budget_no_upgrade_save_q": {"hi": "Plan mein koi aur badlav nahi mila. Trip ka budget {new} kar doon?",
+                                 "en": "I couldn't find a change that fits. Set the trip budget to {new}?",
+                                 "bn": "মানানসই কোনো বদল পেলাম না। ট্রিপের বাজেট {new} করে দেব?"},
+    "budget_shortfall": {"hi": "Phir bhi plan {short} zyada rahega.", "en": "The plan will still be {short} over.",
+                         "bn": "তবু প্ল্যান {short} বেশি থাকবে।"},
+    "budget_refit_hint": {"hi": "Plan abhi {planned} ka hai. Budget ke hisaab se badalne ke liye 'budget mein fit karo' bolein.",
+                          "en": "The plan currently costs {planned}. Say 'fit the plan to the budget' to adjust it.",
+                          "bn": "প্ল্যান এখন {planned}। মেলাতে 'বাজেটে ফিট করো' বলুন।"},
 }
 
 
@@ -220,8 +235,36 @@ def normalize_action(rec: Any) -> Optional[Dict[str, Any]]:
 ONE_STOP = {"hi": "ek jagah", "en": "one stop", "bn": "একটা জায়গা"}
 
 
+def _summarize_mixed(actions: List[Dict[str, Any]], lang: str, past: bool) -> str:
+    """The same sentence when some actions remove a stop ('X hata doon' / 'drop X' / 'X বাদ দেব')."""
+    phrases = []
+    for a in actions[:2]:
+        old = a.get("activityTitle") or ONE_STOP[tkey(lang)]
+        new = (a.get("replacement") or {}).get("name") or ""
+        removal = str(a.get("type") or "").upper() == "REMOVE_ACTIVITY"
+        if lang == "en":
+            phrases.append((f"dropped {old}" if past else f"drop {old}") if removal
+                           else (f"replaced {old} with {new}" if past else f"replace {old} with {new}"))
+        elif lang == "bn":
+            phrases.append((f"{old} বাদ দেওয়া হয়েছে" if past else f"{old} বাদ দেব") if removal
+                           else (f"{old}-এর জায়গায় {new} রাখা হয়েছে" if past else f"{old}-এর জায়গায় {new} রাখব"))
+        else:
+            phrases.append((f"{old} hata diya" if past else f"{old} hata doon") if removal
+                           else (f"{old} ki jagah {new} rakh diya" if past else f"{old} ki jagah {new} rakh doon"))
+    more = len(actions) - len(phrases)
+    if lang == "en":
+        body = " and ".join(phrases) + (f", and {more} more" if more > 0 else "")
+        return body[:1].upper() + body[1:] if past else body
+    if lang == "bn":
+        return " আর ".join(phrases) + (f", আর {more}টা" if more > 0 else "")
+    return " aur ".join(phrases) + (f", aur {more} aur" if more > 0 else "")
+
+
 def summarize_replacements(actions: List[Dict[str, Any]], lang: str, past: bool = False) -> str:
-    """'Amber Fort ki jagah City Palace rakh doon' / 'replace Amber Fort with City Palace' (past: 'rakh diya' / 'Replaced')."""
+    """'Amber Fort ki jagah City Palace rakh doon' / 'replace Amber Fort with City Palace' (past: 'rakh diya' / 'Replaced').
+    A removal (type REMOVE_ACTIVITY) is spoken too: 'X hata doon' / 'drop X' / 'X বাদ দেব'."""
+    if any(str(a.get("type") or "").upper() == "REMOVE_ACTIVITY" for a in actions[:2]):
+        return _summarize_mixed(actions, lang, past)
     parts = []
     for a in actions[:2]:
         old = a.get("activityTitle") or ONE_STOP[tkey(lang)]
@@ -420,8 +463,46 @@ def _parse_budget(raw: Any) -> Optional[float]:
     return v if v is not None and math.isfinite(v) else None
 
 
+def _actions_from_changes(changes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The engine's changes as the small action dicts summarize_replacements speaks (REPLACE and REMOVE)."""
+    out = []
+    for c in changes:
+        title = str((c.get("before") or {}).get("title") or "").strip()[:120]
+        if c.get("kind") == "REMOVE":
+            out.append({"type": "REMOVE_ACTIVITY", "activityTitle": title, "replacement": {}})
+        else:
+            out.append({"type": "REPLACE_ACTIVITY", "activityTitle": title,
+                        "replacement": {"name": str((c.get("after") or {}).get("title") or "").strip()[:200]}})
+    return out
+
+
+def _ask_save_budget(user_id: str, trip_id: str, existing: float, said: float, lang: str, redis_conn, conversation_id: str, key: str):
+    summary = _t(key, lang, new=_inr(said))
+    pc = P.save(redis_conn, user_id, conversation_id, "set_trip_budget", summary,
+                {"trip_id": trip_id, "amount": int(said) if said == int(said) else said})
+    return _result(summary, step="ask", pending=pc)
+
+
+def _budget_refusal(s, row, said: float, lang: str):
+    """The fixed range, then budget_guard's check for this trip (days, people, distance): a spoken refusal with the
+    realistic minimum or maximum, or None when the amount can be used."""
+    if not (MIN_BUDGET_INR <= said <= MAX_BUDGET_INR):
+        key = "budget_low" if said < MIN_BUDGET_INR else "budget_high"
+        return _result(_t(key, lang, min=f"{MIN_BUDGET_INR:,}", max=f"{MAX_BUDGET_INR:,}"),
+                       step="failed", code="budget_out_of_range")
+    import budget_guard
+    check = budget_guard.assess_for_trip(s, row, said)
+    if check["ok"]:
+        return None
+    key = "budget_low" if check["verdict"] == "TOO_LOW" else "budget_high"
+    return _result(_t(key, lang, min=f"{check['floor']:,}", max=f"{check['ceiling']:,}"),
+                   step="failed", code="budget_unrealistic")
+
+
 def propose_optimize_budget(user_id: str, trip, budget_inr: Any, lang: str, redis_conn, conversation_id: str, db=None):
-    import itinerary_service as svc
+    """Budget AI by voice: the same engine as the app (budget_rebalance.py), both directions. The ask turn only reads;
+    the amount and the changes are saved together at the confirm turn."""
+    import budget_rebalance as BR
     with _session(db) as s:
         row = _owned_trip(s, trip, user_id)
         if row is None:
@@ -431,10 +512,9 @@ def propose_optimize_budget(user_id: str, trip, budget_inr: Any, lang: str, redi
             return _result(_t("no_itinerary", lang), step="failed", code="no_itinerary")
 
         said = _parse_budget(budget_inr)
-        if said is not None and not (MIN_BUDGET_INR <= said <= MAX_BUDGET_INR):
-            key = "budget_low" if said < MIN_BUDGET_INR else "budget_high"
-            return _result(_t(key, lang, min=f"{MIN_BUDGET_INR:,}", max=f"{MAX_BUDGET_INR:,}"),
-                           step="failed", code="budget_out_of_range")
+        refusal = _budget_refusal(s, row, said, lang) if said is not None else None
+        if refusal is not None:
+            return refusal
         existing = _num((row.budget or {}).get("targetAmount")) or 0
         if said is None and existing <= 0:
             return _result(_t("need_budget", lang), step="failed", code="need_budget")
@@ -443,48 +523,50 @@ def propose_optimize_budget(user_id: str, trip, budget_inr: Any, lang: str, redi
             return _result(_t("rate_limited", lang), step="failed", code="rate_limited")
 
         trip_id = row.id
-        original_budget = dict(row.budget or {})
+        target = said if said is not None else existing
         try:
-            if said is not None:
-                # The amount is only saved if the user confirms: it is applied for this check, then rolled back.
-                row.budget = {**original_budget, "targetAmount": int(said) if said == int(said) else said}
-                s.flush()
-            try:
-                res = svc.optimize_budget_service(s, trip_id)
-            finally:
-                if said is not None:
-                    s.rollback()
+            prop = BR.propose(s, redis_conn, user_id, trip_id, target)
+        except BR.RebalanceUnavailable as err:
+            return _result(_t("failed", lang), action="smart_failed", step="failed", code="ai_unavailable",
+                           detail=type(err).__name__)
+        except ValueError as err:
+            if "isn't ready" in str(err):
+                return _result(_t("no_itinerary", lang), step="failed", code="no_itinerary")
+            return _result(_t("failed", lang), action="smart_failed", step="failed", code="service_failed",
+                           detail=f"{type(err).__name__}: {str(err)[:200]}")
         except Exception as err:
             s.rollback()
-            if isinstance(err, ValueError) and "no budget" in str(err).lower():
-                return _result(_t("need_budget", lang), step="failed", code="need_budget")
-            logger.warning("[VOICE SMART] optimize_budget_service failed: %s", type(err).__name__, exc_info=True)
+            logger.warning("[VOICE SMART] budget rebalance failed: %s", type(err).__name__, exc_info=True)
             return _result(_t("failed", lang), action="smart_failed", step="failed", code="service_failed",
                            detail=f"{type(err).__name__}: {str(err)[:200]}")
 
-        res = res or {}
-        saving = _num(res.get("savingsRequired"))
-        if saving is None or saving <= 0:
+        picked = [c for c in prop["changes"] if c.get("recommended")]
+        new_amount = said is not None and abs(said - existing) >= 0.5
+        if not picked:
+            if prop["direction"] == "CUT":
+                return _result(_t("no_savings", lang), step="no_change", code="no_suggestions")
+            if new_amount:                       # nothing to change, but the new amount was said: don't lose it
+                return _ask_save_budget(user_id, trip_id, existing, said,
+                                        lang, redis_conn, conversation_id, "budget_no_upgrade_save_q")
             return _result(_t("within_budget", lang), step="no_change", code=None)
-        from models_itinerary import ItineraryActivityModel
-        own_ids = {r[0] for r in s.query(ItineraryActivityModel.id)
-                   .filter(ItineraryActivityModel.day_id.in_([d.day_id for d in days])).all()}
-        actions = []
-        for rec in res.get("recommendations") or []:
-            act = normalize_action(rec)
-            if act and act["activityId"] in own_ids:
-                actions.append(act)
-            if len(actions) >= MAX_ACTIONS:
-                break
-        if not actions:
-            return _result(_t("no_savings", lang), step="no_change", code="no_suggestions")
+        if not prop.get("proposalId"):
+            return _result(_t("failed", lang), action="smart_failed", step="failed", code="no_preview_store")
 
-        saving_txt = f"₹{int(saving):,}"
-        summary = _t("budget_q", lang, saving=saving_txt, what=summarize_replacements(actions, lang))
-        data: Dict[str, Any] = {"trip_id": trip_id, "actions": actions}
-        if said is not None:
-            data["set_budget"] = said
-        pc = P.save(redis_conn, user_id, conversation_id, "optimize_budget", summary, data)
+        actions = _actions_from_changes(picked)
+        what = summarize_replacements(actions, lang)
+        total = _inr(prop["plannedAfter"])
+        budget_txt = _inr(prop["newBudget"])
+        if prop["direction"] == "UPGRADE":
+            summary = _t("budget_up_q", lang, budget=budget_txt, what=what,
+                         extra=_inr(prop["plannedAfter"] - prop["plannedBefore"]), total=total)
+        else:
+            summary = _t("budget_cut_q", lang, budget=budget_txt, what=what,
+                         saving=_inr(prop["plannedBefore"] - prop["plannedAfter"]), total=total)
+            if not prop.get("reachesTarget"):
+                summary += " " + _t("budget_shortfall", lang, short=_inr(prop.get("shortfall") or 0))
+        pc = P.save(redis_conn, user_id, conversation_id, "optimize_budget", summary,
+                    {"trip_id": trip_id, "proposal_id": prop["proposalId"], "change_ids": [c["id"] for c in picked],
+                     "amount": prop["newBudget"], "actions": actions})
         return _result(summary, step="ask", pending=pc)
 
 
@@ -505,10 +587,9 @@ def propose_set_budget(user_id: str, trip, amount: Any, lang: str, redis_conn, c
         said = _parse_budget(amount)
         if said is None:
             return _result(_t("budget_ask_amount", lang), step="failed", code="need_budget")
-        if not (MIN_BUDGET_INR <= said <= MAX_BUDGET_INR):
-            key = "budget_low" if said < MIN_BUDGET_INR else "budget_high"
-            return _result(_t(key, lang, min=f"{MIN_BUDGET_INR:,}", max=f"{MAX_BUDGET_INR:,}"),
-                           step="failed", code="budget_out_of_range")
+        refusal = _budget_refusal(s, row, said, lang)
+        if refusal is not None:
+            return refusal
         existing = _num((row.budget or {}).get("targetAmount")) or 0
         if existing > 0 and abs(existing - said) < 0.5:
             return _result(_t("budget_same", lang, amount=_inr(existing)), step="no_change", code=None)
@@ -517,6 +598,18 @@ def propose_set_budget(user_id: str, trip, amount: Any, lang: str, redis_conn, c
         pc = P.save(redis_conn, user_id, conversation_id, "set_trip_budget", summary,
                     {"trip_id": row.id, "amount": int(said) if said == int(said) else said})
         return _result(summary, step="ask", pending=pc)
+
+
+def _refit_hint(db, row, amount: float, lang: str) -> str:
+    """After the budget is saved: when the plan's cost no longer matches it, say how to refit (a hint, nothing chained)."""
+    try:
+        import itinerary_service as svc
+        planned = svc.plan_cost(db, row.id)["total"]   # activities + travel, as the budget strip and Budget AI
+    except Exception:
+        return ""
+    if planned <= 0 or abs(planned - amount) < 0.5:
+        return ""
+    return " " + _t("budget_refit_hint", lang, planned=_inr(planned))
 
 
 # ---------------- the confirm turn
@@ -541,6 +634,7 @@ def apply_confirmed(pending: Dict[str, Any], user_id: str, lang: str, redis_conn
                 amount = float(data.get("amount"))
                 svc.set_trip_budget_amount(s, trip_id, amount)   # checks the range again
                 text = _t("budget_set_done", lang, new=_inr(amount))
+                text += _refit_hint(s, row, amount, lang)
                 route, _ = pages.resolve("itinerary", None, True)
             elif tool == "optimize_day":
                 if not check_ai_rate_limit(user_id, redis_conn):
@@ -552,14 +646,22 @@ def apply_confirmed(pending: Dict[str, Any], user_id: str, lang: str, redis_conn
                 n = int(data.get("day_number") or 0)
                 text = summarize_day_order(acts, n, lang)
                 route, _ = pages.resolve("itinerary", n if 1 <= n <= pages.MAX_DAY else None, True)
-            elif tool in ("weather_replan", "optimize_budget"):
+            elif tool == "optimize_budget":
+                import budget_rebalance as BR
+                try:
+                    res = BR.apply(s, redis_conn, user_id, trip_id, data.get("proposal_id"),
+                                   list(data.get("change_ids") or []))
+                except (BR.StaleProposal, BR.ProposalExpired):
+                    return _result(_t("stale", lang), action="smart_failed", step="failed", code="stale")
+                text = _t("applied", lang, what=summarize_replacements(data.get("actions") or [], lang, past=True) + ".")
+                route, _ = pages.resolve("itinerary", None, True)
+            elif tool == "weather_replan":
                 actions = [a for a in (data.get("actions") or []) if normalize_action(a)][:MAX_ACTIONS]
-                res = svc.execute_refinement_actions_service(s, trip_id, actions)
+                # an indoor swap for rain isn't a budget change: no budget cap, done / booked stops are skipped
+                res = svc.execute_refinement_actions_service(s, trip_id, actions, enforce_budget=False)
                 done = int((res or {}).get("executedCount") or 0)
                 if done == 0:
                     return _result(_t("stale", lang), action="smart_failed", step="failed", code="stale")
-                if data.get("set_budget") is not None:
-                    svc.set_trip_budget_amount(s, trip_id, float(data["set_budget"]))
                 text = _t("applied", lang, what=summarize_replacements(actions, lang, past=True) + ".")
                 n = int(data.get("day_number") or 0)
                 route, _ = pages.resolve("itinerary", n if 1 <= n <= pages.MAX_DAY else None, True)

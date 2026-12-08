@@ -10,6 +10,7 @@ import { ItineraryAiDialog } from './ItineraryAiDialog';
 import { Trip3DFlyoverButton } from '../map/Trip3DFlyover';
 import { TravelFromHere, TravelOriginBar } from './TravelLeg';
 import { TripBudgetStrip } from './TripBudgetStrip';
+import { BudgetRebalanceDialog } from './BudgetRebalanceDialog';
 import { MAX_LEGS_PER_DAY } from '../map/mapLogic';
 import { PlanCardInfo, PlanDayLabel, UnresolvedStopNote } from './PlanCardInfo';
 import { PlaceVerifyLabel } from './PlaceVerifyLabel';
@@ -28,7 +29,7 @@ const aiActionClassName =
 export const ItineraryView: React.FC = () => {
   const navigate = useNavigate();
   const { openCabModal, openInAppNavigation, openSwapAssistant } = useApp();
-  const { currentTrip, currentItinerary, optimizeDayItinerary, optimizeBudget, weatherReplan, setActivityDone, refetchItinerary, transports, trips, isLoading: isTripsLoading } = useTrip();
+  const { currentTrip, currentItinerary, optimizeDayItinerary, weatherReplan, setActivityDone, refetchItinerary, transports, trips, isLoading: isTripsLoading } = useTrip();
   const detail = useAppSelector(s => selectTripDetail(s, currentTrip?.id));
   const loadError = detail?.loadError;
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
@@ -54,15 +55,7 @@ export const ItineraryView: React.FC = () => {
   const [optStatusMessage, setOptStatusMessage] = useState<string | null>(null);
 
   // Custom UI Modals for Budget AI and Weather AI (Replaces raw browser alerts)
-  const [budgetAnalysisModal, setBudgetAnalysisModal] = useState<{
-    isOpen: boolean;
-    data: {
-      projectedCost: number;
-      targetBudget: number;
-      savingsRequired: number;
-      recommendations: any[];
-    } | null;
-  }>({ isOpen: false, data: null });
+  const [budgetAiOpen, setBudgetAiOpen] = useState(false);
 
   const [weatherReplanModal, setWeatherReplanModal] = useState<{
     isOpen: boolean;
@@ -130,29 +123,10 @@ export const ItineraryView: React.FC = () => {
     }
   };
 
-  const handleRunBudgetOptimization = async (event: React.MouseEvent<HTMLButtonElement>) => {
+  const handleOpenBudgetAi = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (!currentTrip?.id) return;
     aiTrigger.current = event.currentTarget;
-    setIsOptimizing(true);
-    setOptStatusMessage("Analyzing expenses against budget...");
-    try {
-      const res = await optimizeBudget(currentTrip.id);
-      setBudgetAnalysisModal({
-        isOpen: true,
-        data: {
-          projectedCost: res.projectedCost || 0,
-          targetBudget: res.targetBudget ?? currentTrip?.budget?.targetAmount ?? 0,
-          savingsRequired: res.savingsRequired || 0,
-          recommendations: res.recommendations || []
-        }
-      });
-      setOptStatusMessage(null);
-    } catch (err: any) {
-      setErrorMessage(err.message || "Failed to run budget optimization");
-      setOptStatusMessage(null);
-    } finally {
-      setIsOptimizing(false);
-    }
+    setBudgetAiOpen(true);
   };
 
   const handleRunWeatherReplan = async (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -668,7 +642,7 @@ export const ItineraryView: React.FC = () => {
 
       <button
         type="button"
-        onClick={handleRunBudgetOptimization}
+        onClick={handleOpenBudgetAi}
         disabled={isOptimizing}
         className={aiActionClassName}
       >
@@ -689,64 +663,14 @@ export const ItineraryView: React.FC = () => {
   const overlays = (
     <>
 
-      {budgetAnalysisModal.isOpen && budgetAnalysisModal.data && (
-        <ItineraryAiDialog
-          icon={Wallet}
-          title="AI Budget Intelligence"
-          description="Smart expense tracking & cost saving recommendations"
-          actionLabel="Done & Save"
+      {budgetAiOpen && currentTrip && (
+        <BudgetRebalanceDialog
+          tripId={currentTrip.id}
           onDismiss={() => {
-            setBudgetAnalysisModal({ isOpen: false, data: null });
+            setBudgetAiOpen(false);
             aiTrigger.current?.focus({ preventScroll: true });
           }}
-        >
-          <dl className="grid gap-2 sm:grid-cols-3 sm:text-center">
-            {[
-              { label: 'Projected', value: budgetAnalysisModal.data.projectedCost, valueStyle: 'text-(--color-text-primary)' },
-              { label: 'Target', value: budgetAnalysisModal.data.targetBudget, valueStyle: 'text-(--color-primary)' },
-              { label: 'Savings Rec.', value: budgetAnalysisModal.data.savingsRequired, valueStyle: 'text-(--itinerary-accent)', savings: true },
-            ].map(({ label, value, valueStyle, savings }) => (
-              <div
-                key={label}
-                className={`flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 rounded-2xl border px-2.5 py-2 sm:block sm:p-3 ${
-                  savings
-                    ? 'border-(--itinerary-border) bg-(--itinerary-accent-surface)'
-                    : 'border-(--itinerary-border) bg-(--color-surface-elevated)'
-                }`}
-              >
-                <dt className={`text-[10px] font-bold uppercase ${savings ? 'text-(--itinerary-accent)' : 'text-(--color-text-secondary)'}`}>
-                  {label}
-                </dt>
-                <dd className={`min-w-0 text-sm font-black tabular-nums ${valueStyle}`}>
-                  ₹{value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-
-          <div className="space-y-2">
-            <h4 className="text-xs font-extrabold uppercase text-(--itinerary-accent) tracking-wider">AI Optimization Tips</h4>
-            {budgetAnalysisModal.data.recommendations.length === 0 ? (
-              <p className="text-xs text-(--itinerary-muted) font-medium p-3 bg-(--color-surface-elevated) rounded-2xl text-center">
-                Your trip budget is well-balanced! No immediate cuts needed.
-              </p>
-            ) : (
-              budgetAnalysisModal.data.recommendations.map((rec: any, idx: number) => (
-                <div key={idx} className="p-3 rounded-2xl bg-(--color-surface-elevated) border border-(--itinerary-border) flex items-start gap-2.5">
-                  <Sparkles className="w-4 h-4 text-[var(--color-primary)] shrink-0 mt-0.5" />
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="text-xs font-bold text-[var(--color-text-primary)]">{rec.reason || rec.suggestion || rec}</p>
-                    {rec.estimatedSavings && (
-                      <span className="text-[10px] font-bold text-[var(--color-primary)] bg-[#E8F0EE] dark:bg-[#12332B] px-2 py-0.5 rounded-md inline-block">
-                        Save up to ₹{rec.estimatedSavings}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </ItineraryAiDialog>
+        />
       )}
 
       {weatherReplanModal.isOpen && weatherReplanModal.data && (

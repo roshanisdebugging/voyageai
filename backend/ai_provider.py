@@ -65,9 +65,11 @@ class AIProviderInterface(ABC):
         pass
 
     @abstractmethod
-    def generate_budget_optimization(self, trip_budget: Dict[str, Any], current_costs: Dict[str, Any], activities: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def generate_budget_rebalance(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Generates budget optimization recommendations.
+        Proposes replacement / removal candidates that move a trip's planned activity cost toward a new budget.
+        context: see budget_rebalance.build_ai_context. Returns {"candidates": [{activityId, kind, replacement?, reason}]}.
+        The server (budget_rebalance.py) validates every candidate; nothing here is trusted.
         """
         pass
 
@@ -729,41 +731,51 @@ class MockAIProvider(AIProviderInterface):
             optimized.append(updated)
         return optimized
 
-    def generate_budget_optimization(self, trip_budget: Dict[str, Any], current_costs: Dict[str, Any], activities: List[Dict[str, Any]]) -> Dict[str, Any]:
-        target_budget = trip_budget.get("targetAmount") or 0
-        current_projected = current_costs.get("totalProjected", 35000)
-        savings_needed = max(0, current_projected - target_budget)
-
-        recs = []
-        for act in activities:
-            if act.get("estimatedCostInr", 0) > 600:
-                recs.append({
-                    "type": "REPLACE_ACTIVITY",
-                    "activityId": act.get("id"),
-                    "activityTitle": act.get("title"),
-                    "currentCost": act.get("estimatedCostInr"),
-                    "replacementCost": 200,
-                    "savings": act.get("estimatedCostInr", 0) - 200,
-                    "replacement": {
-                        "name": f"Free Heritage Walk & Local Exploration near {act.get('locationName', 'City Center')}",
-                        "description": "Guided walking tour exploring local markets and historic architecture.",
-                        "timeSlot": act.get("timeSlot", "10:00 AM"),
-                        "locationName": act.get("locationName", "City Center"),
-                        "latitude": act.get("latitude", 15.54),
-                        "longitude": act.get("longitude", 73.75),
-                        "estimatedCost": 200
-                    },
-                    "reason": "Reduces activity cost while preserving cultural experience"
-                })
-                if len(recs) >= 2:
-                    break
-
-        return {
-            "currentProjectedCost": current_projected,
-            "targetBudget": target_budget,
-            "savingsRequired": savings_needed,
-            "recommendations": recs
-        }
+    def generate_budget_rebalance(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """Deterministic candidates for AI_PROVIDER=mock and tests: a cheaper walk for a CUT (the priciest stops
+        first; a stop over ₹300 is replaced, the others dropped), a pricier stop for an UPGRADE."""
+        direction = context.get("direction")
+        acts = sorted(context.get("activities") or [], key=lambda a: -(a.get("cost") or 0))
+        out = []
+        for n, act in enumerate(acts, 1):
+            cost = int(act.get("cost") or 0)
+            place = act.get("locationName") or act.get("title") or "City Center"
+            opts = act.get("options")
+            if opts is not None:      # opening hours on: only a listed open place, never an invented one
+                if direction == "CUT" and cost > 0:
+                    if cost > 300 and opts:
+                        out.append({"activityId": act["id"], "kind": "REPLACE",
+                                    "replacement": {"placeRef": opts[0]["ref"], "name": opts[0]["name"],
+                                                    "description": "Open at this time and cheaper.",
+                                                    "locationName": opts[0]["name"], "estimatedCost": max(0, cost // 4)},
+                                    "reason": "Open at this time, at a fraction of the cost."})
+                    else:
+                        out.append({"activityId": act["id"], "kind": "REMOVE", "reason": "A paid stop that can be skipped."})
+                elif direction == "UPGRADE" and opts:
+                    out.append({"activityId": act["id"], "kind": "REPLACE",
+                                "replacement": {"placeRef": opts[0]["ref"], "name": opts[0]["name"],
+                                                "description": "A better-rated place open at this time.",
+                                                "locationName": opts[0]["name"], "estimatedCost": cost + max(100, cost // 2)},
+                                "reason": "A better-rated place, open at this time."})
+                continue
+            if direction == "CUT" and cost > 0:
+                if cost > 300:
+                    out.append({"activityId": act["id"], "kind": "REPLACE",
+                                "replacement": {"name": f"Old Town Heritage Walk {n}",
+                                                "description": "Guided walk through the local markets and old streets.",
+                                                "locationName": place, "latitude": act.get("latitude"), "longitude": act.get("longitude"),
+                                "estimatedCost": max(0, cost // 4)},
+                                "reason": "Keeps the area and the time slot, at a fraction of the cost."})
+                else:
+                    out.append({"activityId": act["id"], "kind": "REMOVE", "reason": "A small paid stop that can be skipped."})
+            elif direction == "UPGRADE":
+                out.append({"activityId": act["id"], "kind": "REPLACE",
+                            "replacement": {"name": f"Premium Local Experience {n}",
+                                            "description": "A guided, higher-end version of this stop.",
+                                            "locationName": place, "latitude": act.get("latitude"), "longitude": act.get("longitude"),
+                                            "estimatedCost": cost + max(100, cost // 2)},
+                            "reason": "A better-rated experience in the same area."})
+        return {"candidates": out}
 
     def generate_weather_replan(self, forecast: Dict[str, Any], activities: List[Dict[str, Any]]) -> Dict[str, Any]:
         recs = []
@@ -1069,57 +1081,58 @@ Output ONLY valid JSON:
             logger.warning(f"[DAY OPTIMIZATION WARN] Live Gemini call failed: {e}.")
         raise RuntimeError("AI_GENERATION_ERROR: Gemini did not return a usable generate_day_optimization result")
 
-    def generate_budget_optimization(self, trip_budget: Dict[str, Any], current_costs: Dict[str, Any], activities: List[Dict[str, Any]]) -> Dict[str, Any]:
-        prompt = f"""You are VoyageAI's Budget Optimization Specialist. Identify disproportionately expensive activities in the itinerary and propose lower-cost, high-value alternatives to meet the target budget.
+    def generate_budget_rebalance(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        direction = context.get("direction")
+        gap = int(context.get("gap") or 0)
+        if direction == "CUT":
+            goal = (f"The plan costs ₹{gap:,} more than the budget. Propose as many changes as it takes to save MORE than "
+                    f"₹{gap:,} in total (extra candidates are fine: the server picks the best set).\n"
+                    "- REPLACE: a cheaper real place of the same kind, in the same area and time slot.\n"
+                    "- REMOVE: drop a paid stop. Use removals freely whenever cheaper swaps alone can't close the gap.\n"
+                    "Every replacement must cost LESS than the activity it replaces.")
+        else:
+            goal = (f"The budget is ₹{gap:,} above what the plan costs. Propose upgrades that together add up to AT MOST ₹{gap:,}. "
+                    "Do not exceed it: the server drops what does not fit.\n"
+                    "- REPLACE only, never REMOVE: a better-rated or more memorable real place of the same kind, in the same "
+                    "area and time slot, matching the travel style.\n"
+                    "Every replacement must cost MORE than the activity it replaces, and the extra for each must be at most "
+                    f"₹{gap:,}.")
+        hours_rule = ("\n4. OPENING HOURS: each activity lists `options`: the only places open at its date and time. A "
+                      "replacement MUST be one of that activity's options: copy its `ref` into `placeRef` and its `name` "
+                      "into `name`. An activity with no options can only be removed (CUT) or left as it is."
+                      if context.get("hoursChecked") else "")
+        ref_field = '"placeRef": "P1a2b3c4", ' if context.get("hoursChecked") else ""
+        prompt = f"""You are VoyageAI's trip budget planner. A traveller changed their trip's budget. Adjust an already-planned itinerary by replacing or removing activities. You never add activities, move days, or change dates.
 
-FINANCIAL SNAPSHOT:
-- Target Budget: ₹{(trip_budget.get('targetAmount') or 0)}
-- Current Total Projected: ₹{current_costs.get('totalProjected', 35000)}
-- Deficit to Cut: ₹{max(0, current_costs.get('totalProjected', 35000) - (trip_budget.get('targetAmount') or 0))}
+TRIP: {context.get('destination') or 'the destination'} | travellers: {context.get('travelers') or 1} | travel style: {context.get('travelStyle') or 'any'} | purpose: {context.get('purpose') or 'leisure'}
+All costs are in rupees (INR) for the whole group.
+Budget: ₹{int(context.get('newBudget') or 0):,}. Planned activity cost now: ₹{int(context.get('planned') or 0):,}.{f" Travel there and back (fixed, not yours to change): ₹{int(context['travel']):,}." if context.get('travel') else ""}{f" Kept for stays and everyday meals: ₹{int(context['reserve']):,}." if context.get('reserve') else ""}
 
-SCHEDULED ACTIVITIES:
-{json.dumps(activities, indent=2)}
+GOAL:
+{goal}
 
-INSTRUCTIONS:
-1. Target activities where premium costs can be reduced without ruining the travel experience.
-2. Math check: Ensure `currentCost - replacementCost = savings` exactly.
-3. Match the replacement's `timeSlot` and geographical vicinity to the original activity.
+CHANGEABLE ACTIVITIES (id, day, time, title, place, cost):
+{json.dumps(context.get('activities') or [], ensure_ascii=False)}
+
+RULES:
+1. Only use activity ids from the list above.
+2. A replacement must be a real, named, specific place or experience that exists in or near {context.get('destination') or 'the destination'}. Never a generic name such as "local restaurant" or "city walk". Do not repeat a place that is already in the itinerary.
+3. Keep the replacement near the original (same area). Give a realistic total cost in rupees for the group, and the place's approximate latitude and longitude.{hours_rule}
 
 Output ONLY valid JSON:
-{{
-  "currentProjectedCost": {current_costs.get('totalProjected', 35000)},
-  "targetBudget": {(trip_budget.get('targetAmount') or 0)},
-  "savingsRequired": {max(0, current_costs.get('totalProjected', 35000) - (trip_budget.get('targetAmount') or 0))},
-  "recommendations": [
-    {{
-      "type": "REPLACE_ACTIVITY",
-      "activityId": "original_activity_id",
-      "activityTitle": "Original Activity Title",
-      "currentCost": 1200,
-      "replacementCost": 300,
-      "savings": 900,
-      "replacement": {{
-        "name": "High-Value Alternative Title",
-        "description": "Why this is an authentic, budget-friendly replacement.",
-        "timeSlot": "Original or adjusted timeSlot",
-        "locationName": "Specific Place Name",
-        "latitude": 15.54,
-        "longitude": 73.75,
-        "estimatedCost": 300
-      }},
-      "reason": "Clear financial and experiential justification."
-    }}
-  ]
-}}
+{{"candidates": [
+  {{"activityId": "id from the list", "kind": "REPLACE", "replacement": {{{ref_field}"name": "Specific Place Name", "description": "One sentence on what it is.", "locationName": "Specific Place Name", "latitude": 15.54, "longitude": 73.75, "estimatedCost": 300}}, "reason": "One short sentence."}},
+  {{"activityId": "id from the list", "kind": "REMOVE", "reason": "One short sentence."}}
+]}}
 """
         try:
-            raw_text = self._execute_gemini_request(prompt, temperature=0.2, timeout=15)
+            raw_text = self._execute_gemini_request(prompt, temperature=0.2, timeout=25)
             data = json.loads(raw_text)
-            if "recommendations" in data:
+            if isinstance(data, dict) and isinstance(data.get("candidates"), list):
                 return data
         except Exception as e:
-            logger.warning(f"[BUDGET OPTIMIZATION WARN] Live Gemini call failed: {e}.")
-        raise RuntimeError("AI_GENERATION_ERROR: Gemini did not return a usable generate_budget_optimization result")
+            logger.warning(f"[BUDGET REBALANCE WARN] Live call failed: {type(e).__name__}")
+        raise RuntimeError("AI_GENERATION_ERROR: no usable generate_budget_rebalance result")
 
     def generate_weather_replan(self, forecast: Dict[str, Any], activities: List[Dict[str, Any]]) -> Dict[str, Any]:
         prompt = f"""You are VoyageAI's Dynamic Weather Re-planning Assistant.

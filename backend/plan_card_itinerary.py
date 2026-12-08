@@ -286,8 +286,20 @@ def generate(trip, db, card: pilgrimage.Card, search_fn: Callable = None, comple
     progress = dict(trip.progress or {})
     progress["totalActivitiesCount"] = total
     trip.progress = progress
+    # The stay / meals reserve the itinerary strip uses for "Ramp up" (the AI-built path stores it too).
+    budget = dict(trip.budget or {})
+    try:
+        target = float(budget.get("targetAmount") or 0)
+    except (TypeError, ValueError):
+        target = 0
+    if target > 0:
+        import budget_guard
+        budget["reserve"] = budget_guard.reserve_parts_for_trip(trip, target)
+        trip.budget = budget
     trip.itinerary_status = "READY"
     trip.updated_at = now
+    from trip_lifecycle import count_ready_trip
+    count_ready_trip(db, trip, first_build=existing is None)     # counted when READY (PLAN.md T7)
     db.commit()
     s = built["stats"]
     ai_days = sum(1 for d in day_info if d["source"] == "ai")

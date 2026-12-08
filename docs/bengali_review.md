@@ -269,6 +269,11 @@ for Bengali and are not listed. Generated from the source (`voice/*.py`, `bookin
 | `voice/tools/smart.py:ONE_STOP` | one stop | একটা জায়গা |
 | `voice/tools/smart.py:TEXT[applied]` | Done. {what} | হয়ে গেছে। {what} |
 | `voice/tools/smart.py:TEXT[budget_ask_amount]` | What should the budget be? | বাজেট কত রাখব? |
+| `voice/tools/smart.py:TEXT[budget_cut_q]` | To fit {budget}, shall I {what}? That saves {saving} and the plan total becomes {total}. | {budget}-এর মধ্যে আনতে {what}? {saving} বাঁচবে, মোট হবে {total}। |
+| `voice/tools/smart.py:TEXT[budget_up_q]` | To use your {budget} budget, shall I {what}? That adds {extra} and the plan total becomes {total}. | {budget} বাজেটে কাজে লাগাতে {what}? {extra} বেশি লাগবে, মোট হবে {total}। |
+| `voice/tools/smart.py:TEXT[budget_no_upgrade_save_q]` | I couldn't find a change that fits. Set the trip budget to {new}? | মানানসই কোনো বদল পেলাম না। ট্রিপের বাজেট {new} করে দেব? |
+| `voice/tools/smart.py:TEXT[budget_shortfall]` | The plan will still be {short} over. | তবু প্ল্যান {short} বেশি থাকবে। |
+| `voice/tools/smart.py:TEXT[budget_refit_hint]` | The plan currently costs {planned}. Say 'fit the plan to the budget' to adjust it. | প্ল্যান এখন {planned}। মেলাতে 'বাজেটে ফিট করো' বলুন। |
 | `voice/tools/smart.py:TEXT[budget_change_q]` | Change the trip budget from {old} to {new}? | ট্রিপের বাজেট {old} থেকে {new} করে দেব? |
 | `voice/tools/smart.py:TEXT[budget_high]` | The budget can be at most {max} rupees. How much is it? | বাজেট সর্বোচ্চ {max} টাকা হতে পারে, কত? |
 | `voice/tools/smart.py:TEXT[budget_low]` | The budget must be at least {min} rupees. How much is it? | বাজেট অন্তত {min} টাকা হতে হবে, কত? |

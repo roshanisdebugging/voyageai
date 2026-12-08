@@ -82,9 +82,61 @@ export interface ItineraryActivity {
   /** Place check (AI itineraries): Google's place id when found; null / missing = not checked (older trips too). */
   placeId?: string | null;
   verifyStatus?: PlaceVerifyStatus | null;
+  /** 'open' = checked against Google's opening hours for its day and time; null / missing = no hours check (older
+   *  trips, travel and generic lines). Closed places are never shown, so there is no 'closed' value. */
+  hoursStatus?: HoursStatus | null;
 }
 
+export type HoursStatus = 'open';
+
 export type PlaceVerifyStatus = 'verified' | 'not_found' | 'far';
+
+/** Budget AI (backend/budget_rebalance.py): CUT = plan is over the budget, UPGRADE = room to spare, FITS = nothing to change. */
+export type RebalanceDirection = 'CUT' | 'UPGRADE' | 'FITS';
+
+export interface BudgetRebalanceChange {
+  id: string;
+  kind: 'REPLACE' | 'REMOVE';
+  activityId: string;
+  dayNumber: number;
+  date: string;
+  timeSlot: string;
+  before: { title: string; locationName?: string; cost: number };
+  /** null for REMOVE. verifyStatus null = not checked on Google. */
+  after: {
+    title: string;
+    description?: string;
+    locationName?: string;
+    cost: number;
+    verifyStatus: PlaceVerifyStatus | null;
+    hoursStatus?: HoursStatus | null;
+  } | null;
+  /** rupees added (+) or saved (-) by this change, worked out on the server from the saved costs */
+  delta: number;
+  reason: string;
+  recommended: boolean;
+}
+
+export interface BudgetRebalanceProposal {
+  /** null when the preview could not be stored (nothing can be applied) or there is nothing to change */
+  proposalId: string | null;
+  direction: RebalanceDirection;
+  currentBudget: number | null;
+  newBudget: number;
+  plannedBefore: number;
+  plannedAfter: number;
+  reachesTarget: boolean;
+  shortfall: number;
+  lockedCost: number;
+  changes: BudgetRebalanceChange[];
+  notes: string[];
+}
+
+export interface BudgetRebalanceApplied {
+  undoId: string | null;
+  applied: number;
+  plannedAfter: number;
+}
 
 export interface ItineraryDay {
   id: string;
@@ -140,6 +192,21 @@ export interface TripBudget {
   level?: BudgetLevel;
   targetAmount?: number | null;
   currency?: string;
+  /** What fitting the new plan to the budget did (the server trims the plan so it costs at most the budget). */
+  autoFit?: { removed: number; saved: number; fits: boolean; total: number; travel: number; over: number } | null;
+  /** What an upgrade keeps for stays and everyday meals (hotels have no price in the plan); a target, never a cut. */
+  reserve?: { stays: number; meals: number } | null;
+}
+
+/** POST /api/budget/check: is this amount realistic for the trip (length, group, distance)? */
+export interface BudgetCheck {
+  verdict: 'TOO_LOW' | 'TIGHT' | 'OK' | 'HIGH' | 'TOO_HIGH';
+  ok: boolean;
+  message: string;
+  floor: number;
+  comfortableMin: number;
+  ceiling: number;
+  suggestedAmount: number | null;
 }
 
 export interface TripDraft {

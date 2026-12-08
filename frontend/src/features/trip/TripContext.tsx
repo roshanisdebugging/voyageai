@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useStore } from 'react-redux';
-import type { Trip, TripDraft, CreateTripPayload, TripStatus, Itinerary, ItineraryStatus, TripStay, TripTransport, TripExpense } from './types';
+import type { Trip, TripDraft, CreateTripPayload, TripStatus, Itinerary, ItineraryStatus, TripStay, TripTransport, TripExpense, BudgetRebalanceProposal, BudgetRebalanceApplied } from './types';
 import { tripRepository } from './tripRepository';
+import { readyEventOutcome } from './itineraryEvents';
 import { useAuth } from '../../auth/AuthContext';
 import { wsClient, WsError } from '../../services/wsClient';
 import { PlanLimitError, parsePlanLimit } from '../../services/billingApi';
@@ -9,11 +10,12 @@ import { useSyncRevalidation } from '../../utils/useSyncRevalidation';
 import { getApiBaseUrl, fetchWithAuth } from '../../config/apiConfig';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import type { RootState } from '../../store/store';
-import { fetchUserTrips, setTrips, upsertTrip, invalidateTrips } from '../../store/reducers/tripsSlice';
+import { fetchUserTrips, setTrips, upsertTrip, removeTrip, invalidateTrips } from '../../store/reducers/tripsSlice';
 import {
   fetchTripDetail,
   fetchTripPackage,
   upsertTripDetail,
+  removeTripDetail,
   selectTripDetail,
   type TripDetail,
 } from '../../store/reducers/tripDetailsSlice';
@@ -45,7 +47,13 @@ interface TripContextType {
   swapActivity: (tripId: string, activityId: string, payload: { itineraryId?: string; dayId?: string; replacement: any }) => Promise<void>;
   refetchItinerary: (tripId?: string) => Promise<void>;
   optimizeDayItinerary: (tripId: string, dayId: string, goal?: string) => Promise<any>;
-  optimizeBudget: (tripId: string) => Promise<any>;
+  /** Budget AI preview for a new budget: nothing is saved. Throws with the server's words when it can't be made. */
+  proposeBudgetRebalance: (tripId: string, amount: number) => Promise<BudgetRebalanceProposal>;
+  /** Saves the budget and the ticked changes in one go (proposalId null / no ids = save the budget only). */
+  applyBudgetRebalance: (tripId: string, proposalId: string | null, changeIds: string[], amount: number) => Promise<BudgetRebalanceApplied>;
+  undoBudgetRebalance: (tripId: string, undoId: string) => Promise<void>;
+  /** The last Budget AI apply that can still be undone (null when none / expired). */
+  lastBudgetUndo: (tripId: string) => Promise<{ undoId: string; changes: number; previousAmount: number | null; appliedAt: string } | null>;
   weatherReplan: (tripId: string) => Promise<any>;
   executeRefinement: (tripId: string, actions: any[]) => Promise<any>;
   setActivityDone: (tripId: string, activityId: string, done: boolean) => Promise<void>;
@@ -59,7 +67,15 @@ export interface ItineraryReadyNotice {
   tripId: string;
   tripTitle: string;
   status: 'READY' | 'FAILED';
+  /** FAILED: the server's plain reason ("We couldn't reach Google…"). */
+  message?: string;
+  /** FAILED on a new trip: the server deleted it (nothing saved or counted); the trip is gone from the list. */
+  deleted?: boolean;
 }
+
+/** Shown when a create request can't reach the server: nothing was made or counted. */
+export const CREATE_UNREACHABLE = "We couldn't reach VoyageAI. Check your connection and try again. This trip wasn't made or counted.";
+export const CREATE_OFFLINE = "You're offline. Connect to the internet and try again. Nothing was sent.";
 
 const TripContext = createContext<TripContextType | undefined>(undefined);
 
@@ -169,15 +185,24 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (!isAuthenticated) return;
     const handleReadyNotice = (payload: any) => {
-      const tripId = payload?.trip_id || payload?.tripId;
+      const outcome = readyEventOutcome(payload);
+      const tripId = outcome.tripId;
       if (!tripId) return;
-      const status: 'READY' | 'FAILED' = payload?.status === 'FAILED' ? 'FAILED' : 'READY';
       const trip = tripsRef.current.find(t => t.id === tripId);
-      if (trip) dispatch(upsertTrip({ ...trip, itineraryStatus: status }));
+      if (outcome.remove) {
+        // A new trip whose generation failed was deleted on the server: never show it (or a stale plan) again.
+        dispatch(removeTrip(tripId));
+        dispatch(removeTripDetail(tripId));
+      } else if (trip) {
+        // READY, or a failed regenerate (the server kept the old plan): the trip is READY.
+        dispatch(upsertTrip({ ...trip, itineraryStatus: outcome.itineraryStatus }));
+      }
       setReadyNotice(prev => ({
         tripId,
         tripTitle: trip?.title || prev?.tripTitle || 'Your trip',
-        status,
+        status: outcome.status,
+        message: outcome.message,
+        deleted: outcome.remove,
       }));
     };
     return wsClient.on('ITINERARY_READY', handleReadyNotice);
@@ -192,11 +217,17 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handleItineraryReady = (payload: any) => {
       const payloadTripId = payload?.trip_id || payload?.tripId || payload?.id;
       if (!payloadTripId || payloadTripId === currentTripId) {
-        const finalStatus = payload?.status === 'FAILED' ? 'FAILED' : 'READY';
-        setItineraryStatus(finalStatus);
+        if (readyEventOutcome(payload).remove) {
+          // The trip no longer exists (the global notice removes it from the store and shows why).
+          tripRepository.setCurrentTripId(null, userId);
+          setCurrentTripIdState(null);
+          return;
+        }
+        // A failed regenerate keeps the old plan: show it again (the notice says why the new one wasn't made).
+        setItineraryStatus('READY');
         const trip = tripsRef.current.find(t => t.id === currentTripId);
-        if (trip) dispatch(upsertTrip({ ...trip, itineraryStatus: finalStatus }));
-        if (finalStatus === 'READY') dispatch(fetchTripDetail({ tripId: currentTripId, force: true }));
+        if (trip) dispatch(upsertTrip({ ...trip, itineraryStatus: 'READY' }));
+        dispatch(fetchTripDetail({ tripId: currentTripId, force: true }));
       }
     };
 
@@ -216,7 +247,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubscribeUpdated();
       unsubscribeGenCompleted();
     };
-  }, [currentTripId, dispatch]);
+  }, [currentTripId, dispatch, userId]);
 
   // ── Debounced window-focus revalidation of the selected itinerary ──
   useEffect(() => {
@@ -333,6 +364,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error('Trip end date cannot be earlier than start date.');
     }
 
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error(CREATE_OFFLINE);
+    }
+
     setCreating(true);
     let createdTrip: Trip;
 
@@ -342,12 +377,22 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch (wsErr) {
         const wsLimit = wsErr instanceof WsError ? parsePlanLimit(wsErr.status ?? 0, wsErr.data) : null;
         if (wsLimit) throw new PlanLimitError(wsLimit); // HTTP would only be refused again
+        // The server answered (e.g. 503 Google unreachable, 400 no places with hours): HTTP would only be refused
+        // again, and nothing was saved or counted. Show its message as is.
+        if (wsErr instanceof WsError && typeof wsErr.status === 'number' && wsErr.status >= 400 && wsErr.status !== 401) {
+          throw new Error(wsErr.message);
+        }
         console.warn('WebSocket trip creation failed, retrying over HTTP.', wsErr);
         try {
-          const res = await fetchWithAuth(`${getApiBaseUrl()}/api/trips`, {
-            method: 'POST',
-            body: JSON.stringify({ ...payload, clientRequestId }),
-          });
+          let res: Response;
+          try {
+            res = await fetchWithAuth(`${getApiBaseUrl()}/api/trips`, {
+              method: 'POST',
+              body: JSON.stringify({ ...payload, clientRequestId }),
+            });
+          } catch {
+            throw new Error(typeof navigator !== 'undefined' && navigator.onLine === false ? CREATE_OFFLINE : CREATE_UNREACHABLE);
+          }
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
             const limit = parsePlanLimit(res.status, errData);
@@ -450,6 +495,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await wsClient.sendRequest('trips:swap_activity', { trip_id: tripId, activity_id: activityId, ...payload });
     } catch (wsErr) {
+      // A server refusal (409 closed at that time, 503 hours can't be checked, 422 outside the trip area) is final:
+      // REST would refuse it the same way. Only a transport failure falls back.
+      if (wsErr instanceof WsError && typeof wsErr.status === 'number' && wsErr.status >= 400 && wsErr.status !== 401) {
+        throw new Error(wsErr.message || "Couldn't swap this activity. Please try again.");
+      }
       console.warn('WebSocket swap_activity failed, trying HTTP PATCH fallback...', wsErr);
       try {
         const res = await fetchWithAuth(`${getApiBaseUrl()}/api/trips/${tripId}/itinerary/activities/${activityId}`, {
@@ -475,9 +525,62 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return data;
   }, [reconcileItinerary]);
 
-  const optimizeBudget = useCallback(async (tripId: string): Promise<any> => {
-    return wsClient.sendRequest('trips:optimize_budget', { trip_id: tripId });
+  /**
+   * Budget AI call: WS first. A server refusal (a WsError with a status: stale plan 409, expired preview 410, rate
+   * limit...) is final and is shown as is; only a transport failure falls back to the REST route, which answers the same.
+   */
+  const rebalanceCall = useCallback(async (
+    action: string, payload: Record<string, unknown>,
+    rest: { path: string; method: 'GET' | 'POST'; body?: unknown },
+  ): Promise<any> => {
+    try {
+      return await wsClient.sendRequest(action, payload);
+    } catch (err) {
+      if (err instanceof WsError && err.status !== undefined) throw err;
+      const http = await fetchWithAuth(`${getApiBaseUrl()}${rest.path}`, {
+        method: rest.method,
+        ...(rest.method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rest.body ?? {}) } : {}),
+      });
+      const body = await http.json().catch(() => ({}));
+      if (!http.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Budget AI could not finish. Please try again.');
+      return body;
+    }
   }, []);
+
+  const proposeBudgetRebalance = useCallback(async (tripId: string, amount: number): Promise<BudgetRebalanceProposal> => {
+    return rebalanceCall('trips:budget_rebalance_propose', { trip_id: tripId, amount },
+      { path: `/api/trips/${tripId}/budget/rebalance`, method: 'POST', body: { amount } });
+  }, [rebalanceCall]);
+
+  const applyBudgetRebalance = useCallback(async (
+    tripId: string, proposalId: string | null, changeIds: string[], amount: number,
+  ): Promise<BudgetRebalanceApplied> => {
+    const res = await rebalanceCall('trips:budget_rebalance_apply',
+      { trip_id: tripId, proposalId: proposalId || '', changeIds, amount },
+      { path: `/api/trips/${tripId}/budget/rebalance/${proposalId || 'none'}/apply`, method: 'POST', body: { changeIds, amount } });
+    if (res?.trip?.id === tripId) dispatch(upsertTrip(res.trip));
+    else dispatch(fetchUserTrips({ force: true }));
+    await reconcileItinerary(tripId);
+    return { undoId: res?.undoId ?? null, applied: res?.applied ?? 0, plannedAfter: res?.plannedAfter ?? 0 };
+  }, [rebalanceCall, dispatch, reconcileItinerary]);
+
+  const undoBudgetRebalance = useCallback(async (tripId: string, undoId: string): Promise<void> => {
+    const res = await rebalanceCall('trips:budget_rebalance_undo', { trip_id: tripId, undoId },
+      { path: `/api/trips/${tripId}/budget/rebalance/undo`, method: 'POST', body: { undoId } });
+    if (res?.trip?.id === tripId) dispatch(upsertTrip(res.trip));
+    else dispatch(fetchUserTrips({ force: true }));
+    await reconcileItinerary(tripId);
+  }, [rebalanceCall, dispatch, reconcileItinerary]);
+
+  const lastBudgetUndo = useCallback(async (tripId: string) => {
+    try {
+      const res = await rebalanceCall('trips:budget_rebalance_status', { trip_id: tripId },
+        { path: `/api/trips/${tripId}/budget/rebalance/status`, method: 'GET' });
+      return res?.lastUndo ?? null;
+    } catch {
+      return null;   // only decides whether the Undo button shows
+    }
+  }, [rebalanceCall]);
 
   const weatherReplan = useCallback(async (tripId: string): Promise<any> => {
     return wsClient.sendRequest('trips:weather_replan', { trip_id: tripId });
@@ -569,7 +672,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       swapActivity,
       refetchItinerary,
       optimizeDayItinerary,
-      optimizeBudget,
+      proposeBudgetRebalance,
+      applyBudgetRebalance,
+      undoBudgetRebalance,
+      lastBudgetUndo,
       weatherReplan,
       executeRefinement,
       setActivityDone,

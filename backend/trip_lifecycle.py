@@ -76,6 +76,39 @@ class TripValidationError(ValueError):
     """Bad trip input. The message is safe to show to the user."""
 
 
+from fastapi import HTTPException as _HTTPException  # noqa: E402
+
+
+class TripServiceUnavailable(_HTTPException):
+    """Google (the place pool with opening hours) or the AI can't be reached at submit: nothing is saved or counted
+    (PLAN.md T7). An HTTPException (503), so the HTTP route and the WS handler both answer it as it is."""
+
+    def __init__(self, message: str):
+        super().__init__(status_code=503, detail=message)
+
+
+PENDING_WINDOW_MIN = 30     # a GENERATING trip older than this is stuck, not pending
+
+
+def pending_trips(db: Session, user_id: str) -> int:
+    """New trips still being made (GENERATING, not counted yet, started in the last PENDING_WINDOW_MIN minutes).
+    A READY trip being regenerated is GENERATING too, but it is already counted, so it is not pending."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=PENDING_WINDOW_MIN)).isoformat()
+    ids = [r[0] for r in db.query(TripModel.id).filter(TripModel.user_id == user_id,
+                                                        TripModel.itinerary_status == "GENERATING",
+                                                        TripModel.created_at >= cutoff).all()]
+    return limits.uncounted(db, user_id, "trips", ids)
+
+
+def count_ready_trip(db: Session, trip: TripModel, first_build: bool) -> None:
+    """The trip counts against the plan when it becomes READY (PLAN.md T7), in the caller's READY commit.
+    Idempotent (request id = trip id). The demo account's daily count only on the first build."""
+    limits.record(db, trip.user_id, "trips", trip.id, "trip", trip.id)
+    if first_build:
+        import demo
+        demo.count("trips", trip.user_id)
+
+
 def budget_level_for(amount_inr: float, days: int, adults: int, children: int) -> str:
     people = max(1.0, adults + 0.5 * children)
     per_person_per_day = amount_inr / (people * max(1, days))
@@ -329,7 +362,7 @@ def create_trip_for_user(
 
     import demo   # the public demo account's daily trip limit (DEMO_MODE only; anyone else: nothing)
     try:
-        demo.check("trips", auth_user.id)
+        demo.check("trips", auth_user.id, count=False)      # counted when the trip becomes READY
     except demo.DemoLimitError as err:
         raise TripValidationError(str(err))
 
@@ -343,6 +376,11 @@ def create_trip_for_user(
     budget_amount = _parse_budget_amount(trip_data.get("budgetAmount", trip_data.get("customBudgetAmount")))
 
     if budget_amount is not None:
+        # Realistic for this trip (length, group, distance)? Checked before anything is saved or generated.
+        from budget_guard import assess_budget
+        check = assess_budget(budget_amount, total_days, adults, children, origin, destination)
+        if not check["ok"]:
+            raise TripValidationError(check["message"])
         budget_level = budget_level_for(budget_amount, total_days, adults, children)
     else:
         budget_level = trip_data.get("budgetLevel") or prefs.budgetLevel or "MODERATE"
@@ -377,6 +415,23 @@ def create_trip_for_user(
     if plan_card:
         pref_snapshot["planCard"] = plan_card
 
+    # The plan limit is checked now and counted when the trip is READY (PLAN.md T7); trips still being made
+    # count as pending, so two tabs can't both take the last slot.
+    limits.check_available(db, auth_user.id, "trips", pending=pending_trips(db, auth_user.id))
+
+    # The place pool with opening hours, before anything is saved (PLAN.md T2): the worker reads it from the cache.
+    # Google unreachable, or no place with listed hours near the destination: nothing saved, nothing counted.
+    import open_places
+    if not plan_card and open_places.enabled():
+        try:
+            pool = open_places.prefetch(destination, pref_snapshot.get("travelStyles") or [])
+        except open_places.PlacesUnavailable:
+            raise TripServiceUnavailable("We couldn't reach Google to check which places are open. "
+                                         "Check your connection and try again; this trip wasn't made or counted.")
+        if not pool:
+            raise TripValidationError(f"We couldn't find places with listed opening hours in {dest_name}. "
+                                      "Try a nearby bigger city.")
+
     budget = {
         "level": budget_level,
         "targetAmount": budget_amount,  # None when the user gave no amount
@@ -385,9 +440,7 @@ def create_trip_for_user(
 
     now = datetime.now(timezone.utc).isoformat()
     trip_id = f"trip_{uuid.uuid4().hex[:12]}"
-    # Counted in the same commit as the trip. Keyed by the new trip id, not clientRequestId: a replay already
-    # returned above, and reusing an id after deleting the trip must not give a free one.
-    limits.consume(db, auth_user.id, "trips", trip_id, "trip", trip_id)
+    # Not counted here: count_ready_trip() counts it, keyed by the trip id, in the commit that makes it READY.
     trip = TripModel(
         id=trip_id,
         user_id=auth_user.id,

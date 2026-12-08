@@ -5,7 +5,10 @@ interface ItineraryAiDialogProps {
   icon: LucideIcon;
   title: string;
   description: string;
-  actionLabel: string;
+  /** The default footer is one close button with this label. */
+  actionLabel?: string;
+  /** Replaces the default footer (e.g. Apply / Back buttons). */
+  footer?: ReactNode;
   onDismiss: () => void;
   children: ReactNode;
 }
@@ -14,7 +17,8 @@ export function ItineraryAiDialog({
   icon: Icon,
   title,
   description,
-  actionLabel,
+  actionLabel = 'Close',
+  footer,
   onDismiss,
   children,
 }: ItineraryAiDialogProps) {
@@ -71,13 +75,15 @@ export function ItineraryAiDialog({
         {children}
       </div>
       <footer className="shrink-0 border-t border-(--color-border) px-4 py-2.5 [@media(max-height:420px)]:py-1.5">
-        <button
-          type="button"
-          onClick={dismiss}
-          className="min-h-11 w-full rounded-2xl bg-(--color-primary) px-3 py-3 text-xs font-extrabold text-white shadow-xs press-scale hover:brightness-[0.93] dark:text-[#092319]"
-        >
-          {actionLabel}
-        </button>
+        {footer ?? (
+          <button
+            type="button"
+            onClick={dismiss}
+            className="min-h-11 w-full rounded-2xl bg-(--color-primary) px-3 py-3 text-xs font-extrabold text-white shadow-xs press-scale hover:brightness-[0.93] dark:text-[#092319]"
+          >
+            {actionLabel}
+          </button>
+        )}
       </footer>
     </dialog>
   );

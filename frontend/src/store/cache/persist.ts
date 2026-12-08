@@ -1,7 +1,7 @@
 import type { Middleware } from '@reduxjs/toolkit';
 
 /** Bump on ANY persisted slice schema change. A mismatch discards the cache. */
-export const CACHE_VERSION = 2;
+export const CACHE_VERSION = 3;
 export const CACHE_STORAGE_KEY = 'voyageai_cache';
 
 /** Whitelist. The auth token is never part of Redux and must never be added here. */
