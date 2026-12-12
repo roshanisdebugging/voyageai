@@ -25,6 +25,9 @@ check('no note when not limited', L.headroomNote({ headroom_inr: 900, headroom_l
 const r = { plan_diff: { changed: [{ slotId: 'a', before: { name: 'Fort Aguada', cost: 600 }, after: { name: 'Heritage Spa', cost: 1800 } }], moved: [{ slotId: 'b', title: 'x', from: '05:00 PM', to: '05:20 PM' }] }, totals: {}, warnings: [], can_undo: true };
 check('change strip text names both places, the cost change and moved stops', L.changeSummary(r) === 'Fort Aguada → Heritage Spa (+₹1,200) · 1 later stop moved', L.changeSummary(r));
 check('undo strip text', L.changeSummary({ ...r, plan_diff: { changed: [], moved: [], restored: 'Fort → Spa' } }) === 'Restored: Fort → Spa');
+check('remove strip: names the stop, the money back, a free day', L.changeSummary({ plan_diff: { changed: [], moved: [], removed: [{ slotId: 'a', name: 'Fort Aguada', cost: 600 }], dayEmpty: true }, totals: {}, warnings: [], can_undo: true }) === 'Removed Fort Aguada · ₹600 back in your budget · this day is now free', L.changeSummary({ plan_diff: { changed: [], moved: [], removed: [{ slotId: 'a', name: 'Fort Aguada', cost: 600 }], dayEmpty: true }, totals: {}, warnings: [], can_undo: true }));
+check('remove strip: a stop with no known cost promises no money', L.changeSummary({ plan_diff: { changed: [], moved: [], removed: [{ slotId: 'a', name: 'Beach', cost: null }] }, totals: {}, warnings: [], can_undo: true }) === 'Removed Beach');
+check('undo of a removal reads "Brought back"', L.changeSummary({ ...r, plan_diff: { changed: [], moved: [], restored: 'Removed Fort Aguada' } }) === 'Brought back Fort Aguada');
 
 console.log(`${total - failed}/${total} passed`);
 process.exit(failed ? 1 : 0);

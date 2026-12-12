@@ -58,10 +58,10 @@ export const EmptyDay: React.FC = () => {
   return (
     <div className="d-empty-day">
       <span className="d-state-icon"><CalendarOff className="size-6" aria-hidden="true" /></span>
-      <h3 className="text-base font-extrabold text-[var(--color-text-primary)]">Nothing planned for this day</h3>
-      <p className="text-sm text-[var(--color-text-secondary)]">Pick another day, or find places to add.</p>
+      <h3 className="text-base font-extrabold text-[var(--color-text-primary)]">No plans this day — a free day</h3>
+      <p className="text-sm text-[var(--color-text-secondary)]">Rest, wander, or add something back whenever you like.</p>
       <button type="button" onClick={() => navigate('/explore')} className="d-btn d-btn-soft mt-2">
-        Browse places <ArrowRight className="size-4" aria-hidden="true" />
+        Find something to add <ArrowRight className="size-4" aria-hidden="true" />
       </button>
     </div>
   );

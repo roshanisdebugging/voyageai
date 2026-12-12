@@ -73,7 +73,7 @@ export const ItineraryDesktop: React.FC<Props> = (props) => {
                   <div className="min-w-0">
                     <h2 className="text-lg font-extrabold leading-6 text-[var(--color-text-primary)] wrap-anywhere">{selectedDay.title}</h2>
                     <p className="mt-1 text-xs font-semibold text-[var(--color-text-secondary)]">
-                      {[dayLabel(selectedDay.date) ?? `Day ${selectedDay.dayNumber}`, `${selectedDay.activities.length} ${selectedDay.activities.length === 1 ? 'activity' : 'activities'}`].join(' · ')}
+                      {[dayLabel(selectedDay.date) ?? `Day ${selectedDay.dayNumber}`, selectedDay.activities.length === 0 ? 'Free day' : `${selectedDay.activities.length} ${selectedDay.activities.length === 1 ? 'activity' : 'activities'}`].join(' · ')}
                     </p>
                   </div>
                   <div className="flex min-w-0 flex-wrap items-center gap-2">

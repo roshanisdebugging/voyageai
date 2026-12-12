@@ -9,7 +9,7 @@ export class SwapApiError extends Error {
   constructor(message: string, status: number, code?: string) { super(message); this.status = status; this.code = code; }
 }
 
-async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const res = await fetchWithAuth(`${getApiBaseUrl()}${path}`, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
@@ -29,6 +29,8 @@ export const fetchAlternatives = (tripId: string, slotId: string) =>
   call<SwapAlternatives>('GET', `${base(tripId)}/slots/${encodeURIComponent(slotId)}/alternatives`);
 export const postSwap = (tripId: string, slotId: string, optionId: string) =>
   call<SwapResult>('POST', `${base(tripId)}/slots/${encodeURIComponent(slotId)}/swap`, { activity_id: optionId });
+export const deleteSlot = (tripId: string, slotId: string) =>
+  call<SwapResult>('DELETE', `${base(tripId)}/slots/${encodeURIComponent(slotId)}`);
 export const postUndo = (tripId: string) => call<SwapResult>('POST', `${base(tripId)}/undo`);
 
 // ------------------------------------------------------------------ store

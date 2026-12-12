@@ -1,4 +1,4 @@
-"""HTTP routes for itinerary alternatives / swap / undo (logic: swap_service.py, rules: swap_engine.py)."""
+"""HTTP routes for itinerary alternatives / swap / remove / undo (logic: swap_service.py, rules: swap_engine.py)."""
 from __future__ import annotations
 
 from typing import Any, Callable, Dict
@@ -32,6 +32,10 @@ def build_router(get_current_user: Callable, get_db: Callable, limiter: Any, red
     def post_swap(itinerary_id: str, slot_id: str, body: SwapBody, user=Depends(get_current_user),
                   db: Session = Depends(get_db)) -> Dict[str, Any]:
         return guard(lambda: S.swap(db, redis_getter(), user.id, itinerary_id, slot_id, body.activity_id))
+
+    @router.delete("/api/itinerary/{itinerary_id}/slots/{slot_id}", dependencies=deps)
+    def delete_slot(itinerary_id: str, slot_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)) -> Dict[str, Any]:
+        return guard(lambda: S.remove(db, redis_getter(), user.id, itinerary_id, slot_id))
 
     @router.post("/api/itinerary/{itinerary_id}/undo", dependencies=deps)
     def post_undo(itinerary_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)) -> Dict[str, Any]:

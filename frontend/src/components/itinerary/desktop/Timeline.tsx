@@ -1,5 +1,5 @@
 import React from 'react';
-import { Car, Check, CheckCircle2, Circle, MapPin, Navigation, Sparkles } from 'lucide-react';
+import { Car, Check, CheckCircle2, Circle, MapPin, Navigation, Sparkles, Trash2 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { useDeviceLocation } from '../../../services/useDeviceLocation';
 import { travelPlan } from '../../../services/deviceLocationLogic';
@@ -10,6 +10,7 @@ import { UnresolvedStopNote } from '../PlanCardInfo';
 import { TravelFromHere } from '../TravelLeg';
 import { stopCostText } from '../../../utils/price';
 import { openAlternatives } from '../../../features/itinerary/swapAlternatives';
+import { useRemoveActivity } from '../../../features/itinerary/useRemoveActivity';
 
 interface Props {
   trip: Trip;
@@ -23,6 +24,7 @@ interface Props {
 /** One day as a line of stops: time on the left, a dot on the line, the stop in a card. */
 export const Timeline: React.FC<Props> = ({ trip, day, planCard, next, doneBusyId, onToggleDone }) => {
   const { openCabModal, openInAppNavigation } = useApp();
+  const { remove: removeStop, busyId: removeBusyId } = useRemoveActivity(trip.id);
   const location = useDeviceLocation(false); // the day's TravelOriginBar reads it
   const destName = trip.destination?.name || 'Trip Destination';
   return (
@@ -107,6 +109,16 @@ export const Timeline: React.FC<Props> = ({ trip, day, planCard, next, doneBusyI
                   title="See alternatives"
                 >
                   <Sparkles className="size-4" aria-hidden="true" /> Swap
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeStop(act.id)}
+                  disabled={removeBusyId === act.id || done || Boolean(act.isConfirmed)}
+                  aria-label={`Remove ${act.title} from this day`}
+                  className="d-btn d-btn-plain disabled:opacity-40"
+                  title={done || act.isConfirmed ? 'Done or confirmed stops stay in the plan' : 'Remove from this day'}
+                >
+                  <Trash2 className="size-4" aria-hidden="true" /> Remove
                 </button>
                 {/* Very far from the stop: a ride from here makes little sense, so it steps back to the end of the row. */}
                 {far && bookRide}

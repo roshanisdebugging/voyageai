@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useTrip } from '../../features/trip/TripContext';
-import { MapPin, Sparkles, Wallet, CloudRain, RefreshCw, Navigation, Car, Calendar, Download, Copy, Check, Printer, CheckCircle2, Circle, TrainFront, Plane, Bus, AlertTriangle } from 'lucide-react';
+import { MapPin, Sparkles, Wallet, CloudRain, RefreshCw, Navigation, Car, Calendar, Download, Copy, Check, Printer, CheckCircle2, Circle, TrainFront, Plane, Bus, AlertTriangle, Trash2, CalendarOff } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl, getAuthHeaders } from '../../config/apiConfig';
 import { useToast } from '../common/UndoToast';
@@ -24,6 +24,7 @@ import { NoTrip } from './desktop/ItineraryStates';
 import { stopCostText } from '../../utils/price';
 import { SwapAlternativesHost } from './SwapAlternatives';
 import { openAlternatives } from '../../features/itinerary/swapAlternatives';
+import { useRemoveActivity } from '../../features/itinerary/useRemoveActivity';
 
 const aiActionClassName =
   'flex min-h-11 items-center gap-1.5 rounded-full border border-[#355F58]/30 bg-[#E8F0EE] px-3 py-1.5 text-xs font-bold text-(--color-primary) press-scale hover:bg-[#D4E4E0] max-sm:px-3.5 dark:border-emerald-800 dark:bg-[#12332B] dark:hover:bg-[#194437]';
@@ -40,6 +41,7 @@ export const ItineraryView: React.FC = () => {
   const [isRetrying, setIsRetrying] = useState(false);
   const { showToast } = useToast();
   const [doneBusyId, setDoneBusyId] = useState<string | null>(null);
+  const { remove: removeStop, busyId: removeBusyId } = useRemoveActivity(currentTrip?.id);
 
   // ?day=N (voice: "day 2 dikhao") selects that day, on load and whenever the URL changes.
   const { search } = useLocation();
@@ -424,12 +426,28 @@ export const ItineraryView: React.FC = () => {
                     {planCard && <div className="mt-1.5"><PlanDayLabel meta={planCard} dayNumber={selectedDay.dayNumber} /></div>}
                   </div>
                   <span className="px-3 py-1 rounded-full bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)] font-bold text-xs border border-[#355F58]/30 dark:border-emerald-800">
-                    {selectedDay.activities.length} Activities
+                    {selectedDay.activities.length === 0 ? 'Free day' : `${selectedDay.activities.length} Activities`}
                   </span>
                 </div>
 
                 <div className="space-y-3">
-                  <TravelOriginBar />
+                  {selectedDay.activities.length > 0 && <TravelOriginBar />}
+                  {selectedDay.activities.length === 0 && (
+                    <div className="rounded-3xl border-2 border-dashed border-[var(--color-border)] dark:border-zinc-700 bg-[var(--color-surface)] px-6 py-10 text-center space-y-2">
+                      <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[#E8F0EE] dark:bg-[#12332B] text-[var(--color-primary)]">
+                        <CalendarOff className="size-6" aria-hidden="true" />
+                      </span>
+                      <h3 className="text-base font-extrabold text-[var(--color-text-primary)]">No plans this day — a free day</h3>
+                      <p className="text-xs font-medium text-[var(--color-text-secondary)]">Rest, wander, or add something back whenever you like.</p>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/explore')}
+                        className="mt-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-[var(--color-primary)] px-5 text-xs font-extrabold text-white dark:text-zinc-950 press-scale"
+                      >
+                        Find something to add
+                      </button>
+                    </div>
+                  )}
                   {selectedDay.activities.map((act, idx) => {
                     const isDone = Boolean(act.isDone);
                     // Google route only for the first MAX_LEGS_PER_DAY activities with coordinates; the rest straight-line
@@ -533,6 +551,18 @@ export const ItineraryView: React.FC = () => {
                             <Sparkles className="w-3.5 h-3.5" />
                             <span>Swap</span>
                           </button>
+
+                          <button
+                            type="button"
+                            onClick={() => removeStop(act.id)}
+                            disabled={removeBusyId === act.id || isDone || Boolean(act.isConfirmed)}
+                            aria-label={`Remove ${act.title} from this day`}
+                            className="py-2 px-3 rounded-xl bg-[var(--color-surface)] hover:bg-red-50 dark:hover:bg-red-950/40 border border-[var(--color-border)] dark:border-zinc-700 text-[var(--color-text-secondary)] hover:text-red-700 dark:hover:text-red-300 text-xs font-bold flex items-center justify-center gap-1.5 press-scale min-h-[40px] disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={isDone || act.isConfirmed ? 'Done or confirmed stops stay in the plan' : 'Remove from this day'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove</span>
+                          </button>
                         </div>
                       </div>
                       </React.Fragment>
@@ -540,7 +570,7 @@ export const ItineraryView: React.FC = () => {
                   })}
                 </div>
 
-                <button
+                {selectedDay.activities.length > 0 && <button
                   type="button"
                   onClick={handleOptimizeCurrentDay}
                   disabled={isOptimizing}
@@ -548,7 +578,7 @@ export const ItineraryView: React.FC = () => {
                 >
                   <Sparkles className="w-4 h-4 text-[var(--color-primary)]" />
                   <span>{isOptimizing ? 'Optimizing Day Route...' : `Optimize Day ${selectedDay.dayNumber} Route Flow`}</span>
-                </button>
+                </button>}
               </div>
             )}
           </>

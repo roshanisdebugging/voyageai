@@ -3,7 +3,8 @@ Alternatives + swap + undo for one itinerary slot (database side of swap_engine.
 
   alternatives()  GET  /api/itinerary/{id}/slots/{slot_id}/alternatives
   swap()          POST /api/itinerary/{id}/slots/{slot_id}/swap       {activity_id: <option id>}
-  undo()          POST /api/itinerary/{id}/undo
+  remove()        DELETE /api/itinerary/{id}/slots/{slot_id}
+  undo()          POST /api/itinerary/{id}/undo      (undoes a swap AND a removal: one snapshot stack)
 
 {id} is the itinerary id or the trip id. {slot_id} is the itinerary_activities row id.
 
@@ -30,6 +31,7 @@ from sqlalchemy.orm import Session
 import open_places
 import swap_engine as E
 from models_itinerary import ItineraryActivityModel, ItineraryDayModel, ItineraryModel
+from models_package import TripExpenseModel, TripStayModel, TripTransportModel
 
 UNDO_TTL_S = 86_400
 UNDO_KEY = "swap:undo:{user}:{trip}"
@@ -329,6 +331,72 @@ def swap(db: Session, redis, user_id: str, ref: str, slot_id: str, option_id: st
             "label": snapshot["label"]}
 
 
+# ---------------------------------------------------------------- DELETE remove
+
+_LINKED = (("stay", TripStayModel), ("transport", TripTransportModel), ("expense", TripExpenseModel))
+
+
+def _linked_ids(db: Session, activity_id: str) -> Dict[str, List[str]]:
+    """Rows that point at an activity (deleting it sets their activity_id to NULL): remembered so Undo can re-link."""
+    return {key: [r.id for r in db.query(model).filter(model.activity_id == activity_id).all()] for key, model in _LINKED}
+
+
+def remove(db: Session, redis, user_id: str, ref: str, slot_id: str) -> Dict[str, Any]:
+    """Delete one stop. The same pin rule as swap (409 slot_pinned); the later stops are re-timed the way a swap
+    re-times them (from the stop before it); a day left with no stops stays, empty. Undo is the swap snapshot stack."""
+    L = _Loaded(db, user_id, ref, slot_id)
+    if L.slot.pinned:
+        raise SwapError(409, "slot_pinned", "This stop is fixed (done, booked or travel) and can't be removed.")
+
+    before = [(r.id, r.title, r.time_slot, r.cost) for r in L.day_rows]
+    snapshot = {"day_id": L.row.day_id, "slot_id": L.row.id, "removed": True,
+                "rows": [_row_values(a) for a in db.query(ItineraryActivityModel)
+                         .filter(ItineraryActivityModel.day_id == L.row.day_id).all()],
+                "links": _linked_ids(db, L.row.id)}
+
+    def open_fn(slot: E.Slot, start: int) -> Optional[bool]:
+        if not slot.place_id:
+            return None
+        pl = open_places.cached_place(slot.place_id)
+        return None if pl is None else open_places.is_open(pl, L.row.date, fmt_slot(start), slot.activity_type)
+
+    rest = [s for s in L.slots if s.id != L.row.id]
+    moved: Dict[str, int] = {}
+    warnings: List[Dict[str, Any]] = []
+    if L.index > 0:
+        # The stop before it is the new "previous": the later stops are re-checked from there with the same re-timer a
+        # swap uses (never earlier, pinned never moved, nothing dropped). The plan as it was is run through it first, so
+        # an overlap that was already in the plan isn't "fixed" by a removal: only what the removal itself causes counts.
+        anchor = rest[L.index - 1]
+        pt = E._pt(anchor.lat, anchor.lng)
+        start_of = {s.id: s.start for s in L.slots}
+        base_moved, base_warn = E.retime_day(L.slots, L.index - 1, anchor.visit, pt, open_fn=open_fn)
+        new_moved, new_warn = E.retime_day(rest, L.index - 1, anchor.visit, pt, open_fn=open_fn)
+        moved = {sid: st for sid, st in new_moved.items() if st > base_moved.get(sid, start_of[sid])}
+        seen = {(w["slot_id"], w["code"]) for w in base_warn}
+        warnings = [w for w in new_warn if (w["slot_id"], w["code"]) not in seen]
+
+    by_id = {a.id: a for a in db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == L.row.day_id).all()}
+    for sid, start in moved.items():
+        by_id[sid].time_slot = fmt_slot(start)
+    db.delete(L.act)
+    db.commit()
+
+    snapshot["after_fp"] = day_fingerprint(db, L.row.day_id)
+    snapshot["label"] = f"Removed {L.row.title}"
+    stack = _undo_load(redis, user_id, L.trip.id)
+    stack.append(snapshot)
+    _undo_save(redis, user_id, L.trip.id, stack)
+
+    import budget_rebalance as BR
+    totals = plan_totals(db, L.trip, BR.load_rows(db, L.trip))
+    diff = {"changed": [], "removed": [{"slotId": L.row.id, "name": L.row.title, "cost": L.row.cost}],
+            "moved": [{"slotId": sid, "title": by_id[sid].title, "from": next(b[2] for b in before if b[0] == sid),
+                       "to": fmt_slot(start)} for sid, start in moved.items()],
+            "dayId": L.row.day_id, "dayEmpty": len(rest) == 0}
+    return {"plan_diff": diff, "totals": totals, "warnings": warnings, "can_undo": True, "label": snapshot["label"]}
+
+
 # ---------------------------------------------------------------- POST undo
 
 def undo(db: Session, redis, user_id: str, ref: str) -> Dict[str, Any]:
@@ -343,7 +411,17 @@ def undo(db: Session, redis, user_id: str, ref: str) -> Dict[str, Any]:
     for values in snap["rows"]:
         a = db.query(ItineraryActivityModel).filter(ItineraryActivityModel.id == values["id"]).first()
         if a is None:
-            raise SwapError(409, "day_changed", "This day was changed since, so the swap can't be undone safely.")
+            if not snap.get("removed"):      # a swap never deletes a row: this day was changed behind our back
+                raise SwapError(409, "day_changed", "This day was changed since, so the swap can't be undone safely.")
+            a = ItineraryActivityModel(**{k: v for k, v in values.items() if k in cols})   # a removed stop comes back whole
+            db.add(a)
+            db.flush()
+            for key, model in _LINKED:      # what pointed at it (an expense, a stay, a transport) points at it again
+                for rid in (snap.get("links") or {}).get(key, []):
+                    row = db.query(model).filter(model.id == rid).first()
+                    if row is not None and row.activity_id is None:
+                        row.activity_id = a.id
+            continue
         for k, v in values.items():
             if k in cols:
                 setattr(a, k, v)

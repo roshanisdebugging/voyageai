@@ -46,6 +46,9 @@ export interface SwapResult {
   plan_diff: {
     changed: { slotId: string; before: { name: string; cost: number | null }; after: { name: string; cost: number; costEstimated?: boolean } }[];
     moved: { slotId: string; title: string; from: string; to: string }[];
+    /** a removal: the stop that was deleted (its cost goes back to the budget) */
+    removed?: { slotId: string; name: string; cost: number | null }[];
+    dayEmpty?: boolean;
     restored?: string | null;
   };
   totals: SwapTotals;
@@ -105,7 +108,16 @@ export function headroomNote(a: Pick<SwapAlternatives, 'headroom_inr' | 'headroo
 
 /** The "what changed" strip after a swap. */
 export function changeSummary(r: SwapResult): string {
-  if (r.plan_diff.restored) return `Restored: ${r.plan_diff.restored}`;
+  if (r.plan_diff.restored) {
+    const label = r.plan_diff.restored;
+    return label.startsWith('Removed ') ? `Brought back ${label.slice('Removed '.length)}` : `Restored: ${label}`;
+  }
+  const gone = r.plan_diff.removed?.[0];
+  if (gone) {
+    const freed = gone.cost && gone.cost > 0 ? ` · ${inr(gone.cost)} back in your budget` : '';
+    const moved = r.plan_diff.moved.length ? ` · ${r.plan_diff.moved.length} later stop${r.plan_diff.moved.length > 1 ? 's' : ''} moved` : '';
+    return `Removed ${gone.name}${freed}${r.plan_diff.dayEmpty ? ' · this day is now free' : ''}${moved}`;
+  }
   const c = r.plan_diff.changed[0];
   if (!c) return 'Plan updated';
   const diff = c.before.cost === null ? '' : ` (${deltaText(c.after.cost - c.before.cost)})`;
