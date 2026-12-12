@@ -243,7 +243,7 @@ def rank_for_speech(results: List[Dict[str, Any]], origin: Optional[Tuple[float,
     return sorted(results, key=key)
 
 
-def search_nearby(category: Optional[str], near: Optional[str], lang: str, *, near_me: bool = False,
+def search_nearby(category: Optional[str], near: Optional[str], lang: str, *, near_me: bool = False, query: str = "",
                   user_id: Optional[str] = None, trip_id: Optional[str] = None,
                   origin: Optional[Tuple[float, float]] = None, search_fn=None) -> ToolResult:
     """
@@ -294,11 +294,25 @@ def search_nearby(category: Optional[str], near: Optional[str], lang: str, *, ne
     if not found.results:
         return ToolResult(NEARBY_NONE[k].format(Where=Where, where=where, plural=plural),
                           action="nearby_none", error_code="not_found", google_calls=calls)
-    ranked = rank_for_speech(list(found.results), speech_origin, match)
+    from restaurant_ranking import FOOD_TYPES, rank_food, resolve_diet
+    if FOOD_TYPES.intersection(match):
+        diet = resolve_diet(user_id, trip_id, query or cat)
+        candidates = [dict(p) for p in found.results if not p.get("types") or set(p["types"]).intersection(match)]
+        if speech_origin:
+            for p in candidates:
+                p["distance_m"] = places.haversine_meters(*speech_origin, p["latitude"], p["longitude"])
+        ranked = rank_food(candidates, diet)[:places.CATEGORY_RESULTS]
+        if not ranked:
+            return ToolResult(NEARBY_NONE[k].format(Where=Where, where=where, plural=plural),
+                              action="nearby_none", error_code="not_found", google_calls=calls)
+    else:
+        ranked = rank_for_speech(list(found.results), speech_origin, match)
     shown = []
     for r in ranked:
         item = {"name": str(r.get("name") or "")[:120], "lat": float(r["latitude"]), "lng": float(r["longitude"]),
                 "category": _pin_category(gtype, r.get("types"))}
+        if r.get("checkMenu"):
+            item["checkMenu"] = True
         pid = str(r.get("place_id") or r.get("id") or "")
         if pid:
             item["place_id"] = pid[:300]
@@ -323,6 +337,10 @@ def search_nearby(category: Optional[str], near: Optional[str], lang: str, *, ne
     sep = "; " if speech_origin else ", "
     names = sep.join(spoken_items)
     reply = NEARBY_FOUND[k].format(Where=Where, where=where, plural=plural, Plural=Plural, names=names)
+    if any(p.get("checkMenu") for p in ranked[:NEARBY_SPOKEN]):
+        reply += {"en": " Please check the menu as some dietary options are unconfirmed.",
+                  "hi": " कुछ जगहों के खाने की पुष्टि नहीं हुई है, मेन्यू देख लें।",
+                  "bn": " কিছু জায়গার খাবারের তথ্য নিশ্চিত নয়, মেনু দেখে নিন।"}[lang]
     return ToolResult(reply, ui_actions=actions, action="map_results", google_calls=calls)
 
 

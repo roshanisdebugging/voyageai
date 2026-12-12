@@ -150,6 +150,8 @@ EMERGENCY RULES (this turn):
 
 
 def places_system_prompt(category: str) -> str:
+    if category in ("restaurant", "cafe"):
+        return PLACES_SYSTEM_PROMPT.replace("the nearest one or two", "the first one or two in the supplied order")
     return PLACES_SYSTEM_PROMPT + (EMERGENCY_PLACES_RULES if category == "hospital" else "")
 
 

@@ -180,12 +180,55 @@ check("BASE_AREA_RADIUS_KM is 15, in trip_purpose only", TP.BASE_AREA_RADIUS_KM 
 check("only business / event / other are focused", TP.FOCUSED_PURPOSES == {"business", "event", "other"})
 
 with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.object(places, "search_places", fake_search):
+    from models_db import UserPreferencesModel
+
+    details = {"destination": "Goa", "adults": 3, "children": 0, "budget_inr": 40000, "origin_city": "Kolkata",
+               "start_date": iso(20), "end_date": iso(22), "purpose": "holiday"}
+    c = new_conv()
+    r = ra("Goa for three", c, details, "en")
+    check("no saved diet offers all options", "vegetarian, non-vegetarian, or both" in r.reply_text)
+    r, local = no_llm(lambda: ra("skip", c, lang="en"))
+    check("skip chooses Mixed before date confirmation", local and dr(c).diet == "MIXED" and r.step == "confirm_date")
+    check("no preference means both", D.spoken_diet("no preference", True) == "MIXED")
+    check("negation does not select non-veg", D.spoken_diet("no non-veg", True) == "VEGETARIAN")
+    check("restaurant queries do not count as draft replies", D.spoken_diet("veg cafes nearby", True) is None)
+    with database.SessionLocal() as db:
+        db.add(UserPreferencesModel(user_id=USER, dietary_preferences_json='["VEGETARIAN"]',
+                                    created_at=iso(0), updated_at=iso(0)))
+        db.commit()
+    c = new_conv()
+    r = ra("Goa jaana hai", c, details)
+    check("asks to keep signup diet", "veg" in r.reply_text and dr(c).diet_suggestion == "VEGETARIAN")
+    r, local = no_llm(lambda: ra("haan", c))
+    check("saved diet yes does not approve dates", local and dr(c).diet == "VEGETARIAN"
+          and r.step == "confirm_date" and not dr(c).dates_confirmed and not r.ui_actions)
+    ready = ra("haan", c)
+    check("diet carried to review", ready.ui_actions[0]["prefill"]["dietaryPreferences"] == ["VEGETARIAN"])
+    changed, local = no_llm(lambda: ra("non-veg kar do", c))
+    check("correction replaces review confirmation", local and changed.step == "ready"
+          and changed.ui_actions[0]["prefill"]["dietaryPreferences"] == ["NON_VEGETARIAN"]
+          and changed.pending_confirmation["id"] != ready.pending_confirmation["id"])
+    c = new_conv()
+    ra("Goa jaana hai", c, details)
+    r = ra("nahi", c)
+    check("declining saved diet offers all choices", "mixed" in r.reply_text and not dr(c).diet_suggestion)
+    ra("दोनों", c)
+    check("both overrides signup", dr(c).diet == "MIXED")
+    c = new_conv()
+    r = ra("Goa ka trip bana do hum 3 log hain aur sab non-veg hain", c, details)
+    check("inline group preference skips diet question", r.step == "confirm_date" and dr(c).diet == "NON_VEGETARIAN")
+    with database.SessionLocal() as db:
+        profile = db.get(UserPreferencesModel, USER)
+        check("voice changes leave signup preference unchanged", profile.dietary_preferences == ["VEGETARIAN"])
+        db.delete(profile)
+        db.commit()
+
     # ------------------------------------------------------------ 3. the hackathon conversation by voice
     print("\n== 3. the full hackathon conversation by voice")
     c = new_conv()
     r = ra("Bengaluru jaana hai", c, {"destination": "Bengaluru"})
     r = ra(f"{day(20).day} se {day(22).day} tak", c, {"start_date": iso(20), "end_date": iso(22)})
-    r = ra("ek banda", c, {"adults": 1, "children": 0})
+    r = ra("ek banda", c, {"adults": 1, "children": 0, "diet": "MIXED"})
     check("budget + origin asked together", r.reply_text == "Kul budget kitna hai? Kahan se jaana hai?", r.reply_text)
     r = ra("40 hazaar, Kolkata se", c, {"budget_inr": 40000, "origin_city": "Kolkata"})
     check("then the purpose question, alone, once", r.reply_text == Q_PURPOSE["hi"] and dr(c).purpose_asked == 1
@@ -217,7 +260,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     print("\n== 4. English")
     c = new_conv()
     ra("I want to go to Bengaluru", c, {"destination": "Bengaluru", "start_date": iso(20), "end_date": iso(22), "adults": 1,
-                                        "children": 0, "budget_inr": 40000}, "en")
+                                        "children": 0, "diet": "MIXED", "budget_inr": 40000}, "en")
     r = ra("I don't know", c, lang="en")
     check("[en] origin skipped -> the purpose question", r.reply_text.endswith(Q_PURPOSE["en"]), r.reply_text)
     r = ra("for work", c, {"purpose": "for work"}, "en")
@@ -229,7 +272,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
 
     print("\n== 5. 'bas ghoomna' -> leisure, no area question; planning as today")
     c = new_conv()
-    ra("Goa jaana hai", c, {"destination": "Goa", "start_date": iso(20), "end_date": iso(22), "adults": 2, "children": 0,
+    ra("Goa jaana hai", c, {"destination": "Goa", "start_date": iso(20), "end_date": iso(22), "adults": 2, "children": 0, "diet": "MIXED",
                            "budget_inr": 40000, "origin_city": "Kolkata"})
     r = ra("bas ghoomna", c, {"purpose": "bas ghoomna"})
     check("leisure, no text, no area question, read-back next", dr(c).purpose_type == "leisure" and dr(c).purpose_text is None
@@ -243,7 +286,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     print("\n== 6. 'pata nahi' skips both (no model call), read-back as today")
     for skip in ("pata nahi", "कुछ नहीं", "kuch nahi"):
         c = new_conv()
-        ra("Goa jaana hai", c, {"destination": "Goa", "start_date": iso(20), "end_date": iso(22), "adults": 2, "children": 0,
+        ra("Goa jaana hai", c, {"destination": "Goa", "start_date": iso(20), "end_date": iso(22), "adults": 2, "children": 0, "diet": "MIXED",
                                "budget_inr": 40000, "origin_city": "Kolkata"})
         r, quiet = no_llm(lambda: ra(skip, c))
         check(f"'{skip}' -> no model call, purpose skipped, no area question", quiet and dr(c).purpose_skipped
@@ -254,14 +297,14 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
         pre = next((a["prefill"] for a in r.ui_actions if a.get("type") == "open_review"), {})
         check(f"'{skip}' -> prefill has no purpose keys (as before)", "purposeType" not in pre and r.step == "ready", pre)
     c = new_conv()   # a business trip, then "pata nahi" to the area question
-    ra("Goa jaana hai", c, {"destination": "Goa", "start_date": iso(20), "end_date": iso(22), "adults": 2, "children": 0,
+    ra("Goa jaana hai", c, {"destination": "Goa", "start_date": iso(20), "end_date": iso(22), "adults": 2, "children": 0, "diet": "MIXED",
                            "budget_inr": 40000, "origin_city": "Kolkata"})
     ra("client meeting hai", c, {"purpose": "client meeting hai"})
     r, quiet = no_llm(lambda: ra("pata nahi", c))
     check("area 'pata nahi' -> no model call, no area, read-back with the word said ('client meeting ke liye')", quiet and dr(c).area_skipped
           and dr(c).base_area is None and r.reply_text.endswith("do bade log, client meeting ke liye. Sahi hai?"), r.reply_text)
     c = new_conv()   # asked, answered with something else: never asked again
-    ra("Goa jaana hai", c, {"destination": "Goa", "start_date": iso(20), "end_date": iso(22), "adults": 2, "children": 0,
+    ra("Goa jaana hai", c, {"destination": "Goa", "start_date": iso(20), "end_date": iso(22), "adults": 2, "children": 0, "diet": "MIXED",
                            "budget_inr": 40000, "origin_city": "Kolkata"})
     r = ra("budget 45 hazaar kar do", c, {"budget_inr": 45000})
     check("purpose asked, not given -> skipped, read-back next", dr(c).purpose_skipped and r.step == "confirm_date"
@@ -271,7 +314,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     c = new_conv()
     r = ra("Kolkata se Bengaluru hackathon ke liye, Electronic City mein", c, {
         "destination": "Bengaluru", "origin_city": "Kolkata", "purpose": "hackathon ke liye", "base_area": "Electronic City",
-        "start_date": iso(20), "end_date": iso(22), "adults": 1, "children": 0, "budget_inr": 40000})
+        "start_date": iso(20), "end_date": iso(22), "adults": 1, "children": 0, "diet": "MIXED", "budget_inr": 40000})
     check("first sentence with purpose + area -> straight to the read-back", r.step == "confirm_date"
           and dr(c).purpose_asked == 0 and dr(c).area_asked == 0 and "hackathon ke liye, Electronic City ke paas" in r.reply_text,
           r.reply_text)
@@ -282,7 +325,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
 
     print("\n== 8. the area: not found -> once more, then without it; far from the destination = not found")
     c = new_conv()
-    ra("Bengaluru", c, {"destination": "Bengaluru", "start_date": iso(20), "end_date": iso(22), "adults": 1, "children": 0,
+    ra("Bengaluru", c, {"destination": "Bengaluru", "start_date": iso(20), "end_date": iso(22), "adults": 1, "children": 0, "diet": "MIXED",
                         "budget_inr": 40000, "origin_city": "Kolkata"})
     ra("hackathon", c, {"purpose": "hackathon"})
     r = ra("Electric City mein", c, {"base_area": "Electric City"})
@@ -293,7 +336,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     check("second miss -> goes on without it (never a third question)", dr(c).area_skipped and dr(c).base_area is None
           and r.reply_text.startswith(D.AREA_GIVE_UP["hi"].format(name="Whitefieldd")) and r.step == "confirm_date", r.reply_text)
     c = new_conv()
-    ra("Bengaluru", c, {"destination": "Bengaluru", "start_date": iso(20), "end_date": iso(22), "adults": 1, "children": 0,
+    ra("Bengaluru", c, {"destination": "Bengaluru", "start_date": iso(20), "end_date": iso(22), "adults": 1, "children": 0, "diet": "MIXED",
                         "budget_inr": 40000, "origin_city": "Kolkata"})
     ra("hackathon", c, {"purpose": "hackathon"})
     GOOGLE.clear()
@@ -304,7 +347,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     c = new_conv()
     ra("Kolkata se Bengaluru, hackathon hai Electronic City mein", c, {"destination": "Bengaluru", "origin_city": "Kolkata",
                 "purpose": "hackathon", "base_area": "Electronic City",
-                "start_date": iso(20), "end_date": iso(22), "adults": 1, "children": 0, "budget_inr": 40000})
+                "start_date": iso(20), "end_date": iso(22), "adults": 1, "children": 0, "diet": "MIXED", "budget_inr": 40000})
     r = ra("nahi, ghoomne ja raha hoon", c, {"purpose": "ghoomne ja raha hoon"})
     check("purpose changed to leisure -> the area is dropped, read back again", dr(c).purpose_type == "leisure"
           and dr(c).base_area is None and r.step == "confirm_date" and "ghoomne ke liye" in r.reply_text

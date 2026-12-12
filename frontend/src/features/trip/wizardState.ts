@@ -6,7 +6,16 @@
  */
 import type { TravelStyle } from '../../auth/types';
 import { isPurposeType, purposePayload, type PurposeType } from './tripPurpose';
-import type { CreateTripPayload, DayPart, DestinationReference, TripDraft } from './types';
+import type { CreateTripPayload, DayPart, DestinationReference, TripDiet, TripDraft } from './types';
+
+export function defaultTripDiet(saved: readonly string[] = []): TripDiet {
+  if (saved.includes('MIXED')) return 'MIXED';
+  const veg = saved.some(value => ['VEGETARIAN', 'VEGAN', 'JAIN'].includes(value));
+  const nonVeg = saved.includes('NON_VEGETARIAN');
+  if (veg && !nonVeg) return 'VEGETARIAN';
+  if (nonVeg && !veg) return 'NON_VEGETARIAN';
+  return 'MIXED';
+}
 
 export interface WizardState {
   destination: DestinationReference | null;
@@ -16,6 +25,7 @@ export interface WizardState {
   adults: number;
   children: number;
   styles: TravelStyle[];
+  diet: TripDiet;
   budgetAmount: number;
   planCardId: string | undefined;
   dayPart: DayPart | undefined;
@@ -43,6 +53,7 @@ export function applyDraftToState(state: WizardState, d: TripDraft, todayStr: st
   if (d.adultsCount != null) next.adults = Math.max(1, d.adultsCount);
   else if (d.travelersCount != null) next.adults = Math.max(1, d.travelersCount);
   if (d.childrenCount != null) next.children = Math.max(0, d.childrenCount);
+  if (d.dietaryPreferences?.length) next.diet = defaultTripDiet(d.dietaryPreferences);
   if (d.tripStyle) next.styles = d.tripStyle;
   if (d.customBudgetAmount) next.budgetAmount = d.customBudgetAmount;
   next.planCardId = d.planCardId;
@@ -63,6 +74,7 @@ export function buildCreateTripPayload(s: WizardState & { destination: Destinati
     adultsCount: s.adults,
     childrenCount: s.children,
     tripStyle: s.styles,
+    dietaryPreferences: [s.diet ?? 'MIXED'],
     budgetAmount: s.budgetAmount,
     ...(s.planCardId ? { planCardId: s.planCardId } : {}),
     ...(s.dayPart === 'HALF' ? { dayPart: 'HALF' as const } : {}),

@@ -274,7 +274,7 @@ CATEGORY_TYPES: List[Tuple[Tuple[str, ...], Optional[str], Tuple[str, ...], str]
      ("restaurant", "food", "meal_takeaway", "fast_food_restaurant"), "street food spots"),
     (("chai", "tea"), None, ("cafe", "tea_house", "coffee_shop"), "chai spots"),
     (("restaurant", "khana", "khane", "khaana", "dhaba", "food", "eat", "lunch", "dinner", "breakfast", "nashta",
-      "biryani", "thali"), "restaurant", ("restaurant", "food", "meal_takeaway", "meal_delivery"), "restaurants"),
+      "biryani", "thali", "chicken", "mutton", "pizza", "burger", "kebab", "dosa"), "restaurant", ("restaurant", "food", "meal_takeaway", "meal_delivery"), "restaurants"),
     (("cafe", "coffee"), "cafe", ("cafe", "coffee_shop", "tea_house", "bakery"), "cafes"),
     (("hotel", "stay", "lodge", "resort", "hostel", "homestay", "guest house", "guesthouse"), "lodging",
      ("lodging", "hotel", "resort_hotel", "motel", "hostel", "guest_house", "bed_and_breakfast"), "hotels"),
@@ -366,7 +366,7 @@ def search_category(category: str, near: Optional[str] = None, area: Optional[st
     """
     Voice "category near a place": ONE Places Text Search (New) call, never Place Details. near = a landmark/area the
     user said; area = the open trip's city (when no landmark); bias = (lat, lng) of the trip city or the device, as a
-    locationBias circle. results = up to CATEGORY_RESULTS places with rating when Google has one. Google only; a
+    locationBias circle. Returns up to 20 dining candidates, otherwise CATEGORY_RESULTS places with rating when Google has one. Google only; a
     quota/paused error sets unavailable=True. Logs counts only.
     """
     q = category_query(category, near, area)
@@ -375,13 +375,15 @@ def search_category(category: str, near: Optional[str] = None, area: Optional[st
     started = time.perf_counter()
     from services.google_maps_service import GoogleCallCounter, GoogleQuotaError, text_search_places
     counter = GoogleCallCounter()
-    gtype, _, _ = category_info(category)
+    from restaurant_ranking import FOOD_TYPES
+    gtype, match, _ = category_info(category)
+    dining = bool(FOOD_TYPES.intersection(match))
     out = PlaceSearch()
     try:
         raw = _run_sync(text_search_places(q, counter=counter, included_type=gtype,
                                            bias=(bias[0], bias[1], bias_radius_m) if bias else None,
                                            with_rating=True))
-        out = PlaceSearch(results=rank_category(category, near, raw)[:CATEGORY_RESULTS])
+        out = PlaceSearch(results=rank_category(category, near, raw)[:20 if dining else CATEGORY_RESULTS])
     except GoogleQuotaError:
         out = PlaceSearch(unavailable=True)
     except Exception as e:
@@ -400,7 +402,7 @@ class GeocoderProvider:
 # Compatibility instance routed exclusively through Google Maps
 geocoder_service = GeocoderProvider()
 
-def search_nearby_restaurants(query: str, lat: float = None, lon: float = None) -> List[Dict[str, Any]]:
+def search_nearby_restaurants(query: str, lat: float = None, lon: float = None, diet: str = "MIXED") -> List[Dict[str, Any]]:
     """
     Dynamically search for real restaurants & dining spots around query or (lat, lon) in India
     exclusively via Google Places API (New).
@@ -412,7 +414,9 @@ def search_nearby_restaurants(query: str, lat: float = None, lon: float = None) 
     try:
         from services.google_maps_service import search_nearby_places
         places = _run_sync(search_nearby_places(eff_lat, eff_lon, radius=5000, place_types=["restaurant", "cafe", "fast_food_restaurant"]))
-        if query and query.strip():
+        from restaurant_ranking import explicit_diet, rank_food
+        places = rank_food(places, diet)
+        if query and query.strip() and not explicit_diet(query):
             q_clean = query.strip().lower()
             filtered = [
                 p for p in places 

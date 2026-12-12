@@ -9,6 +9,10 @@ import { limitNotice, type LimitNotice } from '../billing/upgradeModel';
 import { PlanLimitNotice } from '../billing/PlanLimitNotice';
 import { FormattedText } from '../common/FormattedText';
 import { getApiBaseUrl, fetchWithAuth } from '../../config/apiConfig';
+import { useNavigation } from '../../context/NavigationContext';
+import { cleanGuidePlaces, type GuidePlace } from '../../services/guideStream';
+import { GuidePlaceCards } from '../tour-guide/GuidePlaceCards';
+import '../tour-guide/guide-theme.css';
 import './AIAssistantDrawer.css';
 import { priceText } from '../../utils/price';
 
@@ -36,6 +40,7 @@ interface Message {
   text: string;
   actionType?: 'food' | 'cab' | 'map' | 'expense' | 'hotel';
   actionPayload?: string;
+  places?: GuidePlace[];
   recommendations?: SwapRecommendation[];
   refinementActions?: any[];
   notice?: LimitNotice;
@@ -47,7 +52,7 @@ interface Message {
 }
 
 const suggestions = [
-  { label: 'Find food near me', icon: Utensils, query: 'Recommend restaurants near my active destination' },
+  { label: 'Find food near me', icon: Utensils, query: 'Recommend restaurants near me' },
   { label: 'Book cab for transfer', icon: Car, query: 'Book a cab ride for my next activity' },
   { label: 'How much spent today?', icon: Wallet, query: 'How much have I spent today on my trip?' },
   { label: "What's nearby on map?", icon: Map, query: "Show me interesting places nearby on the map" },
@@ -61,6 +66,7 @@ export const AIAssistantSheet: React.FC = () => {
   const { swapActivity, currentTrip, currentItinerary, executeRefinement } = useTrip();
 
   const navigate = useNavigate();
+  const { setMapFocusTarget } = useNavigation();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -265,6 +271,7 @@ export const AIAssistantSheet: React.FC = () => {
             id: `ai-${Date.now()}`,
             role: 'ai',
             text: replyText,
+            places: cleanGuidePlaces(data.places),
             actionType,
             actionPayload
           };
@@ -398,6 +405,18 @@ export const AIAssistantSheet: React.FC = () => {
                     {msg.notice
                       ? <PlanLimitNotice message={msg.notice.message} upgrade={msg.notice.upgrade} onNavigate={closeDrawer} />
                       : <FormattedText content={msg.text} />}
+                    {!!msg.places?.length && (
+                      <div className="guide-theme">
+                        <GuidePlaceCards places={msg.places} onShowOnMap={place => {
+                          setMapFocusTarget({
+                            id: `guide-${place.lat}-${place.lng}`, name: place.name, coordinates: [place.lat, place.lng],
+                            pin: true, highlight: true, zoom: 16, address: place.address || undefined,
+                          });
+                          closeDrawer();
+                          navigate('/map');
+                        }} />
+                      </div>
+                    )}
 
                     {/* Structured Activity Swap Recommendation Cards */}
                     {msg.role === 'ai' && msg.recommendations && msg.recommendations.length > 0 && (

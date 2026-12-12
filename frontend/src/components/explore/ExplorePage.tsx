@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useToast } from '../common/UndoToast';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
+import { useDiningKey } from '../../features/trip/useDiningKey';
 import { useTrip } from '../../features/trip/TripContext';
 import { useCanAddToTrip } from '../../features/trip/useCanAddToTrip';
 import { coordsFromPair } from '../../features/trip/tripArea';
@@ -31,6 +32,7 @@ export const ExplorePage: React.FC = () => {
   const navigate = useNavigate();
   const { userLocationName, userLocation, requestGPSLocation } = useApp();
   const { currentTrip, currentItinerary, refetchItinerary } = useTrip();
+  const dietKey = useDiningKey(currentTrip);
   const { navigateToMap, exploreFocusTarget, setExploreFocusTarget } = useNavigation();
 
   // The town the device is in; '' until it is known. There is no stand-in town.
@@ -148,6 +150,7 @@ export const ExplorePage: React.FC = () => {
       }
 
       const baseUrl = getApiBaseUrl();
+      if (currentTrip?.id) queryParams.push(`trip_id=${encodeURIComponent(currentTrip.id)}`);
       const endpoint = `${baseUrl}/api/trips/highlights?${queryParams.join('&')}`;
 
       try {
@@ -199,7 +202,7 @@ export const ExplorePage: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [activeDestinationName, contextMode, requestKey]);
+  }, [activeDestinationName, contextMode, requestKey, currentTrip?.id, dietKey]);
 
   // 2. Handle deep link from Map mode
   useEffect(() => {
@@ -659,6 +662,7 @@ export const ExplorePage: React.FC = () => {
                     <div className="absolute bottom-3 left-3 right-3">
                       <h3 className="text-lg font-semibold text-white leading-tight drop-shadow-md">
                         {act.title}
+                        {act.checkMenu && <span className="block text-xs font-normal">Diet unconfirmed · Check menu</span>}
                       </h3>
                       <p className="text-xs text-white mt-0.5 flex items-center gap-1">
                         <MapPin className="w-3.5 h-3.5 shrink-0" />

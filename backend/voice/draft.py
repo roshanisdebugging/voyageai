@@ -22,7 +22,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from trip_lifecycle import MIN_BUDGET_INR   # the one budget minimum, shared with trip creation
 from trip_lifecycle import clean_place_name  # the one starting-city name rule, shared with trip creation
-from voice.text_utils import canon, words as tu_words
+from restaurant_ranking import MIXED, NON_VEG, VEG
+from voice.text_utils import canon, normalize_text, words as tu_words
 from voice import bn_words as BN
 from voice.bn_words import BN_MONTHS
 from voice.lang_packs import fn, lt
@@ -64,6 +65,8 @@ class TripDraftState:
     adults: Optional[int] = None
     children: Optional[int] = None
     budget_inr: Optional[int] = None
+    diet: Optional[str] = None
+    diet_suggestion: Optional[str] = None
     dates_confirmed: bool = False                  # set ONLY by code, after the read-back got a yes
     awaiting: Optional[str] = None                 # "date" while the read-back waits for haan / a correction,
                                                    # "card" while a checked-plan offer waits for haan
@@ -620,6 +623,12 @@ def apply_update(draft: TripDraftState, args: Dict[str, Any], lang: str, today: 
         draft.children = None if "children" in out.changed else draft.children
         draft.adults = None if "adults" in out.changed else draft.adults
 
+    if args.get("diet") in (VEG, NON_VEG, MIXED):
+        if draft.awaiting == "diet":
+            draft.awaiting = None
+        draft.diet = args["diet"]
+        draft.diet_suggestion = None
+        out.changed.append("diet")
     if args.get("budget_inr") is not None:
         b = parse_budget(args["budget_inr"])
         if b is None:
@@ -767,6 +776,59 @@ def readback(draft: TripDraftState, lang: str) -> str:
     return READBACK[k].format(**parts)
 
 
+DIET_LABELS = {
+    "en": {VEG: "vegetarian", NON_VEG: "non-vegetarian", MIXED: "mixed"},
+    "hi": {VEG: "veg", NON_VEG: "non-veg", MIXED: "mixed"},
+    "bn": {VEG: "নিরামিষ", NON_VEG: "আমিষ", MIXED: "দুটোই"},
+}
+
+
+def diet_question(suggestion: Optional[str], lang: str) -> str:
+    lang = tkey(lang)
+    if lang not in ("en", "hi", "bn"):
+        lang = "hi"     # a pack language has no diet strings yet: Hinglish, never a KeyError mid-call
+    if suggestion in (VEG, NON_VEG):
+        return {
+            "en": "Your saved food preference is {diet}. Keep it for this trip?",
+            "hi": "Aapki saved food preference {diet} hai. Is trip ke liye bhi yahi rakhein?",
+            "bn": "আপনার পছন্দ {diet}। এই ট্রিপেও কি সেটাই রাখব?",
+        }[lang].format(diet=DIET_LABELS[lang][suggestion])
+    return {
+        "en": "For restaurants, would you like vegetarian, non-vegetarian, or both?",
+        "hi": "Khaane ke liye veg, non-veg ya mixed?",
+        "bn": "খাবারের জন্য নিরামিষ, আমিষ, নাকি দুটোই?",
+    }[lang]
+
+
+def inline_diet(text: str) -> Optional[str]:
+    """Recover a clear group preference if the tool only extracted the other trip details."""
+    match = re.search(
+        r"(?:^| )(?:hum sab|sab|हम सब|सब|we are(?: all)?|we re(?: all)?|আমরা সবাই) "
+        r"(.+?)(?: hain| hai| हैं| है)?$", normalize_text(text))
+    return spoken_diet(match.group(1), False) if match else None
+
+
+def spoken_diet(text: str, answering: bool) -> Optional[str]:
+    """Only short, unambiguous replies. Leave compound requests to the draft tool."""
+    if any(c.isdigit() for c in text):
+        return None
+    answer = normalize_text(text)
+    if answer in ("no non veg", "non veg nahi", "नॉन वेज नहीं"):
+        return VEG
+    answer = re.sub(r"^(?:make it|change it to) ", "", answer)
+    answer = re.sub(r" (?:please|rakhna|rakho|kar do|रखना|कर दो)$", "", answer)
+    if answer in ("veg", "vegetarian", "pure veg", "shakahari", "वेज", "शाकाहारी", "নিরামিষ"):
+        return VEG
+    if answer in ("non veg", "nonveg", "non vegetarian", "nonvegetarian", "नॉन वेज", "नॉनवेज", "मांसाहारी", "আমিষ"):
+        return NON_VEG
+    if answer in ("mixed", "मिक्स्ड", "মিক্সড", "veg and non veg", "veg aur non veg"):
+        return MIXED
+    if answering and answer in ("both", "either", "dono", "दोनों", "দুটোই", "no preference", "anything",
+                                 "kuch bhi", "कुछ भी", "যেকোনো", "skip"):
+        return MIXED
+    return None
+
+
 def summary(draft: TripDraftState, lang: str) -> str:
     """The confirm card's text. Says that creating a trip can't be undone by voice."""
     s, e = parse_date(draft.start_date), parse_date(draft.end_date)
@@ -779,6 +841,9 @@ def summary(draft: TripDraftState, lang: str) -> str:
         dest = f"{dest} ({card.short_name}, checked plan)" if card else dest
     origin += purpose_words(draft, lang)
     k = tkey(lang)
+    labels = DIET_LABELS.get(k) or DIET_LABELS["hi"]
+    if draft.diet in labels:
+        who += ", " + labels[draft.diet]
     return SUMMARY[k].format(dest=dest, origin=origin, start=say_date(s, k), end=say_date(e, k), who=who,
                              budget=draft.budget_inr)
 
@@ -793,6 +858,7 @@ def prefill(draft: TripDraftState) -> Dict[str, Any]:
         "adultsCount": draft.adults,
         "childrenCount": draft.children,
         "customBudgetAmount": draft.budget_inr,
+        **({"dietaryPreferences": [draft.diet]} if draft.diet in (VEG, NON_VEG, MIXED) else {}),
         **({"planCardId": draft.plan_card_id} if draft.plan_card_id else {}),
         **({"dayPart": draft.day_part} if draft.nearby and draft.day_part else {}),
         **_purpose_prefill(draft),

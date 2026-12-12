@@ -14,6 +14,7 @@ export interface GuidePlace {
   lng: number;
   distance_m: number | null;
   rating: number | null;
+  checkMenu?: boolean;
   rating_count?: number | null;
   open_now: boolean | null;
   phone?: string | null;
@@ -50,6 +51,7 @@ export function cleanGuidePlaces(raw: unknown): GuidePlace[] {
       distance_m: num(p.distance_m),
       rating: num(p.rating),
       rating_count: num(p.rating_count),
+      ...(p.checkMenu === true ? { checkMenu: true } : {}),
       open_now: typeof p.open_now === 'boolean' ? p.open_now : null,
       phone: str(p.phone),
       address: str(p.address),

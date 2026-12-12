@@ -4,6 +4,7 @@ export interface RestaurantPlace {
   name: string;
   rating?: number | null;
   cuisine: string[];
+  checkMenu?: boolean;
   location: string;
   coordinates: [number, number];
   distanceKm?: number | null;

@@ -62,10 +62,6 @@ wait_until_ready() {
     printf '%s is ready.\n' "$service"
 }
 
-postgres_ready() {
-    timeout --foreground -k 1s 3s docker exec cruiser_db pg_isready -h 127.0.0.1
-}
-
 redis_ready() {
     local response
     response=$(timeout --foreground -k 1s 3s docker exec "$redis_container" redis-cli ping) || return
@@ -99,8 +95,8 @@ run_startup_command() {
 
 start_infra() {
     local redis_id
-    printf 'Starting PostgreSQL...\n'
-    run_startup_command PostgreSQL docker compose --progress plain up -d db
+    printf 'Checking PostgreSQL...\n'
+    run_startup_command PostgreSQL backend/.venv/bin/python scripts/dev_database.py
     printf 'Starting Redis...\n'
     redis_id=$(timeout --foreground -k 2s 10s docker ps -aq --filter "name=^/${redis_container}$") \
         || fail 'Could not check for the Redis container. Check the Docker daemon.'
@@ -110,14 +106,15 @@ start_infra() {
         run_startup_command Redis docker run -d --name "$redis_container" -p 127.0.0.1:6379:6379 redis:7-alpine
     fi
 
-    wait_until_ready PostgreSQL postgres_ready
     wait_until_ready Redis redis_ready
 }
 
 stop_infra() {
     check_docker
     local status=0
-    docker compose stop db || status=1
+    if docker container inspect cruiser_db >/dev/null 2>&1; then
+        docker stop cruiser_db || status=1
+    fi
     if docker container inspect "$redis_container" >/dev/null 2>&1; then
         docker stop "$redis_container" || status=1
     fi

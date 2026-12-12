@@ -143,7 +143,7 @@ def ra(text, args=None, today=N27, conv=None):
 with mock.patch.object(openai_client, "chat_tools", FakeTools()), \
         mock.patch.object(places, "search_places", lambda q: GOA if q.strip().lower() in ("goa", "गोवा") else []):
     EVIDENCE = "मुझे गोवा जाना है तीन दिन के लिए पच्चीस तारीख से दो बड़े लोग, एक छोटा बच्चा, बजट सत्तर हजार है।"
-    FIELDS = {"destination": "गोवा", "days": 3, "start_day": 25, "adults": 2, "children": 1, "budget_inr": 70000}
+    FIELDS = {"destination": "गोवा", "days": 3, "start_day": 25, "adults": 2, "children": 1, "diet": "MIXED", "budget_inr": 70000}
     log = io.StringIO()
     with contextlib.redirect_stdout(log):
         r, c = ra(EVIDENCE, FIELDS, today=date(2026, 11, 26))

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTrip } from '../TripContext';
 import { useAuth } from '../../../auth/AuthContext';
-import type { DayPart, DestinationReference, TripDraft } from '../types';
+import type { DayPart, DestinationReference, TripDiet, TripDraft } from '../types';
 import type { TravelStyle } from '../../../auth/types';
 import { PreferenceOption } from '../../../components/preferences/PreferenceOption';
 import { PreferenceProgress } from '../../../components/preferences/PreferenceProgress';
@@ -11,8 +11,8 @@ import { PlaceSearchField } from '../components/PlaceSearchField';
 import { CurrentLocationChip } from '../components/CurrentLocationChip';
 import { cleanOriginName, ORIGIN_MAX_CHARS } from '../originName';
 import { PURPOSE_OPTIONS, PURPOSE_TEXT_MAX, purposeReviewRow, purposeTextProblem, showsBaseArea, type PurposeType } from '../tripPurpose';
-import { applyDraftToState, buildCreateTripPayload, type WizardState } from '../wizardState';
-import { MapPin, Calendar, Sparkles, ArrowLeft, RefreshCw, AlertCircle, Wallet, Baby, User, Users, Briefcase } from 'lucide-react';
+import { applyDraftToState, buildCreateTripPayload, defaultTripDiet, type WizardState } from '../wizardState';
+import { MapPin, Calendar, Sparkles, ArrowLeft, RefreshCw, AlertCircle, Wallet, Baby, User, Users, Briefcase, Leaf, Drumstick, Utensils, ChevronDown } from 'lucide-react';
 import { TripReviewChecklist } from './TripReviewChecklist';
 import { useBudgetCheck } from '../useBudgetCheck';
 import './trip-planner.css';
@@ -29,6 +29,12 @@ import { announceTripCreated, setReviewShowing, VOICE_SUBMIT_REVIEW } from '../.
  * already filled in by navigating to /trips/new with `state: { prefill: TripDraft }`;
  * it then jumps straight to the review step.
  */
+
+const DIETS = {
+  VEGETARIAN: { label: 'Veg', icon: Leaf, hint: 'Prioritize vegetarian options on this trip.' },
+  NON_VEGETARIAN: { label: 'Non-veg', icon: Drumstick, hint: 'Prioritize non-vegetarian options on this trip.' },
+  MIXED: { label: 'Mixed', icon: Utensils, hint: 'Include both veg and non-veg restaurants.' },
+} satisfies Record<TripDiet, { label: string; icon: typeof Leaf; hint: string }>;
 
 const TOTAL_STEPS = 6;
 const REVIEW_STEP = 6;
@@ -144,6 +150,9 @@ export const TripCreationWizard: React.FC = () => {
   const [endDate, setEndDate] = useState(addDays(todayStr, 3));
   const [adults, setAdults] = useState(2);
   const [children, setChildren] = useState(0);
+  const [dietOverride, setDietOverride] = useState<TripDiet>();
+  const diet = dietOverride ?? defaultTripDiet(userPreferences?.dietaryPreferences);
+  const DietIcon = DIETS[diet].icon;
   const [styles, setStyles] = useState<TravelStyle[]>([]);
   const [budgetAmount, setBudgetAmount] = useState<number>(30000);
   // A checked plan accepted by voice; sent with the trip, the server keeps it only if it fits the destination.
@@ -161,7 +170,7 @@ export const TripCreationWizard: React.FC = () => {
 
   // All the wizard's values as one object (wizardState.ts holds the pure steps, shared with the tests).
   const wizardState = (): WizardState => ({
-    destination, origin, startDate, endDate, adults, children, styles, budgetAmount, planCardId, dayPart,
+    destination, origin, startDate, endDate, adults, children, diet, styles, budgetAmount, planCardId, dayPart,
     purposeType, purposeText, baseArea,
   });
 
@@ -173,6 +182,7 @@ export const TripCreationWizard: React.FC = () => {
     setEndDate(next.endDate);
     setAdults(next.adults);
     setChildren(next.children);
+    if (d.dietaryPreferences?.length) setDietOverride(next.diet);
     setStyles(next.styles);
     setBudgetAmount(next.budgetAmount);
     setPlanCardId(next.planCardId);
@@ -206,6 +216,7 @@ export const TripCreationWizard: React.FC = () => {
     childrenCount: children,
     travelersCount: adults + children,
     tripStyle: styles,
+    dietaryPreferences: [diet],
     customBudgetAmount: budgetAmount,
     planCardId,
     dayPart,
@@ -236,6 +247,7 @@ export const TripCreationWizard: React.FC = () => {
     setEndDate(addDays(todayStr, 3));
     setAdults(2);
     setChildren(0);
+    setDietOverride(undefined);
     setStyles(userPreferences?.travelStyles || []);
     setBudgetAmount(30000);
     setPlanCardId(undefined);
@@ -457,6 +469,25 @@ export const TripCreationWizard: React.FC = () => {
         max={MAX_TRAVELERS - adults}
         onChange={setChildren}
       />
+      <div className="pt-2">
+        <label htmlFor="trip-diet" className="text-[15px] font-bold">Dietary preference</label>
+        <p id="trip-diet-hint" className="text-[13px] text-(--itinerary-muted)">{DIETS[diet].hint}</p>
+        <div className="relative mt-2.5">
+          <DietIcon aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2" />
+          <select
+            id="trip-diet"
+            aria-describedby="trip-diet-hint"
+            value={diet}
+            onChange={event => setDietOverride(event.target.value as TripDiet)}
+            className="h-12 w-full cursor-pointer appearance-none rounded-[14px] border border-(--itinerary-border) bg-(--color-surface-elevated) px-11 text-sm font-semibold text-(--color-text-primary) focus-visible:outline-2 focus-visible:outline-(--itinerary-accent)"
+          >
+            {Object.entries(DIETS).map(([value, option]) => (
+              <option key={value} value={value}>{option.label}</option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden className="pointer-events-none absolute right-3.5 top-1/2 size-5 -translate-y-1/2" />
+        </div>
+      </div>
     </div>
   );
 
@@ -753,6 +784,7 @@ export const TripCreationWizard: React.FC = () => {
                   icon: Users,
                   value: `${adults} adult${adults === 1 ? '' : 's'}` +
                     (children ? ` · ${children} ${children === 1 ? 'child' : 'children'}` : ''),
+                  detail: `Dietary preference · ${DIETS[diet].label}`,
                   editor: travelersEditor,
                 },
                 {

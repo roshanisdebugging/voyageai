@@ -82,7 +82,7 @@ PLACES = {
 }
 fake_search = lambda q: PLACES.get(q.strip().lower(), [])  # noqa: E731
 DRAFT_ARGS = {"destination": "Goa", "origin_city": "Kolkata", "start_date": d(20), "end_date": d(22), "adults": 2,
-              "children": 0, "budget_inr": 40000}
+              "children": 0, "diet": "MIXED", "budget_inr": 40000}
 
 
 class FakeLLM:

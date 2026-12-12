@@ -137,7 +137,7 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
           and r.ui_actions == [], r.reply_text)
     sys_prompt = FakeTools.calls[-1][0]["content"]
     r = ra("agle hafte se, 2 adults aur 2 bachche", USER_A, C,
-           queue=[("tool", ("update_trip_draft", {"start_date": d(7), "adults": 2, "children": 2}))])
+           queue=[("tool", ("update_trip_draft", {"start_date": d(7), "adults": 2, "children": 2, "diet": "MIXED"}))])
     s7, e9 = TODAY + timedelta(days=7), TODAY + timedelta(days=9)
     # booking step 1: with a starting city the read-back also says origin, destination and people
     want = f"New Delhi se Jaipur, {s7.day} {D.MONTHS[s7.month - 1]} se {e9.day} {D.MONTHS[e9.month - 1]}, do raat, do bade log, do bachche. Sahi hai?"
@@ -151,7 +151,8 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
                         "latitude": 26.91, "longitude": 75.79, "displayName": "Jaipur"},
         "origin": {"id": "ChIJdel", "name": "New Delhi", "city": "New Delhi", "region": "Delhi", "country": "India",
                    "latitude": 28.61, "longitude": 77.21, "displayName": "New Delhi"},
-        "startDate": s7.isoformat(), "endDate": e9.isoformat(), "adultsCount": 2, "childrenCount": 2, "customBudgetAmount": 20000}}],
+        "startDate": s7.isoformat(), "endDate": e9.isoformat(), "adultsCount": 2, "childrenCount": 2, "customBudgetAmount": 20000,
+        "dietaryPreferences": ["MIXED"]}}],
           r.ui_actions)
     pc = r.pending_confirmation
     check("ready: one pending confirmation with a summary that says it can't be undone by voice",
@@ -170,7 +171,7 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
     # ---------------- a date correction after the read-back
     C2 = f"conv_s4_{uuid.uuid4().hex[:6]}"
     ra("Goa jaana hai", USER_A, C2, queue=[("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(20), "end_date": d(23),
-                                                                           "adults": 2, "children": 0, "budget_inr": 50000}))])
+                                                                           "adults": 2, "children": 0, "diet": "MIXED", "budget_inr": 50000}))])
     ra("pata nahi", USER_A, C2)   # "Kahan se jaana hai?" -> skipped: the read-back stays dates-only
     r = ra("nahi", USER_A, C2)
     check("'nahi' to the read-back -> dates cleared, asked again", r.reply_text == agent.DATE_AGAIN["hi"] and D.load(redis_conn, USER_A, C2).start_date is None)
@@ -195,13 +196,13 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
           r.reply_text)
     C3 = f"conv_s4_{uuid.uuid4().hex[:6]}"
     ra("Goa", USER_A, C3, queue=[("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(5), "days": 2, "adults": 1,
-                                                                 "children": 0, "budget_inr": 9000}))])
+                                                                 "children": 0, "diet": "MIXED", "budget_inr": 9000}))])
     ra("pata nahi", USER_A, C3)
     ra("haan", USER_A, C3)
     r = ra("nahi", USER_A, C3)
     check("'nahi' on the confirm card -> cancelled", r.action == "trip_cancel" and P.get(redis_conn, USER_A, C3) is None)
     ra("Goa", USER_A, C3, queue=[("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(5), "days": 2, "adults": 1,
-                                                                 "children": 0, "budget_inr": 9000}))])
+                                                                 "children": 0, "diet": "MIXED", "budget_inr": 9000}))])
     ra("pata nahi", USER_A, C3)
     ra("haan", USER_A, C3)
     r = ra("map kholo", USER_A, C3, queue=[("tool", ("navigate", {"page": "map"}))])
@@ -212,7 +213,7 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
     # ---------------- ownership: another user's draft / pending is unreachable
     C4 = f"conv_s4_{uuid.uuid4().hex[:6]}"
     ra("Goa", USER_A, C4, queue=[("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(5), "days": 2, "adults": 1,
-                                                                 "children": 0, "budget_inr": 9000}))])
+                                                                 "children": 0, "diet": "MIXED", "budget_inr": 9000}))])
     ra("pata nahi", USER_A, C4)
     pa = ra("haan", USER_A, C4).pending_confirmation
     check("user B can't confirm A's pending (same conversation id)", agent.confirm_trip(redis_conn, USER_B, C4, "hi", pa["id"]).action == "trip_confirm_none"
@@ -284,10 +285,13 @@ with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.objec
         CW = "conv_s4_ws"
         FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12), "days": 3, "adults": 2,
                                                             "children": 0, "budget_inr": 30000, "origin_city": "Delhi"}))]
-        voice_turn(ws, CW, "Goa jaana hai")
+        question = voice_turn(ws, CW, "Goa jaana hai")
+        check("socket: food preference before review", "veg" in question["reply_text"] and not question.get("ui_actions"))
+        voice_turn(ws, CW, "वेज")
         rep = voice_turn(ws, CW, "haan")
         pcid = (rep.get("pending_confirmation") or {}).get("id")
         check("socket: reply carries pending_confirmation + open_review", pcid and rep["ui_actions"][0]["type"] == "open_review", rep.get("pending_confirmation"))
+        check("socket: spoken diet reaches review", rep["ui_actions"][0]["prefill"]["dietaryPreferences"] == ["VEGETARIAN"])
         ws.send_json({"type": "confirm", "conversation_id": CW, "pending_id": pcid})
         cr = recv_until(ws, {"confirm_result"})
         check("socket: Confirm button -> same action (submit_review)", cr["ok"] and cr["ui_actions"] == [{"type": "submit_review"}], cr)
@@ -295,7 +299,7 @@ with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.objec
         cr2 = recv_until(ws, {"confirm_result"})
         check("socket: second Confirm does nothing", cr2["ok"] is False and cr2["ui_actions"] == [])
         FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12), "days": 3, "adults": 2,
-                                                            "children": 0, "budget_inr": 30000, "origin_city": "Delhi"}))]
+                                                            "children": 0, "diet": "MIXED", "budget_inr": 30000, "origin_city": "Delhi"}))]
         voice_turn(ws, CW, "Goa jaana hai")
         rep = voice_turn(ws, CW, "haan")
         pcid = rep["pending_confirmation"]["id"]
@@ -316,7 +320,7 @@ with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.objec
         ws.send_json({"type": "auth", "token": toks["A"][0]})
         recv_until(ws, {"ready"})
         FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12), "days": 3, "adults": 2,
-                                                            "children": 0, "budget_inr": 30000, "origin_city": "Delhi"}))]
+                                                            "children": 0, "diet": "MIXED", "budget_inr": 30000, "origin_city": "Delhi"}))]
         voice_turn(ws, "conv_s4_shared", "Goa jaana hai")
         a_pc = voice_turn(ws, "conv_s4_shared", "haan")["pending_confirmation"]["id"]
         with client.websocket_connect("/ws/voice", headers={"origin": "http://localhost:5173"}) as wsb:

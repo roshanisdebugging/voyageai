@@ -1,0 +1,20 @@
+# Host-run FastAPI and worker. Retain the original local Postgres 15 volume.
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: cruiser_db
+    environment:
+      POSTGRES_USER: ${DEV_DB_USER:?Missing local database user}
+      POSTGRES_PASSWORD: ${DEV_DB_PASSWORD:?Set the local database password in backend/.env}
+      POSTGRES_DB: ${DEV_DB_NAME:?Missing local database name}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "127.0.0.1:${DEV_DB_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+volumes:
+  postgres_data:

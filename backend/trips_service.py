@@ -78,7 +78,8 @@ class HighlightsUnavailable(RuntimeError):
 def generate_live_destination_highlights(
     destination: Optional[str] = None,
     lat: Optional[float] = None,
-    lng: Optional[float] = None
+    lng: Optional[float] = None,
+    diet: str = "MIXED",
 ) -> Dict[str, Any]:
     """
     Generates authentic, real-world destination highlights via Gemini LLM.
@@ -115,6 +116,14 @@ def generate_live_destination_highlights(
             cache_key = f"cache:spotlight:{clean_dest.lower().replace(' ', '_')}"
         use_coords_prompt = (lat is not None and lng is not None)
 
+    from restaurant_ranking import rank_food_slots
+    if diet != "MIXED":
+        cache_key += f":diet_{diet}"
+
+    def finish(data):
+        data["activities"] = rank_food_slots(data.get("activities") or [], diet)
+        return attach_highlight_images(data, clean_dest)
+
     # 1. Check Redis Cache
     if redis_conn:
         try:
@@ -125,7 +134,7 @@ def generate_live_destination_highlights(
                 print(f"[CACHE HIT] Loaded genuine data for {clean_dest} (Key: {cache_key})", flush=True)
                 # The cache holds text only (older entries may still carry model-made URLs: dropped here).
                 data = _apply_event_filter(strip_model_images(json.loads(cached)), clean_dest)
-                return attach_highlight_images(data, clean_dest)
+                return finish(data)
         except Exception as e:
             print(f"[REDIS READ ERROR] {e}", flush=True)
 
@@ -228,6 +237,7 @@ Provide 5 diverse real activities and up to 2 real events. Replace [26.9124, 75.
 For events, "coordinates" is the venue's actual [lat, lng]; keep null when the venue is not known.
 """
 
+    prompt += f"\nFor food activities prioritize highly rated nearby restaurants for this diet: {diet}. Never invent ratings."
     parsed_data = None
     try:
         from ai_provider import complete_json
@@ -258,7 +268,7 @@ For events, "coordinates" is the venue's actual [lat, lng]; keep null when the v
         except Exception as e:
             print(f"[REDIS SAVE ERROR] {e}", flush=True)
 
-    return attach_highlight_images(parsed_data, clean_dest)
+    return finish(parsed_data)
 
 
 # Picture fields the model must never fill: they are set server-side by attach_highlight_images.

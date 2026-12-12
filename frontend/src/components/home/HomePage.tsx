@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { type RootState, type AppDispatch } from '../../store';
 import { fetchNearbyPlaces } from '../../store';
 import { useAuth } from '../../auth/AuthContext';
+import { useDiningKey } from '../../features/trip/useDiningKey';
 import { useTrip } from '../../features/trip/TripContext';
 import { useApp } from '../../context/AppContext';
 import { TripSpotlightBanner } from './TripSpotlightBanner';
@@ -21,6 +22,7 @@ export const HomePage: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
   const { userProfile } = useAuth();
   const { currentTrip } = useTrip();
+  const dietKey = useDiningKey(currentTrip);
   const { userLocation, userLocationName, openInAppNavigation, requestGPSLocation } = useApp();
   const navigate = useNavigate();
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
@@ -51,9 +53,9 @@ export const HomePage: React.FC = () => {
     }
 
     if (userLat !== null && userLng !== null) {
-      dispatch(fetchNearbyPlaces({ lat: userLat, lng: userLng, radius: 5000 }));
+      dispatch(fetchNearbyPlaces({ lat: userLat, lng: userLng, radius: 5000, tripId: currentTrip?.id, dietKey }));
     }
-  }, [userLat, userLng, requestGPSLocation, dispatch]);
+  }, [userLat, userLng, requestGPSLocation, dispatch, currentTrip?.id, dietKey]);
 
   // Transform raw Redux places to UI PlaceDetailItem shape
   const nearbyPlaces: PlaceDetailItem[] = useMemo(() => {

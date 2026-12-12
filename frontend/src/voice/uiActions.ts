@@ -50,7 +50,7 @@ export interface OpenSwapAction { tripId: string; activityId: string; activityNa
 export interface MapFocusAction { lat: number; lng: number; name: string; placeId?: string }
 
 export interface MapResultPlace {
-  name: string; lat: number; lng: number; placeId?: string; rating?: number; address?: string; category?: string;
+  name: string; lat: number; lng: number; placeId?: string; checkMenu?: boolean; rating?: number; address?: string; category?: string;
 }
 export interface MapResultsAction { title: string; places: MapResultPlace[] }
 export const MAX_MAP_RESULTS = 6;
@@ -68,6 +68,7 @@ export function checkedMapResults(raw: unknown): MapResultPlace[] {
     out.push({
       name, lat: p.lat as number, lng: p.lng as number,
       placeId: typeof p.place_id === 'string' && PLACE_ID.test(p.place_id) ? p.place_id : undefined,
+      ...(p.checkMenu === true ? { checkMenu: true } : {}),
       rating: typeof p.rating === 'number' && p.rating >= 0 && p.rating <= 5 ? p.rating : undefined,
       address: str(p.address, 200),
       category: typeof p.category === 'string' && /^[a-z_]{1,40}$/.test(p.category) ? p.category : undefined,
@@ -117,12 +118,16 @@ function placeRef(raw: unknown) {
 export function sanitizePrefill(raw: unknown): TripDraft | null {
   if (!raw || typeof raw !== 'object') return null;
   const p = raw as Record<string, unknown>;
+  const diet: unknown = Array.isArray(p.dietaryPreferences) && p.dietaryPreferences.length === 1
+    ? p.dietaryPreferences[0] : undefined;
   const destination = placeRef(p.destination);
   if (!destination) return null;
   const startDate = typeof p.startDate === 'string' && ISO_DATE.test(p.startDate) ? p.startDate : undefined;
   const endDate = typeof p.endDate === 'string' && ISO_DATE.test(p.endDate) ? p.endDate : undefined;
   return {
     destination,
+    ...(diet === 'VEGETARIAN' || diet === 'NON_VEGETARIAN' || diet === 'MIXED'
+      ? { dietaryPreferences: [diet] as [typeof diet] } : {}),
     origin: placeRef(p.origin),
     startDate,
     endDate: startDate && endDate && endDate >= startDate ? endDate : undefined,
