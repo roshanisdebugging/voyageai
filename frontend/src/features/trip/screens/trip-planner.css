@@ -90,3 +90,19 @@
 .trip-review-done {
   border-color: var(--itinerary-control-border);
 }
+
+/* The planner has no bottom navigation. Keep the picker aligned with its form. */
+.sheet-container.trip-diet-sheet {
+  bottom: 0;
+  max-width: 36rem;
+  margin-inline: auto;
+  padding-bottom: calc(8px + var(--safe-bottom));
+  color: var(--color-text-primary);
+  touch-action: pan-y;
+}
+
+@media (min-width: 640px) {
+  .sheet-container.trip-diet-sheet {
+    bottom: 1rem;
+  }
+}

@@ -4,6 +4,8 @@ import { useTrip } from '../TripContext';
 import { useAuth } from '../../../auth/AuthContext';
 import type { DestinationReference, TripDiet, TripDraft } from '../types';
 import type { TravelStyle } from '../../../auth/types';
+import { BottomSheet } from '../../../components/common/BottomSheet';
+import { Portal } from '../../../components/common/Portal';
 import { PreferenceOption } from '../../../components/preferences/PreferenceOption';
 import { PreferenceProgress } from '../../../components/preferences/PreferenceProgress';
 import { PreferenceFooter } from '../../../components/preferences/PreferenceFooter';
@@ -31,10 +33,76 @@ import { announceTripCreated, setReviewShowing, VOICE_SUBMIT_REVIEW } from '../.
  */
 
 const DIETS = {
-  VEGETARIAN: { label: 'Veg', icon: Leaf, hint: 'Prioritize vegetarian options on this trip.' },
-  NON_VEGETARIAN: { label: 'Non-veg', icon: Drumstick, hint: 'Prioritize non-vegetarian options on this trip.' },
-  MIXED: { label: 'Mixed', icon: Utensils, hint: 'Include both veg and non-veg restaurants.' },
+  VEGETARIAN: { label: 'Veg', icon: Leaf, hint: 'Vegetarian options first' },
+  NON_VEGETARIAN: { label: 'Non-veg', icon: Drumstick, hint: 'Non-vegetarian options first' },
+  MIXED: { label: 'Mixed', icon: Utensils, hint: 'Both veg and non-veg' },
 } satisfies Record<TripDiet, { label: string; icon: typeof Leaf; hint: string }>;
+
+function DietPicker({ value, onApply }: { value: TripDiet; onApply: (diet: TripDiet) => void }) {
+  const [pending, setPending] = useState<TripDiet | null>(null);
+  const close = React.useCallback(() => setPending(null), []);
+  const { icon: Icon, label } = DIETS[value];
+
+  return (
+    <div className="pt-2">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={pending !== null}
+        onClick={() => setPending(value)}
+        className="flex min-h-[68px] w-full items-center gap-2.5 rounded-2xl border border-(--itinerary-border) bg-(--color-surface-elevated) px-3 py-2 text-left text-sm font-semibold hover:border-(--itinerary-accent)"
+      >
+        <Icon aria-hidden className="size-5 shrink-0 text-(--itinerary-accent)" />
+        <span>Dietary preference</span>
+        <strong className="ml-auto whitespace-nowrap text-(--itinerary-accent)">{label}</strong>
+        <ChevronDown aria-hidden className="size-4 shrink-0 text-(--itinerary-muted)" />
+      </button>
+      {pending !== null && (
+        <Portal>
+          <BottomSheet
+            isOpen
+            title="Dietary preference"
+            onClose={close}
+            maxHeight="90dvh"
+            className="trip-planner trip-diet-sheet"
+            bodyClassName="px-4 pb-2"
+          >
+            <fieldset className="space-y-1 pt-3">
+              <legend className="sr-only">Restaurant preference for this trip</legend>
+              {(Object.keys(DIETS) as TripDiet[]).map(diet => {
+                const { icon: OptionIcon, label: name, hint } = DIETS[diet];
+                return (
+                  <label key={diet} className="flex min-h-16 cursor-pointer items-center gap-3 rounded-[14px] px-3 py-2 hover:bg-(--color-surface-elevated) has-checked:bg-(--itinerary-accent-surface) has-checked:text-(--itinerary-accent)">
+                    <OptionIcon aria-hidden className="size-5 shrink-0" />
+                    <span className="flex-1">
+                      <span className="block text-sm font-bold">{name}</span>
+                      <span className="block text-xs text-(--itinerary-muted)">{hint}</span>
+                    </span>
+                    <input
+                      type="radio"
+                      name="trip-diet"
+                      value={diet}
+                      checked={pending === diet}
+                      onChange={() => setPending(diet)}
+                      className="size-5 shrink-0 appearance-none rounded-full border-2 border-(--itinerary-muted) checked:border-[6px] checked:border-(--itinerary-accent)"
+                    />
+                  </label>
+                );
+              })}
+            </fieldset>
+            <button
+              type="button"
+              onClick={() => { onApply(pending); close(); }}
+              className="mt-4 min-h-12 w-full rounded-[15px] bg-(--color-primary) text-sm font-extrabold text-(--preference-on-accent) hover:brightness-95"
+            >
+              Apply preference
+            </button>
+          </BottomSheet>
+        </Portal>
+      )}
+    </div>
+  );
+}
 
 const TOTAL_STEPS = 6;
 const REVIEW_STEP = 6;
@@ -152,7 +220,6 @@ export const TripCreationWizard: React.FC = () => {
   const [children, setChildren] = useState(0);
   const [dietOverride, setDietOverride] = useState<TripDiet>();
   const diet = dietOverride ?? defaultTripDiet(userPreferences?.dietaryPreferences);
-  const DietIcon = DIETS[diet].icon;
   const [styles, setStyles] = useState<TravelStyle[]>([]);
   const [budgetAmount, setBudgetAmount] = useState<number>(30000);
   // A checked plan accepted by voice; sent with the trip, the server keeps it only if it fits the destination.
@@ -465,25 +532,7 @@ export const TripCreationWizard: React.FC = () => {
         max={MAX_TRAVELERS - adults}
         onChange={setChildren}
       />
-      <div className="pt-2">
-        <label htmlFor="trip-diet" className="text-[15px] font-bold">Dietary preference</label>
-        <p id="trip-diet-hint" className="text-[13px] text-(--itinerary-muted)">{DIETS[diet].hint}</p>
-        <div className="relative mt-2.5">
-          <DietIcon aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2" />
-          <select
-            id="trip-diet"
-            aria-describedby="trip-diet-hint"
-            value={diet}
-            onChange={event => setDietOverride(event.target.value as TripDiet)}
-            className="h-12 w-full cursor-pointer appearance-none rounded-[14px] border border-(--itinerary-border) bg-(--color-surface-elevated) px-11 text-sm font-semibold text-(--color-text-primary) focus-visible:outline-2 focus-visible:outline-(--itinerary-accent)"
-          >
-            {Object.entries(DIETS).map(([value, option]) => (
-              <option key={value} value={value}>{option.label}</option>
-            ))}
-          </select>
-          <ChevronDown aria-hidden className="pointer-events-none absolute right-3.5 top-1/2 size-5 -translate-y-1/2" />
-        </div>
-      </div>
+      <DietPicker value={diet} onApply={setDietOverride} />
     </div>
   );
 
