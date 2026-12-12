@@ -9,6 +9,7 @@ import { PlaceVerifyLabel } from '../PlaceVerifyLabel';
 import { UnresolvedStopNote } from '../PlanCardInfo';
 import { TravelFromHere } from '../TravelLeg';
 import { stopCostText } from '../../../utils/price';
+import { openAlternatives } from '../../../features/itinerary/swapAlternatives';
 
 interface Props {
   trip: Trip;
@@ -21,7 +22,7 @@ interface Props {
 
 /** One day as a line of stops: time on the left, a dot on the line, the stop in a card. */
 export const Timeline: React.FC<Props> = ({ trip, day, planCard, next, doneBusyId, onToggleDone }) => {
-  const { openCabModal, openInAppNavigation, openSwapAssistant } = useApp();
+  const { openCabModal, openInAppNavigation } = useApp();
   const location = useDeviceLocation(false); // the day's TravelOriginBar reads it
   const destName = trip.destination?.name || 'Trip Destination';
   return (
@@ -101,9 +102,9 @@ export const Timeline: React.FC<Props> = ({ trip, day, planCard, next, doneBusyI
                 {!far && bookRide}
                 <button
                   type="button"
-                  onClick={() => openSwapAssistant({ tripId: trip.id, activityId: act.id, activityName: act.title, selectedDay: day.dayNumber, destination: destName })}
+                  onClick={() => openAlternatives({ tripId: trip.id, slotId: act.id, title: act.title, dayNumber: day.dayNumber, destination: destName })}
                   className="d-btn d-btn-plain"
-                  title="Swap with AI alternative"
+                  title="See alternatives"
                 >
                   <Sparkles className="size-4" aria-hidden="true" /> Swap
                 </button>

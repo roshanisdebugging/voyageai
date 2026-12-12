@@ -4866,6 +4866,11 @@ def tour_guide_session(
         "lastNearbyRefresh": session.get("last_nearby_refresh", 0)
     }
 
+# Itinerary alternatives / swap / undo (swap_routes.py)
+import swap_routes as _swap_routes
+from redis_client import redis_conn as _swap_redis
+app.include_router(_swap_routes.build_router(get_current_user, get_db, general_limiter, lambda: _swap_redis))
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True, access_log=True)

@@ -22,13 +22,15 @@ import { DESKTOP_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
 import { ItineraryDesktop } from './desktop/ItineraryDesktop';
 import { NoTrip } from './desktop/ItineraryStates';
 import { stopCostText } from '../../utils/price';
+import { SwapAlternativesHost } from './SwapAlternatives';
+import { openAlternatives } from '../../features/itinerary/swapAlternatives';
 
 const aiActionClassName =
   'flex min-h-11 items-center gap-1.5 rounded-full border border-[#355F58]/30 bg-[#E8F0EE] px-3 py-1.5 text-xs font-bold text-(--color-primary) press-scale hover:bg-[#D4E4E0] max-sm:px-3.5 dark:border-emerald-800 dark:bg-[#12332B] dark:hover:bg-[#194437]';
 
 export const ItineraryView: React.FC = () => {
   const navigate = useNavigate();
-  const { openCabModal, openInAppNavigation, openSwapAssistant } = useApp();
+  const { openCabModal, openInAppNavigation } = useApp();
   const { currentTrip, currentItinerary, optimizeDayItinerary, weatherReplan, setActivityDone, refetchItinerary, transports, trips, isLoading: isTripsLoading } = useTrip();
   const detail = useAppSelector(s => selectTripDetail(s, currentTrip?.id));
   const loadError = detail?.loadError;
@@ -518,15 +520,15 @@ export const ItineraryView: React.FC = () => {
 
                           <button
                             type="button"
-                            onClick={() => openSwapAssistant({
+                            onClick={() => openAlternatives({
                               tripId: currentTrip?.id || '',
-                              activityId: act.id,
-                              activityName: act.title,
-                              selectedDay: selectedDay.dayNumber,
+                              slotId: act.id,
+                              title: act.title,
+                              dayNumber: selectedDay.dayNumber,
                               destination: destName
                             })}
                             className="py-2 px-3 rounded-xl bg-[#E8F0EE] dark:bg-[#12332B] hover:bg-[#D4E4E0] dark:hover:bg-[#194437] border border-[#355F58]/30 dark:border-emerald-800 text-[var(--color-primary)] text-xs font-extrabold flex items-center justify-center gap-1 press-scale transition-all min-h-[40px]"
-                            title="Swap with AI alternative"
+                            title="See alternatives"
                           >
                             <Sparkles className="w-3.5 h-3.5" />
                             <span>Swap</span>
@@ -662,6 +664,7 @@ export const ItineraryView: React.FC = () => {
   );
   const overlays = (
     <>
+      <SwapAlternativesHost />
 
       {budgetAiOpen && currentTrip && (
         <BudgetRebalanceDialog
