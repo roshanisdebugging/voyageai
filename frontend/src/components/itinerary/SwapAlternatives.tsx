@@ -11,7 +11,7 @@ import { useApp } from '../../context/AppContext';
 import { useTrip } from '../../features/trip/TripContext';
 import { useDialogKeys } from '../../hooks/useDialogKeys';
 import {
-  SwapApiError, closeAlternatives, fetchAlternatives, postSwap, postUndo, rememberStay, setSwapState,
+  SwapApiError, closeAlternatives, fetchAlternatives, getSwapState, postSwap, postUndo, rememberStay, setSwapState,
   useSwapState,
 } from '../../features/itinerary/swapAlternatives';
 import {
@@ -63,7 +63,8 @@ const AlternativesSheet: React.FC = () => {
     setBusyId(opt.id); setError(null);
     try {
       const r = await postSwap(open.tripId, open.slotId, opt.id);
-      setSwapState({ change: { tripId: open.tripId, text: changeSummary(r), warnings: r.warnings, canUndo: r.can_undo } });
+      setSwapState({ change: { tripId: open.tripId, text: changeSummary(r), warnings: r.warnings, canUndo: r.can_undo },
+        estimated: { ...getSwapState().estimated, [open.tripId]: getSwapState().estimated[open.tripId] || r.plan_diff.changed.some((c) => c.after.costEstimated) } });
       await refetchItinerary(open.tripId);
       closeAlternatives();
     } catch (e) {
@@ -130,9 +131,8 @@ const AlternativesSheet: React.FC = () => {
                   </div>
                   <p className="text-xs font-bold">
                     {o.rating != null && <span>★ {o.rating.toFixed(1)} · </span>}
-                    <span>{o.costEstimated ? '≈ ' : ''}{inr(o.cost)}</span>
+                    <span>{inr(o.cost)}{o.costEstimated && <span className="itinerary-dialog__muted text-[10px] font-semibold"> est.</span>}</span>
                     <span className="itinerary-dialog__muted"> ({deltaText(o.cost_delta)})</span>
-                    {o.score_delta !== null && <span className="itinerary-dialog__muted"> · {o.score_delta >= 0 ? '+' : '−'}{Math.abs(o.score_delta).toFixed(0)} match</span>}
                   </p>
                   <p className="itinerary-dialog__muted text-xs font-medium">{o.why}</p>
                   {o.badges.length > 0 && (
@@ -154,7 +154,7 @@ const AlternativesSheet: React.FC = () => {
             ))}
             {note && <p role="status" className="itinerary-dialog__muted text-xs font-bold text-center">{note}</p>}
             {data?.options.some((o) => o.costEstimated) && (
-              <p className="itinerary-dialog__muted text-[11px] text-center">≈ prices are estimates for your group; check on the spot.</p>
+              <p className="itinerary-dialog__muted text-[11px] text-center">est. = an estimate for your group; check the price on the spot.</p>
             )}
           </div>
 
@@ -173,7 +173,7 @@ const AlternativesSheet: React.FC = () => {
 
 const LiveBudgetBar: React.FC = () => {
   const { currentTrip, currentItinerary, transports, refetchItinerary } = useTrip();
-  const { change, stay } = useSwapState();
+  const { change, stay, estimated } = useSwapState();
   const [undoing, setUndoing] = useState(false);
   if (!currentTrip || !currentItinerary?.days?.length) return null;
 
@@ -189,7 +189,8 @@ const LiveBudgetBar: React.FC = () => {
     try {
       const r = await postUndo(currentTrip.id);
       await refetchItinerary(currentTrip.id);
-      setSwapState({ change: { tripId: currentTrip.id, text: changeSummary(r), warnings: [], canUndo: r.can_undo } });
+      setSwapState({ change: { tripId: currentTrip.id, text: changeSummary(r), warnings: [], canUndo: r.can_undo },
+        estimated: r.can_undo ? estimated : { ...estimated, [currentTrip.id]: false } });
     } catch (e) {
       setSwapState({ change: { tripId: currentTrip.id, text: e instanceof SwapApiError ? e.message : 'Could not undo.', warnings: [], canUndo: false } });
     } finally {
@@ -221,7 +222,7 @@ const LiveBudgetBar: React.FC = () => {
       {bar.hasBudget && (
         <div className="pointer-events-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 shadow-lg" aria-label="Budget">
           <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-            <span className="text-[var(--color-text-primary)]">{inr(bar.committed)} of {inr(bar.budget)}</span>
+            <span className="text-[var(--color-text-primary)]">{inr(bar.committed)}{estimated[currentTrip.id] && <span className="text-[10px] font-semibold text-[var(--color-text-secondary)]"> est.</span>} of {inr(bar.budget)}</span>
             <span className={bar.over ? 'text-red-600' : 'text-[var(--color-primary)]'}>{bar.over ? `${inr(-bar.left)} over` : `${inr(bar.left)} left`}</span>
           </div>
           <div className="mt-1 h-1.5 w-full rounded-full bg-[var(--color-surface-elevated)] overflow-hidden" role="progressbar"

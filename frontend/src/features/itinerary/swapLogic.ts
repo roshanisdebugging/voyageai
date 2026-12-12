@@ -44,7 +44,7 @@ export interface SwapWarning { slot_id: string; title: string; code: string; mes
 
 export interface SwapResult {
   plan_diff: {
-    changed: { slotId: string; before: { name: string; cost: number | null }; after: { name: string; cost: number } }[];
+    changed: { slotId: string; before: { name: string; cost: number | null }; after: { name: string; cost: number; costEstimated?: boolean } }[];
     moved: { slotId: string; title: string; from: string; to: string }[];
     restored?: string | null;
   };

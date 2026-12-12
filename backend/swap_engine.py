@@ -53,6 +53,20 @@ _CHILD_UNSAFE_TYPES = {"bar", "night_club", "casino", "pub", "liquor_store", "wi
                        "adult_entertainment"}
 _CHILD_UNSAFE_NAME = re.compile(r"\b(?:bar|pub|night ?club|nightclub|lounge|brewery|brewpub|casino|hookah|18\+|adults? only)\b",
                                 re.IGNORECASE)
+# Meat evidence for a VEG party, from data the pool already has (name, place types). A swap is a hard filter, so unlike
+# the nearby search (which only warns) a meat-led place is rejected. Pure-veg evidence (a vegetarian_restaurant type,
+# "pure veg" in the name) wins over a meat word: "Veg Chicken Corner" serves mock meat.
+_MEAT_TYPES = {"steak_house", "seafood_restaurant", "chicken_restaurant", "barbecue_restaurant",
+               "korean_barbecue_restaurant", "kebab_shop"}
+
+
+def has_meat_evidence(c: "Candidate") -> bool:
+    types = set(c.types)
+    pure = bool(RR._PURE.search(c.name or "") or types & {"vegetarian_restaurant", "vegan_restaurant"})
+    meat = bool(RR._MEAT.search((c.name or "").lower()) or types & _MEAT_TYPES)
+    return meat and not pure
+
+
 _INDOOR_TYPES = {"museum", "art_gallery", "shopping_mall", "movie_theater", "aquarium", "restaurant", "cafe", "bakery",
                  "library", "spa", "performing_arts_theater", "cultural_center", "food_court"}
 _STYLE_TYPES = {
@@ -191,7 +205,8 @@ def reject_reason(slot: Slot, y: Candidate, ctx: Context, prev: Optional[Slot], 
     cost_x = slot.cost or 0
     if ctx.children > 0 and is_child_unsafe(y):
         return "child_unsafe"
-    if slot.kind == "food" and RR.match_level(y.as_place(None), ctx.diet) == -1:
+    if slot.kind == "food" and (RR.match_level(y.as_place(None), ctx.diet) == -1
+                                or (ctx.diet == RR.VEG and has_meat_evidence(y))):
         return "diet"
     if not y.open_ok:
         return "closed"
@@ -302,26 +317,47 @@ def badges_for(y: Candidate, slot: Slot, ctx: Context) -> List[str]:
 
 def why_text(parts: Dict[str, float], y: Candidate, cur_rating: Optional[float], cost_delta: int, bucket: str,
              cost_x: int) -> str:
-    """One line, every clause taken from the scorer's numbers (never from a model)."""
-    bits: List[str] = []
-    if y.rating is not None and cur_rating is not None and abs(y.rating - cur_rating) >= 0.1:
-        bits.append(f"{'higher' if y.rating > cur_rating else 'lower'} rated ({y.rating:.1f} vs {cur_rating:.1f})")
-    elif y.rating is not None:
-        bits.append(f"rated {y.rating:.1f}")
+    """One line, every clause taken from the scorer's numbers (never from a model). The option's advantages lead, the
+    trade-offs follow ("13 min less driving and fits your trip style, though rated 4.3 vs 4.5"). Nothing is hidden and
+    nothing is made up: a clause exists only when its number does."""
+    ups: List[str] = []
+    downs: List[str] = []
+    neutral = ""
     extra = parts["extra_min"]
     if extra <= -3:
-        bits.append(f"{int(round(-extra))} min less driving")
+        ups.append(f"{int(round(-extra))} min less driving")
     elif extra >= 3:
-        bits.append(f"{int(round(extra))} min more driving")
+        downs.append(f"{int(round(extra))} min more driving")
     if parts["preference"] >= 0.75:
-        bits.append("fits your trip style")
-    if bucket == UPGRADE and cost_delta > 0:
-        bits.append(f"{money(cost_delta)} more")
-    elif bucket == SAVER and cost_delta < 0:
-        bits.append(f"saves {money(-cost_delta)}")
-    elif cost_x > 0 and abs(cost_delta) > 0:
-        bits.append("about the same cost")
-    text = ", ".join(bits) or "open at that time"
+        ups.append("fits your trip style")
+    if bucket == SAVER and cost_delta < 0:
+        ups.append(f"saves {money(-cost_delta)}")
+    elif bucket == UPGRADE and cost_delta > 0:
+        downs.append(f"{money(cost_delta)} more")
+    if y.rating is not None and cur_rating is not None and abs(y.rating - cur_rating) >= 0.05:
+        if y.rating > cur_rating:
+            ups.append(f"rated {y.rating:.1f} vs {cur_rating:.1f}")
+        else:
+            downs.append(f"rated {y.rating:.1f} vs {cur_rating:.1f}")
+    elif y.rating is not None:
+        neutral = f"rated {y.rating:.1f}"       # a fact, not an advantage: never leads when there is a real one
+
+    def join(items: List[str]) -> str:
+        return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1] if items else ""
+
+    if ups and downs:
+        text = f"{join(ups)}, though {join(downs)}"
+    elif ups:
+        text = join(ups)
+    elif downs:
+        text = join(downs)
+    else:
+        text = neutral or "open at that time"
+        neutral = ""
+    if neutral:
+        text += f" ({neutral})"
+    if bucket == SIMILAR and not downs and cost_x > 0 and cost_delta == 0 and ups:
+        text += ", same cost"
     return text[0].upper() + text[1:]
 
 

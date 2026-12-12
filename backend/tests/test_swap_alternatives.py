@@ -193,6 +193,36 @@ roomy_out = E.build_alternatives(slot, [near, dear], E.Context(budget=20000, fix
 check("with room the same upgrade is offered and the flag is off",
       roomy_out["headroom_limited"] is False and any(o["bucket"] == "UPGRADE" for o in roomy_out["options"]))
 
+# a veg party is never offered a meat-led place, even when servesVegetarianFood is absent from the pool
+slot = E.Slot(id="a", title="Dinner", kind="food", start=19 * 60, visit=60, lat=15.5, lng=73.8, cost=800, place_id="cur")
+mk = dict(kind="food", lat=15.5, lng=73.8, rating=4.6, rating_count=500, cost=800, cost_estimated=True, open_ok=True,
+          duration=60, serves_vegetarian=None)
+meaty = [E.Candidate(id="m1", place_id="m1", name="The Prime Steakhouse", types=["steak_house", "restaurant"], **mk),
+         E.Candidate(id="m2", place_id="m2", name="Harbour Catch", types=["seafood_restaurant", "restaurant"], **mk),
+         E.Candidate(id="m3", place_id="m3", name="Murgh Mahal", types=["restaurant"], **mk),
+         E.Candidate(id="m4", place_id="m4", name="Smoke Pit", types=["barbecue_restaurant"], **mk),
+         E.Candidate(id="m5", place_id="m5", name="Chicken Tikka Junction", types=["restaurant"], **mk)]
+neutral = [E.Candidate(id="n1", place_id="n1", name="Casa Verde", types=["restaurant"], **mk),
+           E.Candidate(id="n2", place_id="n2", name="Veg Chicken Corner", types=["vegetarian_restaurant", "restaurant"], **mk)]
+vctx = E.Context(budget=30000, fixed_cost=5000, plan_costs={"a": 800}, diet=RR.VEG)
+vres = E.build_alternatives(slot, meaty + neutral, vctx, None, None)
+got = {o["id"] for o in vres["options"]}
+check("veg party: no steakhouse / seafood / barbecue / meat-named place, servesVegetarianFood absent",
+      not got & {"m1", "m2", "m3", "m4", "m5"} and vres["rejected"].get("diet", 0) == 5, (got, vres["rejected"]))
+check("veg party: an unknown place keeps checkMenu, a pure-veg one with a meat word is allowed",
+      got == {"n1", "n2"} and {o["id"]: o["checkMenu"] for o in vres["options"]}["n1"] is True, got)
+mres = E.build_alternatives(slot, meaty + neutral, E.Context(budget=30000, fixed_cost=5000, plan_costs={"a": 800}, diet=RR.MIXED), None, None)
+check("a mixed party still sees them (only a veg party is filtered)", {"m1", "m2"} <= {o["id"] for o in mres["options"]} or len(mres["options"]) == 4)
+
+# the why line: advantages first, the trade-off after, nothing hidden, nothing invented
+ylike = E.Candidate(id="y", place_id="y", name="Y", kind="sight", lat=None, lng=None, rating=4.3)
+w = E.why_text({"extra_min": -13, "preference": 0.9}, ylike, 4.5, 0, "SIMILAR", 600)
+check("why: '13 min less driving and fits your trip style, though rated 4.3 vs 4.5'",
+      w == "13 min less driving and fits your trip style, though rated 4.3 vs 4.5", w)
+w2 = E.why_text({"extra_min": 0, "preference": 0.5}, E.Candidate(id="z", place_id="z", name="Z", kind="sight", lat=None, lng=None, rating=None),
+                None, 1200, "UPGRADE", 600)
+check("why: a pricier option names the extra cost and no invented upside", w2 == "₹1,200 more", w2)
+
 # =============================================================== part 2: the real service on SQLite
 
 USER = "user_swap_test"

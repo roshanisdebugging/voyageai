@@ -38,9 +38,11 @@ export interface SwapState {
   /** the stay estimate the server used, kept for the live bar when trip.budget.reserve is missing */
   stay: Record<string, number>;
   change: { tripId: string; text: string; warnings: SwapWarning[]; canUndo: boolean } | null;
+  /** trips whose plan now holds a swapped-in place with an ESTIMATED cost (the bar says "est.") */
+  estimated: Record<string, boolean>;
 }
 
-let state: SwapState = { open: null, stay: {}, change: null };
+let state: SwapState = { open: null, stay: {}, change: null, estimated: {} };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 export const getSwapState = (): SwapState => state;
