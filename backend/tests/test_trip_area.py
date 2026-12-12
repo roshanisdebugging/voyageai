@@ -137,7 +137,7 @@ try:
     r = add("trip_area_goa", "Bihar Temple", BIHAR)
     check("add: Bihar place refused with place_outside_trip_area", r.status_code == 422 and r.json().get("error_code") == "place_outside_trip_area",
           f"{r.status_code} {r.text[:120]}")
-    check("add: the message", r.json().get("detail") == "Yeh jagah aapke Goa trip ke area ke bahar hai.", r.json().get("detail"))
+    check("add: the message", r.json().get("detail") == "This place is outside your Goa trip area.", r.json().get("detail"))
     check("add: nothing written (DB, Redis)", saved("Bihar Temple") == 0 and not redis_conn.exists("trip:trip_area_goa:day:1"))
     r = add("trip_area_goa", "Panaji Church", PANAJI)
     check("add: Panaji place accepted and saved", r.status_code == 200 and saved("Panaji Church") == 1, f"{r.status_code} {r.text[:120]}")
@@ -194,7 +194,7 @@ try:
 
     fr = ws("trips:swap_activity", {"trip_id": "trip_area_goa", "activity_id": "act_area_x", "replacement": far})
     check("WS swap: outside refused with code and message", fr["status"] == 422 and fr.get("error_code") == "place_outside_trip_area"
-          and fr["error"] == "Yeh jagah aapke Goa trip ke area ke bahar hai." and title_of("act_area_x") == "Old Fort", fr)
+          and fr["error"] == "This place is outside your Goa trip area." and title_of("act_area_x") == "Old Fort", fr)
     fr = ws("trips:refine", {"trip_id": "trip_area_goa", "actions": refine})
     check("WS refine: outside refused", fr["status"] == 422 and title_of("act_area_x") == "Old Fort", fr)
     r = client.patch(f"{base}/itinerary/activities/act_area_far", headers=auth, json={"title": "Legacy Renamed", "latitude": BIHAR[0], "longitude": BIHAR[1]})
@@ -208,7 +208,7 @@ try:
     with database.SessionLocal() as db:
         res = smart.apply_confirmed(pend, uid, "hi", db=db)
     check("voice replan 'haan': refused with the spoken message, unchanged",
-          "Yeh jagah aapke Goa trip ke area ke bahar hai." in str(res) and "place_outside_trip_area" in str(res) and title_of("act_area_x") == "Near Swap", str(res)[:200])
+          "This place is outside your Goa trip area." in str(res) and "place_outside_trip_area" in str(res) and title_of("act_area_x") == "Near Swap", str(res)[:200])
 finally:
     for tid in ("trip_area_goa", "trip_area_nocoords"):
         for k in (f"trip:itinerary:{tid}", f"trip:{tid}:day:1", f"trip:{tid}"):

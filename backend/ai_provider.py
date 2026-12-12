@@ -935,6 +935,7 @@ class GeminiProvider(AIProviderInterface):
 LOCATION & TRIP CONTEXT:
 - Destination: {dest_name}
 - Current Trip Budget: {trip_context.get('budgetLevel', 'MODERATE')}
+- For dining alternatives, respect the trip diet: {trip_context.get('diet', 'MIXED')}.
 
 ACTIVITY TO REPLACE:
 - Name: {current_activity.get('title')}
@@ -994,6 +995,7 @@ Output ONLY a valid JSON object matching this schema:
 TRIP PROFILE:
 - Target Destination: {dest_name}
 - Duration: {trip_context.get('totalDays', 4)} Days | Budget: {trip_context.get('budgetLevel', 'MODERATE')}
+- Dining preference: {trip_context.get("diet", "MIXED")}. Respect it for meals and avoid unverifiable menu claims.
 - Current Itinerary Context: {json.dumps(trip_context.get('currentItinerarySummary', 'Not provided'))}{nearby_str}
 
 CONVERSATION HISTORY:

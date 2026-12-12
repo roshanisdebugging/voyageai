@@ -47,7 +47,7 @@ export interface MapFocusTarget {
   /** Voice "Hawa Mahal ke paas restaurant": these places replace the map's nearby places until cleared. */
   results?: {
     title: string;
-    places: { name: string; lat: number; lng: number; placeId?: string; rating?: number; address?: string; category?: string }[];
+    places: { name: string; lat: number; lng: number; placeId?: string; checkMenu?: boolean; rating?: number; address?: string; category?: string }[];
   };
 }
 
@@ -71,6 +71,7 @@ export interface EventItem {
 }
 
 export interface ActivityItem {
+  checkMenu?: boolean;
   id: string;
   time: string;
   duration: string;

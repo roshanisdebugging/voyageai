@@ -8,11 +8,11 @@ import type { DestinationReference } from './types';
 export type PurposeType = 'leisure' | 'business' | 'event' | 'pilgrimage' | 'other';
 
 export const PURPOSE_OPTIONS: { id: PurposeType; label: string }[] = [
-  { id: 'leisure', label: 'Ghoomna' },
-  { id: 'business', label: 'Kaam / Business' },
+  { id: 'leisure', label: 'Leisure' },
+  { id: 'business', label: 'Business' },
   { id: 'event', label: 'Event / Hackathon' },
-  { id: 'pilgrimage', label: 'Teerth' },
-  { id: 'other', label: 'Kuch aur' },
+  { id: 'pilgrimage', label: 'Pilgrimage' },
+  { id: 'other', label: 'Other' },
 ];
 
 export const PURPOSE_TEXT_MAX = 120;

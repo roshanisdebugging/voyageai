@@ -10,8 +10,8 @@ const check = (name, ok, detail = '') => { total++; if (!ok) failed++; console.l
 
 const P = await loadTs(join(src, 'features', 'trip', 'tripPurpose.ts'));
 
-check('five chips in order: Ghoomna, Kaam / Business, Event / Hackathon, Teerth, Kuch aur',
-  JSON.stringify(P.PURPOSE_OPTIONS.map(o => o.label)) === JSON.stringify(['Ghoomna', 'Kaam / Business', 'Event / Hackathon', 'Teerth', 'Kuch aur']));
+check('five chips in order: Leisure, Business, Event / Hackathon, Pilgrimage, Other',
+  JSON.stringify(P.PURPOSE_OPTIONS.map(o => o.label)) === JSON.stringify(['Leisure', 'Business', 'Event / Hackathon', 'Pilgrimage', 'Other']));
 check('ids match the backend types', JSON.stringify(P.PURPOSE_OPTIONS.map(o => o.id)) === JSON.stringify(['leisure', 'business', 'event', 'pilgrimage', 'other']));
 for (const [t, want] of [['business', true], ['event', true], ['other', true], ['leisure', false], ['pilgrimage', false], [null, false], [undefined, false]]) {
   check(`base area field shows for ${t}: ${want}`, P.showsBaseArea(t) === want);
@@ -39,7 +39,7 @@ check('review: no problem for empty text', P.purposeTextProblem('') === null && 
 check('review: problem for a bad text', (P.purposeTextProblem('a "quoted" text') || '').startsWith('Purpose:'));
 check('review: fine text', P.purposeTextProblem('hackathon') === null);
 check('review summary: "Event / Hackathon · near Electronic City"', P.purposeSummary('event', AREA) === 'Event / Hackathon · near Electronic City');
-check('review summary: leisure never names an area', P.purposeSummary('leisure', AREA) === 'Ghoomna');
+check('review summary: leisure never names an area', P.purposeSummary('leisure', AREA) === 'Leisure');
 check('review summary: none chosen -> nothing (old trips / no purpose)', P.purposeSummary(null, null) === null && P.purposeSummary(undefined, AREA) === null);
 
 console.log(`\n${total - failed}/${total} passed`);

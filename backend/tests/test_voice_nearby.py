@@ -8,6 +8,7 @@ said > "near me" / no place = the device location > one question; the trip is on
 default), the Food page only on request, the quota message, and that a named place still goes through search_places.
 Run from backend/: python -m tests.test_voice_nearby
 """
+import asyncio
 import json
 import os
 import sys
@@ -15,6 +16,7 @@ import tempfile
 import uuid
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import dotenv
@@ -251,6 +253,52 @@ check("without an origin: rating only", order == ["Door Ka Bistro", "Paas Wala D
 check("rough distance words", [lookups.rough_distance(m, "hi") for m in (430, 1234, 12600)]
       == ["lagbhag 450 meter", "lagbhag 1.2 kilometer", "lagbhag 13 kilometer"]
       and lookups.rough_distance(1000, "en") == "about 1 km", [lookups.rough_distance(m, "hi") for m in (430, 1234, 12600)])
+
+# The spoken list and map must use the same order, with a real trip override and an account fallback.
+from models_db import UserPreferencesModel
+from restaurant_ranking import resolve_diet, rank_food, rank_food_slots
+
+with database.SessionLocal() as db:
+    db.add(UserPreferencesModel(user_id=USER, dietary_preferences_json='["NON_VEGETARIAN"]',
+                                created_at="2026-11-01", updated_at="2026-11-01"))
+    db.get(TripModel, TRIP_ID).preferences_snapshot = {"dietaryPreferences": ["VEGETARIAN"]}
+    db.commit()
+
+check("profile fallback", resolve_diet(USER) == "NON_VEGETARIAN")
+check("trip override", resolve_diet(USER, TRIP_ID) == "VEGETARIAN")
+check("ownership check", resolve_diet("another_user", TRIP_ID) == "MIXED")
+check("explicit mixed", resolve_diet(USER, TRIP_ID, "mixed restaurants") == "MIXED")
+check("guest default", resolve_diet(None) == "MIXED")
+FakeTextSearch.answer = [place(f"ChIJmeat{i}", f"Chicken House {i}", ME[0] + i / 1000, ME[1], ["restaurant"], 4.8)
+                         for i in range(7)]
+FakeTextSearch.answer += [place(f"ChIJveg{i}", f"Pure Veg {i}", ME[0] + i / 1000, ME[1], ["restaurant"], 4.1)
+                          for i in range(7)]
+r = run("restaurants near me", {"category": "restaurant"}, location=ME, trip=TRIP, lang="en")
+pins = r.ui_actions[0]["places"]
+check("ranks the full pool before the six pin limit", len(pins) == 6 and all(p["name"].startswith("Pure Veg") for p in pins))
+check("speech follows the first three pins", all(p["name"] in r.reply_text for p in pins[:3]) and pins[3]["name"] not in r.reply_text)
+r = run("chicken biryani near me", {"category": "restaurant"}, location=ME, trip=TRIP, lang="en")
+check("spoken request beats the trip", r.ui_actions[0]["places"][0]["name"].startswith("Chicken House"))
+ten = rank_food(FakeTextSearch.answer, "VEGETARIAN")[:10]
+check("seven matching results followed by labeled alternatives", all(p["name"].startswith("Pure Veg") for p in ten[:7])
+      and all(p.get("checkMenu") for p in ten[7:]))
+check("ranking leaves the raw cache alone", not any("checkMenu" in p for p in FakeTextSearch.answer))
+park = {"category": "Park", "name": "Park"}
+check("mixed map keeps the park in place", rank_food_slots([ten[0], park, ten[-1]], "NON_VEGETARIAN")[1] is park)
+async def compare_food_surfaces():
+    user = SimpleNamespace(id=USER)
+    with database.SessionLocal() as db, mock.patch.object(gms, "search_nearby_places", return_value=FakeTextSearch.answer):
+        ws = await main.process_ws_action("places:nearby", {"lat": ME[0], "lng": ME[1], "tripId": TRIP_ID},
+                                          db, None, session=(user, None, None))
+        rest = await main.get_nearby_places(lat=ME[0], lng=ME[1], category="food", trip_id=TRIP_ID,
+                                            current_user=user, db=db)
+        local = await main.get_nearby_places(lat=ME[0], lng=ME[1], category="food", current_user=user, db=db)
+        check("Food page and sheet give the same trip ranking", ws == rest and rest[0]["name"].startswith("Pure Veg"))
+        check("same location without the trip uses the profile", local[0]["name"].startswith("Chicken House"))
+
+
+asyncio.run(compare_food_surfaces())
+FakeTextSearch.answer = RESTAURANTS
 
 # ---------------- (e) "food page kholo" -> the Food page
 r = run("food page kholo", {"page": "food"}, tool="navigate")

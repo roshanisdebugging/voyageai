@@ -24,6 +24,8 @@ export interface NearbyParams {
   lng: number;
   radius?: number;
   force?: boolean;
+  tripId?: string;
+  dietKey?: string;
 }
 
 export const calculateDistanceKm = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
@@ -36,12 +38,12 @@ export const calculateDistanceKm = (lat1: number, lon1: number, lat2: number, lo
 
 export const fetchNearbyPlaces = createAsyncThunk(
   'nearby/fetchPlaces',
-  async ({ lat, lng, radius = 5000 }: NearbyParams, { rejectWithValue }) => {
+  async ({ lat, lng, radius = 5000, tripId }: NearbyParams, { rejectWithValue }) => {
     try {
       const baseUrl = getApiBaseUrl();
       const url = `${baseUrl}/api/tour-guide/nearby`;
       const res = await axios.get(url, {
-        params: { lat, lng, radius },
+        params: { lat, lng, radius, trip_id: tripId },
         withCredentials: true,
         headers: getAuthHeaders(),
       });
@@ -56,9 +58,10 @@ export const fetchNearbyPlaces = createAsyncThunk(
   },
   {
     // Guard: Skip network call if user is within 500m of previous fetched center
-    condition: ({ lat, lng, force }: NearbyParams, { getState }: any) => {
+    condition: ({ lat, lng, force, dietKey }: NearbyParams, { getState }: any) => {
       if (force) return true;
       const { nearby } = getState() as { nearby: NearbyState };
+      if (nearby.dietKey !== dietKey) return true;
       if (nearby.loading) return false;
 
       if (nearby.center && nearby.places.length > 0) {
@@ -78,6 +81,8 @@ export const fetchNearbyPlaces = createAsyncThunk(
 );
 
 export interface NearbyState {
+  dietKey?: string;
+  requestId?: string;
   places: Place[];
   center: { latitude: number; longitude: number } | null;
   radius_m: number;
@@ -109,11 +114,15 @@ export const nearbySlice = createSlice({
   extraReducers: (builder) => {
     builder
       .addCase(resetAllCaches, () => initialState)
-      .addCase(fetchNearbyPlaces.pending, (state) => {
+      .addCase(fetchNearbyPlaces.pending, (state, action) => {
+        if (state.dietKey !== action.meta.arg.dietKey) state.places = [];
+        state.dietKey = action.meta.arg.dietKey;
+        state.requestId = action.meta.requestId;
         state.loading = true;
         state.error = null;
       })
       .addCase(fetchNearbyPlaces.fulfilled, (state, action) => {
+        if (action.meta.requestId !== state.requestId) return;
         state.loading = false;
         state.places = action.payload.places;
         state.center = action.payload.center;
@@ -121,9 +130,10 @@ export const nearbySlice = createSlice({
         state.error = null;
         state.lastFetchedAt = Date.now();
       })
-      .addCase(fetchNearbyPlaces.rejected, (state, action: any) => {
+      .addCase(fetchNearbyPlaces.rejected, (state, action) => {
+        if (action.meta.requestId !== state.requestId) return;
         state.loading = false;
-        state.error = action.payload || 'Failed to fetch nearby places';
+        state.error = typeof action.payload === 'string' ? action.payload : 'Failed to fetch nearby places';
       });
   },
 });

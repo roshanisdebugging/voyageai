@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
+import { useDiningKey } from '../../features/trip/useDiningKey';
 import { useTrip } from '../../features/trip/TripContext';
 import { UtensilsCrossed, ArrowLeft, Star, MapPin, Sparkles, Car, Navigation, Compass, RefreshCw } from 'lucide-react';
 import { wsClient } from '../../services/wsClient';
@@ -17,6 +18,7 @@ interface NearbyRestaurant {
   latitude?: number;
   longitude?: number;
   rating?: number | null;
+  checkMenu?: boolean;
   userRatingCount?: number;
   distanceMeters?: number;
 }
@@ -27,6 +29,7 @@ export const FoodPage: React.FC = () => {
   const navigate = useNavigate();
   const { openCabModal, openAiAssistant, openInAppNavigation, setTripView, setActiveTab, userLocation, userLocationName } = useApp();
   const { currentTrip } = useTrip();
+  const dietKey = useDiningKey(currentTrip);
 
   const placeName = currentTrip?.destination?.name || userLocationName || '';
   // Search around the trip destination, else the user's location. Never a made-up default city.
@@ -46,9 +49,9 @@ export const FoodPage: React.FC = () => {
     setIsLoading(true);
     setLoadError(null);
     memoize<NearbyRestaurant[]>(
-      `places:nearby:restaurant:${lat.toFixed(3)},${lng.toFixed(3)}`,
+      `places:nearby:restaurant:${dietKey}:${lat.toFixed(3)},${lng.toFixed(3)}`,
       CACHE_TTL.nearby,
-      () => wsClient.sendRequest('places:nearby', { lat, lng, category: 'restaurant' }),
+      () => wsClient.sendRequest('places:nearby', { lat, lng, category: 'restaurant', tripId: currentTrip?.id }),
     )
       .then((data: NearbyRestaurant[]) => {
         if (isMounted) setRestaurants(Array.isArray(data) ? data : []);
@@ -60,7 +63,7 @@ export const FoodPage: React.FC = () => {
         if (isMounted) setIsLoading(false);
       });
     return () => { isMounted = false; };
-  }, [lat, lng]);
+  }, [lat, lng, currentTrip?.id, dietKey]);
 
   return (
     <div className="space-y-6 pb-28 max-w-xl mx-auto animate-fadeIn">
@@ -157,6 +160,7 @@ export const FoodPage: React.FC = () => {
                     )}
                   </div>
 
+                  {rst.checkMenu && <p className="text-xs text-(--color-text-secondary)">Diet unconfirmed · Check menu</p>}
                   {(rst.category || distance) && (
                     <div className="flex flex-wrap gap-1.5 text-[10px] text-[var(--color-text-secondary)] font-semibold">
                       {rst.category && <span className="px-2 py-0.5 rounded-md bg-[var(--color-surface-elevated)] border border-[var(--color-border)]">{rst.category}</span>}

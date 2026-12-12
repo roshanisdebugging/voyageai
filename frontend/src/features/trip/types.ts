@@ -36,7 +36,7 @@ export interface TripTraveler {
 export interface TripPreferencesSnapshot {
   travelStyles: TravelStyle[];
   transportPreferences: TransportPreference[];
-  dietaryPreferences: DietaryPreference[];
+  dietaryPreferences: (DietaryPreference | TripDiet)[];
   activityInterests: ActivityInterest[];
   budgetLevel?: BudgetLevel;
   snapshotVersion?: number;
@@ -209,6 +209,8 @@ export interface BudgetCheck {
   suggestedAmount: number | null;
 }
 
+export type TripDiet = 'VEGETARIAN' | 'NON_VEGETARIAN' | 'MIXED';
+
 export interface TripDraft {
   destination?: DestinationReference;
   origin?: DestinationReference | null;
@@ -218,6 +220,7 @@ export interface TripDraft {
   endDate?: string;
   travelersCount?: number;
   tripStyle?: TravelStyle[];
+  dietaryPreferences?: [TripDiet];
   budgetLevel?: BudgetLevel;
   customBudgetAmount?: number;
   /** A checked plan accepted by voice ("haan"); the server checks it against the destination. */
@@ -239,6 +242,7 @@ export interface CreateTripPayload {
   adultsCount: number;
   childrenCount: number;
   tripStyle?: TravelStyle[];
+  dietaryPreferences?: [TripDiet];
   budgetAmount: number;
   planCardId?: string;
   purposeType?: PurposeType | null;

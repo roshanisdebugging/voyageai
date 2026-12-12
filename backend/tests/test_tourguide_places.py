@@ -321,6 +321,21 @@ reset(nearby_ok([gplace("Laxmi Misthan Bhandar", 0.003, 0.001)]))
 out = ask("khana kahan milega")
 check("restaurant: includedTypes [restaurant]", http_calls[0]["json"]["includedTypes"] == ["restaurant"])
 
+# The same cached pool serves different diets. The strongest veg match starts outside the five displayed.
+dining = [gplace("Chicken Cafe", 0.001, 0, rating=4.9)]
+dining += [gplace(f"Cafe {i}", 0.002 * i, 0) for i in range(1, 7)]
+dining += [gplace("Pure Veg Cafe", 0.018, 0, rating=4.0)]
+dining[1]["servesVegetarianFood"] = True
+reset(nearby_ok(dining))
+veg = ask("veg cafe near me")["places"]
+meat = ask("non-veg cafe near me")["places"]
+check("food lookup ranks before truncating", len(veg) == 5 and veg[0]["name"] == "Pure Veg Cafe")
+check("vegetarian options before unknown", veg[1]["name"] == "Cafe 1" and veg[2].get("checkMenu"))
+check("explicit non-veg reorders the same pool", meat[0]["name"] == "Chicken Cafe" and not meat[0].get("checkMenu"))
+check("one cached search, 20 candidates and menu field", len(http_calls) == 1
+      and http_calls[0]["json"]["maxResultCount"] == 20
+      and "places.servesVegetarianFood" in http_calls[0]["headers"]["X-Goog-FieldMask"])
+
 # ---------------------------------------------------------------- 4. named place ("cafe near Hawa Mahal")
 reset(nearby_ok([gplace("Tattoo Cafe", 0.0118, 0.0396, rating=4.4, uri="https://maps.google.com/?cid=9")]))
 out = ask("cafe near Hawa Mahal")

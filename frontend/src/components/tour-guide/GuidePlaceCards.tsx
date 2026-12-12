@@ -69,6 +69,7 @@ export const GuidePlaceCards: React.FC<{
                       {rating.text}
                     </span>
                   )}
+                  {p.checkMenu && <span>Diet unconfirmed · Check menu</span>}
                   {rating?.few && <span>Few reviews</span>}
                 </div>
                 {p.address && <p className="mt-1 text-xs text-[var(--guide-muted)] wrap-anywhere">{p.address}</p>}

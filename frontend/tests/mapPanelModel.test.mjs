@@ -6,6 +6,13 @@ import { loadTs } from './tsload.mjs';
 const m = await loadTs(fileURLToPath(new URL('../src/components/map/desktop/mapPanelModel.ts', import.meta.url)));
 
 assert.deepEqual(m.nearestFirst([{ distanceMeters: 900 }, {}, { distanceMeters: 20 }]).map((p) => p.distanceMeters), [20, 900, undefined]);
+const ranked = [
+  { id: 'preferred', canonicalCategory: 'food', distanceMeters: 900 },
+  { id: 'far', distanceMeters: 600 },
+  { id: 'other', canonicalCategory: 'food', distanceMeters: 50 },
+  { id: 'near', distanceMeters: 150 },
+];
+assert.deepEqual(m.mapDisplayOrder(ranked).map(p => p.id), ['preferred', 'near', 'far', 'other']);
 assert.equal(m.rowDistance(850), '850 m');
 assert.equal(m.rowDistance(4200), '4.2 km');
 assert.equal(m.rowDistance(undefined), null);

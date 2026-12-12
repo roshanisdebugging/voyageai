@@ -21,6 +21,27 @@ const PREFILL = { destination: BLR, origin: KOL, startDate: '2026-12-11', endDat
 const initial = () => ({ destination: null, origin: null, startDate: TODAY, endDate: TODAY, adults: 2, children: 0, styles: [],
   budgetAmount: 30000, planCardId: undefined, purposeType: null, purposeText: '', baseArea: null });
 
+for (const [saved, expected] of [
+  [undefined, 'MIXED'], [[], 'MIXED'], [['EVERYTHING'], 'MIXED'], [['VEGETARIAN'], 'VEGETARIAN'],
+  [['JAIN'], 'VEGETARIAN'], [['VEGAN'], 'VEGETARIAN'], [['NON_VEGETARIAN'], 'NON_VEGETARIAN'],
+  [['HALAL'], 'MIXED'], [['GLUTEN_FREE'], 'MIXED'],
+]) {
+  check('diet default for ' + JSON.stringify(saved), W.defaultTripDiet(saved) === expected);
+}
+const veg = { ...initial(), destination: BLR, diet: 'VEGETARIAN' };
+check('older drafts inherit signup diet', W.applyDraftToState(veg, {}, TODAY).diet === 'VEGETARIAN');
+const mixed = W.applyDraftToState(veg, { dietaryPreferences: ['MIXED'] }, TODAY);
+check('explicit Mixed survives resume and overrides Veg', W.buildCreateTripPayload(mixed).dietaryPreferences[0] === 'MIXED');
+
+for (const diet of ['VEGETARIAN', 'NON_VEGETARIAN', 'MIXED']) {
+  const voice = U.sanitizePrefill({ ...PREFILL, dietaryPreferences: [diet] });
+  const state = W.applyDraftToState(veg, voice, TODAY);
+  check('voice diet reaches trip payload ' + diet, W.buildCreateTripPayload(state).dietaryPreferences[0] === diet);
+}
+for (const invalid of [undefined, 'MIXED', ['UNKNOWN'], ['MIXED', 'VEGETARIAN']]) {
+  const voice = U.sanitizePrefill({ ...PREFILL, dietaryPreferences: invalid });
+  check('invalid voice diet leaves default intact ' + JSON.stringify(invalid), !('dietaryPreferences' in voice));
+}
 const sp = U.sanitizePrefill(PREFILL);
 check('sanitizePrefill keeps purposeType', sp.purposeType === 'event', sp.purposeType);
 check('sanitizePrefill keeps purposeText', sp.purposeText === 'hackathon ke liye', sp.purposeText);
@@ -40,7 +61,7 @@ const payload = W.buildCreateTripPayload(st);
 check('createTrip payload carries purposeType / purposeText / baseArea', payload.purposeType === 'event'
   && payload.purposeText === 'hackathon ke liye' && payload.baseArea?.id === 'ChIJec', JSON.stringify(Object.keys(payload)));
 check('payload keys', JSON.stringify(Object.keys(payload).sort()) === JSON.stringify(['adultsCount', 'baseArea', 'budgetAmount',
-  'childrenCount', 'destination', 'endDate', 'origin', 'purposeText', 'purposeType', 'startDate', 'tripStyle'].sort()), Object.keys(payload).join(','));
+  'childrenCount', 'destination', 'dietaryPreferences', 'endDate', 'origin', 'purposeText', 'purposeType', 'startDate', 'tripStyle'].sort()), Object.keys(payload).join(','));
 check('the rest of the draft as before', payload.destination.name === 'Bengaluru' && payload.origin.name === 'Kolkata'
   && payload.startDate === '2026-12-11' && payload.endDate === '2026-12-14' && payload.adultsCount === 1 && payload.budgetAmount === 12000);
 

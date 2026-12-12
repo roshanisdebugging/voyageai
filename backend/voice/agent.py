@@ -73,6 +73,7 @@ Call exactly one tool when it fits:
 - search_nearby: a KIND of place (restaurant, cafe, chai, street food, hotel, ATM, petrol pump, hospital, pharmacy,
   toilet, or anything else as said): "Hawa Mahal ke paas cafe", "Howrah ke paas achha restaurant", "mere aaspas
   khane ki achhi jagah", "near me ATM", "achha restaurant dikhao", "khana kahan milega", "where can I eat".
+  Keep dietary words and specific dishes in category (e.g. "pure veg restaurant", "chicken biryani").
   category = the kind in English with any quality word ("good restaurant", "cheap hotel", "chai", "street food").
   near = the place the user said for WHERE, as said ("Howrah", "Hawa Mahal", "Park Street", "Baga Beach Goa"); any
   place counts (landmark, area, city, station, hotel). Do NOT add the open trip's city. null if no place was said.
@@ -136,6 +137,9 @@ Call exactly one tool when it fits:
   name is the origin_city. A correction at the read-back like "nahi, Patna se" -> origin_city=Patna only.
   "पता" / "pata" alone is NOT a city: it means the user does not know (no origin_city). Never pass "pata",
   "nahi", "kuch", "koi" or "kahin" as origin_city. "pata nahi, Delhi se" -> origin_city=Delhi.
+  diet = trip restaurant preference. Extract it even alongside other details ("sab vegetarian hain" ->
+  VEGETARIAN, "non-veg" -> NON_VEGETARIAN, "both"/"mixed" -> MIXED). Include corrections. Only set it when
+  explicitly stated for the trip. Never infer from a destination, a restaurant search, or a saved preference.
   purpose = WHY they travel, in the user's own words exactly as said ("hackathon ke liye", "kaam se", "bas ghoomna"),
   only when said; our code decides the type. base_area = the area or locality at the destination they will mostly be
   in ("Electronic City mein hackathon hai" -> base_area=Electronic City), only when said. If our last question asked
@@ -363,6 +367,7 @@ UPDATE_DRAFT_TOOL: Dict[str, Any] = {
                 "days": {"type": _nullable("integer"), "description": "Trip length in days, if said instead of an end date."},
                 "adults": {"type": _nullable("integer")},
                 "children": {"type": _nullable("integer")},
+                "diet": {"type": _nullable("string"), "enum": ["VEGETARIAN", "NON_VEGETARIAN", "MIXED", None]},
                 "budget_inr": {"type": _nullable("number"), "description": "Total budget in rupees."},
                 "purpose": {"type": _nullable("string"), "description": "WHY the user travels, in their own words as "
                             "said (e.g. 'hackathon ke liye', 'kaam se', 'bas ghoomna'). Only if said."},
@@ -540,7 +545,7 @@ def _draft_line(d) -> str:
     have = {k: v for k, v in {
         "destination": (d.destination or {}).get("name"), "origin_city": (d.origin_city or {}).get("name"),
         "start_date": d.start_date, "end_date": d.end_date, "days": d.days, "adults": d.adults,
-        "children": d.children, "budget_inr": d.budget_inr, "purpose": getattr(d, "purpose_type", None),
+        "children": d.children, "diet": d.diet, "budget_inr": d.budget_inr, "purpose": getattr(d, "purpose_type", None),
         "base_area": (getattr(d, "base_area", None) or {}).get("name")}.items() if v is not None}
     asked = f"; our last question asked for {d.last_asked}" if getattr(d, "last_asked", None) else ""
     return f"have {json.dumps(have)}; still missing {d.missing_fields()} (our code asks for them){asked}"
@@ -1042,6 +1047,16 @@ def draft_next(redis_conn, user_id: str, conversation_id: str, d, lang: str, pre
         name = (d.origin_city or {}).get("name", "")
         return AgentResult(f"{prefix} {D.ORIGIN_SAME[lang].format(name=name)}".strip(), action="trip_draft",
                            step="confirm_origin", missing_count=len(d.missing_fields()))
+    if d.diet is None and d.adults is not None and d.children is not None and d.destination and not d.dates_confirmed:
+        if d.awaiting != "diet":
+            from restaurant_ranking import resolve_diet
+            saved = resolve_diet(user_id)
+            d.diet_suggestion = saved if saved != D.MIXED else None
+        d.awaiting, d.last_asked = "diet", ["diet"]
+        D.save(redis_conn, user_id, conversation_id, d)
+        text = D.diet_question(d.diet_suggestion, lang)
+        return AgentResult(f"{prefix} {text}".strip(), action="trip_draft", step="ask",
+                           missing_count=len(d.missing_fields()))
     if d.origin_reask and d.origin_city is None and not d.origin_skipped:
         return _ask_origin_again(redis_conn, user_id, conversation_id, d, lang, prefix)
     if origin_location is not None and d.may_suggest_origin():
@@ -1424,7 +1439,7 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
             user_id: Optional[str] = None, trip: Optional[TripInfo] = None,
             conversation_id: Optional[str] = None, redis_conn=None, trip_ctx=None,
             screen_place: Optional[Dict[str, Any]] = None,
-            location: Optional[Tuple[float, float]] = None, fast: bool = False,
+            location: Optional[Tuple[float, float]] = None, fast: bool = False, transcript: str = "",
             origin_location: Optional[Tuple[float, float]] = None) -> AgentResult:
     """Check the model's choice and run the tool. user_id comes from the session, never from the model;
     location from the app (the user's own position, this turn only), never from the model.
@@ -1463,6 +1478,10 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
             return _failed("no_user", {"stage": "tool", "tool": name, "detail": f"missing {'/'.join(missing)}"})
         if name == "cancel_trip_draft":
             return cancel_trip(redis_conn, user_id, conversation_id, lang)
+        if not args.get("diet"):
+            from voice.draft import inline_diet
+            if choice := inline_diet(transcript):
+                args = {**args, "diet": choice}
         return update_draft(redis_conn, user_id, conversation_id, args, lang, origin_location)
 
     if name in {t["function"]["name"] for t in ACTION_TOOLS}:
@@ -1502,7 +1521,7 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
             A.remember_place(redis_conn, user_id, conversation_id, found.place)
         return _from_tool(found)
     if name == "search_nearby":
-        found = lookups.search_nearby(args.get("category"), args.get("near"), lang, near_me=args.get("near_me") is True,
+        found = lookups.search_nearby(args.get("category"), args.get("near"), lang, near_me=args.get("near_me") is True, query=transcript,
                                       user_id=user_id, trip_id=trip.id if trip else None, origin=location)
         if user_id and conversation_id and redis_conn is not None and found.action == "map_results":
             from voice.tools import actions as A
@@ -1826,6 +1845,17 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
         if result is None:
             origin_offer_open = True
             draft_state = D.load(redis_conn, user_id, conversation_id)
+    elif (draft_state is not None and draft_state.awaiting in (None, "diet", "date")
+          and (choice := D.spoken_diet(transcript, draft_state.awaiting == "diet"))):
+        result = update_draft(redis_conn, user_id, conversation_id, {"diet": choice}, lang, origin_location)
+    elif draft_state is not None and draft_state.awaiting == "diet":
+        if said == "yes" and draft_state.diet_suggestion:
+            result = update_draft(redis_conn, user_id, conversation_id, {"diet": draft_state.diet_suggestion}, lang, origin_location)
+        elif is_purpose_area_skip(transcript):
+            result = update_draft(redis_conn, user_id, conversation_id, {"diet": D.MIXED}, lang, origin_location)
+        elif said is not None:
+            draft_state.diet_suggestion = None
+            result = draft_next(redis_conn, user_id, conversation_id, draft_state, lang, origin_location=origin_location)
     elif draft_state is not None and (skip_kind := origin_skip_kind(
             transcript, draft_state.origin_pending or draft_state.awaiting == "origin_check")) == "short":
         result = skip_origin(redis_conn, user_id, conversation_id, draft_state, lang)   # no model call
@@ -1900,7 +1930,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
             tool_name = next((c.get("name") for c in answer["tool_calls"] if c.get("name") in TOOL_NAMES), None)
             result = _decide(answer["tool_calls"], answer["content"], lang, has_trip=trip is not None,
                              user_id=user_id, trip=trip, conversation_id=conversation_id, redis_conn=redis_conn,
-                             trip_ctx=trip_ctx, screen_place=screen_place, location=location,
+                             trip_ctx=trip_ctx, screen_place=screen_place, location=location, transcript=transcript,
                              origin_location=origin_location, **({"fast": True} if fast else {}))
             if pending_conf and result.pending_confirmation is None and not result.action.startswith("trip_"):
                 P.clear(redis_conn, user_id, conversation_id)   # a new topic cancels the pending confirmation

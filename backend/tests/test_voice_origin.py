@@ -130,7 +130,7 @@ def dr(conv):
     return D.load(redis_conn, USER, conv)
 
 
-ALL = {"start_date": iso(20), "end_date": iso(23), "adults": 2, "children": 0, "budget_inr": 50000}
+ALL = {"start_date": iso(20), "end_date": iso(23), "adults": 2, "children": 0, "diet": "MIXED", "budget_inr": 50000}
 RB_HI = f"{say(20)} se {say(23)}, teen raat. Sahi hai?"            # today's read-back (no origin): unchanged
 RB_EN = f"{say(20)} to {say(23)}, 3 nights. Is that right?"
 RB = {"hi": RB_HI, "en": RB_EN}
@@ -189,7 +189,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
           r.reply_text == "Goa. Kab se kab tak jaana hai? Kitne bade log jaa rahe hain?" and dr(c).origin_city is None, r.reply_text)
     r = ra("20 se 23", c, {"start_date": iso(20), "end_date": iso(23)})
     check("1-by-1: dates -> adults + children (still no origin)", r.reply_text == "Kitne bade log jaa rahe hain? Koi bachcha bhi saath hai?", r.reply_text)
-    r = ra("do log, koi bachcha nahi", c, {"adults": 2, "children": 0})
+    r = ra("do log, koi bachcha nahi", c, {"adults": 2, "children": 0, "diet": "MIXED"})
     check("1-by-1: people -> budget + origin (free slot)", r.reply_text == "Kul budget kitna hai? Kahan se jaana hai?", r.reply_text)
     check("1-by-1: origin asked once, recorded in the draft", dr(c).origin_asked == 1 and dr(c).origin_pending)
     r = ra("50 hazaar, Kolkata se", c, {"budget_inr": 50000, "origin_city": "Kolkata"})
@@ -200,7 +200,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     c = new_conv()
     ra("I want to go to Goa", c, {"destination": "Goa"}, "en")
     ra("20th to 23rd", c, {"start_date": iso(20), "end_date": iso(23)}, "en")
-    r = ra("two adults, no kids", c, {"adults": 2, "children": 0}, "en")
+    r = ra("two adults, no kids", c, {"adults": 2, "children": 0, "diet": "MIXED"}, "en")
     check("[en] 1-by-1: budget + origin asked", r.reply_text == "What's the total budget? Where are you starting from?", r.reply_text)
     r, quiet = no_llm(lambda: ra("I don't know", c, lang="en"))
     check("[en] 'I don't know' (both asked) -> origin skipped, budget asked again, no LLM call",

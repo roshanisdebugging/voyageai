@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useDiningKey } from '../../features/trip/useDiningKey';
 import { useTrip } from '../../features/trip/TripContext';
 import { BottomSheet } from '../common/BottomSheet';
 import { useToast } from '../common/UndoToast';
 import type { RestaurantPlace } from '../../utils/destinationData';
 import { Star, MapPin, Navigation, Car, Heart, RefreshCw } from 'lucide-react';
-import { getApiBaseUrl, DEFAULT_HEADERS } from '../../config/apiConfig';
+import { getApiBaseUrl, fetchWithAuth } from '../../config/apiConfig';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchSavedPlaces, savePlaceThunk, unsavePlaceThunk } from '../../store/reducers/savedPlacesSlice';
 import { GoogleMapsAttribution } from '../common/GoogleMapsAttribution';
@@ -13,6 +14,7 @@ import { GoogleMapsAttribution } from '../common/GoogleMapsAttribution';
 export const FoodSheet: React.FC = () => {
   const { isFoodSheetOpen, setIsFoodSheetOpen, openCabModal, openInAppNavigation, activeTrip, userLocation, userLocationName } = useApp();
   const { currentTrip } = useTrip();
+  const dietKey = useDiningKey(currentTrip);
   const { showToast } = useToast();
 
   const activeDestName = currentTrip?.destination?.name || (typeof activeTrip?.destination === 'string' ? activeTrip.destination : userLocationName || 'Nearby');
@@ -85,11 +87,13 @@ export const FoodSheet: React.FC = () => {
     setIsLoading(true);
 
     const baseUrl = getApiBaseUrl();
-    const url = `${baseUrl}/api/places/nearby?lat=${activeDestCoords[0]}&lng=${activeDestCoords[1]}&category=food&limit=25`;
+    const url = `${baseUrl}/api/places/nearby?lat=${activeDestCoords[0]}&lng=${activeDestCoords[1]}&category=food&trip_id=${encodeURIComponent(currentTrip?.id || "")}`;
 
-    fetch(url, { headers: DEFAULT_HEADERS })
+    const controller = new AbortController();
+    fetchWithAuth(url, { signal: controller.signal })
       .then(res => res.json())
       .then(data => {
+        if (controller.signal.aborted) return;
         const rawItems = Array.isArray(data) ? data : (data.places || data.results || []);
         if (Array.isArray(rawItems) && rawItems.length > 0) {
           // Only what the place search returned: no made-up rating, price, hours, diet or photo.
@@ -101,6 +105,7 @@ export const FoodSheet: React.FC = () => {
                 id: p.id || `food-${idx}`,
                 name: p.name,
                 rating: typeof p.rating === 'number' ? p.rating : null,
+                checkMenu: p.checkMenu === true,
                 cuisine: p.cuisine ? (Array.isArray(p.cuisine) ? p.cuisine : [p.cuisine]) : (p.category ? [p.category] : []),
                 location: p.address || '',
                 coordinates: [p.latitude, p.longitude] as [number, number],
@@ -114,11 +119,15 @@ export const FoodSheet: React.FC = () => {
         }
       })
       .catch(err => {
+        if (controller.signal.aborted) return;
         console.warn("Dynamic food places fetch error:", err);
         setDynamicRestaurants([]);
       })
-      .finally(() => setIsLoading(false));
-  }, [isFoodSheetOpen, activeDestCoords, activeDestName]);
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false);
+      });
+    return () => controller.abort();
+  }, [isFoodSheetOpen, activeDestCoords, activeDestName, currentTrip?.id, dietKey]);
 
   const displayRestaurants = dynamicRestaurants;
 
@@ -178,6 +187,7 @@ export const FoodSheet: React.FC = () => {
                       <span className="min-w-0 wrap-anywhere">{r.location}{r.distanceKm != null && <> · <span className="font-mono text-[var(--color-primary)]">{r.distanceKm} km</span></>}</span>
                     </p>
 
+                    {r.checkMenu && <p className="mt-1 text-xs text-(--color-text-secondary)">Diet unconfirmed · Check menu</p>}
                     {(r.rating != null || r.cuisine.length > 0) && (
                       <div className="flex flex-wrap items-center gap-2 mt-1.5">
                         {r.rating != null && (

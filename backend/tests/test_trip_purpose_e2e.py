@@ -211,7 +211,9 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     conv = f"conv_e2e_{uuid.uuid4().hex[:6]}"
     ra("Bengaluru jaana hai", conv, {"destination": "Bengaluru"})
     ra("dates", conv, {"start_date": START, "end_date": END})
-    ra("ek banda", conv, {"adults": 1, "children": 0})
+    r = ra("ek banda", conv, {"adults": 1, "children": 0})
+    check("food question after passengers", "veg" in r.reply_text, r.reply_text)
+    ra("mixed", conv)
     ra("12 hazaar, Kolkata se", conv, {"budget_inr": 12000, "origin_city": "Kolkata"})
     ra("hackathon ke liye", conv, {"purpose": "hackathon ke liye"})
     r = ra("Electronic City mein", conv, {"base_area": "Electronic City"})
@@ -223,6 +225,8 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
           and prefill.get("purposeText") == "hackathon" and (prefill.get("baseArea") or {}).get("name") == "Electronic City",
           prefill)
     payload = bridge("voice", prefill)
+    check("explicit mixed survives voice review and wizard", prefill.get("dietaryPreferences") ==
+          payload.get("dietaryPreferences") == ["MIXED"])
     print(f"   wizard payload keys (voice): {sorted(payload)}")
     check("REAL frontend: the createTrip payload keeps purposeType / purposeText / baseArea",
           {"purposeType", "purposeText", "baseArea"} <= set(payload) and payload["purposeType"] == "event", sorted(payload))

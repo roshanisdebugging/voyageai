@@ -371,7 +371,10 @@ with mock.patch.object(openai_client, "chat_tools", fake), \
             queue=[("tool", ("update_trip_draft", {"start_day": str(start.day), "start_month": D.BN_MONTHS[start.month - 1],
                                                     "days": "তিন", "adults": "দুই", "children": "কেউ নেই",
                                                     "budget_inr": "পঞ্চাশ হাজার"}))])
+    check("food question in Bengali", "নিরামিষ" in r2.reply_text, r2.reply_text)
+    r2 = ra("নিরামিষ", C)
     dr = D.load(redis_conn, USER, C)
+    check("Bengali diet saved", dr.diet == "VEGETARIAN")
     check("Bengali words stored as values: start, 3 days, 2 adults, 0 children, ₹50,000",
           dr.start_date == start.isoformat() and dr.end_date == (start + timedelta(days=2)).isoformat()
           and dr.adults == 2 and dr.children == 0 and dr.budget_inr == 50000, (dr.start_date, dr.end_date, dr.adults,

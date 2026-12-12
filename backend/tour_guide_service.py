@@ -90,7 +90,7 @@ You cannot check live information. Never say a detail is verified, live, real-ti
 timings, prices, entry fees and closures can change, so say so briefly and suggest checking before going.
 
 RULES:
-1. Speak concisely (2 to 4 crisp sentences). Natural Hinglish or English based on user query language.
+1. Speak concisely (2 to 4 crisp sentences). Write the reply, cards and follow-up suggestions in English.
 2. If recommending an activity or sight, explain the ground reality: usual best timing or any heads-up (common closures, peak queues, ticket hacks).
 3. If recommending a concrete spot to add in Trip Mode, append a structured card at the very end:
 <<<CARD:{"id": "rec_id_1", "title": "Place Name", "category": "Food/Sight/Stay", "location": "Area", "latitude": null, "longitude": null, "duration": "1.5h", "cost": 300, "heads_up": "Short caution or None"}>>>
@@ -108,7 +108,7 @@ RULES:
 1. Be immediate, empathetic, calm, and 100% practical. No travel fluff or poetic descriptions.
 2. Directly advise nearest action: mention 24x7 pharmacies, Apollo/MedPlus/local chemist availability, quick delivery apps (Blinkit, Zepto, Swiggy Instamart) if applicable, or local hospital emergency desk.
 3. If nearby emergency places data is provided in context, use those exact names and areas.
-4. Keep the response crisp (2-3 sentences).
+4. Write the reply and suggestions in English. Keep it brief (2–3 sentences).
 5. Output relevant emergency follow-up chips at the end:
 <<<CHIPS:["Locate on Map", "Quick Delivery", "Emergency Helpline"]>>>
 6. Do NOT output markdown code blocks (```).
@@ -475,7 +475,7 @@ PLACE_CATEGORIES: Dict[str, Dict[str, Any]] = {
     },
     "restaurant": {
         "types": ["restaurant"],
-        "words": ["restaurant", "restaurants", "khana", "khaana", "khane", "dhaba", "dhabas", "food",
+        "words": ["restaurant", "restaurants", "biryani", "pizza", "burger", "kebab", "tandoori", "khana", "khaana", "khane", "dhaba", "dhabas", "food",
                   "eat", "eating", "lunch", "dinner", "breakfast", "nashta"],
         "hindi": ["खाना", "ढाबा", "रेस्टोरेंट", "रेस्तरां", "भोजन"],
         "label": "restaurant", "strong": False,
@@ -498,6 +498,7 @@ _X_KE_PAAS = re.compile(
 _X_KE_PAAS_HI = re.compile(r"^(.+?)\s+के\s+(?:पास|नज़दीक|नजदीक|आसपास|आस-पास)")
 # Words trimmed off both ends of a place name ("koi achha cafe Hawa Mahal" -> "Hawa Mahal").
 _EDGE_WORDS = {
+    "veg", "non-veg", "vegetarian", "nonveg", "pure", "vegan",
     "a", "an", "the", "me", "mujhe", "hume", "humein", "koi", "kuch", "ek", "achha", "accha", "acha", "achhi",
     "acchi", "best", "good", "nearest", "closest", "sasta", "sasti", "cheap", "top", "batao", "bataiye", "bata",
     "dikhao", "dikhaiye", "please", "pls", "plz", "chahiye", "hai", "hain", "kahan", "kaha", "where", "is", "are",
@@ -590,6 +591,9 @@ def detect_place_intent(message: str) -> Optional[Dict[str, Any]]:
     if not found:
         return None
     category, needs_search_word = found
+    if category in ("restaurant", "cafe") and re.search(
+            r"\b(show|suggest|recommend|dikhao|batao|best|top|good|achha|achhi|acchi)\b", msg, re.I):
+        needs_search_word = False
     if needs_search_word and place_text is None and PLACE_SEARCH_WORDS.search(msg) is None \
             and not any(w in msg for w in PLACE_SEARCH_WORDS_HI):
         return None
@@ -650,7 +654,8 @@ def _nearby_essentials(category: str, lat: float, lng: float) -> Tuple[List[Dict
     Cached 60 s per (category, lat/lng to 3 decimals). Returns (places, cache_hit, radius_used, google_calls).
     Raises GoogleQuotaError / GoogleNearbyError.
     """
-    key = _places_cache_key(category, lat, lng)
+    dining = category in ("restaurant", "cafe")
+    key = _places_cache_key(category, lat, lng) + (":food_v1" if dining else "")
     cached = _cache_get(key)
     if isinstance(cached, dict) and isinstance(cached.get("places"), list):
         return cached["places"], True, int(cached.get("radius_m") or PLACES_RADIUS_M), 0
@@ -659,7 +664,7 @@ def _nearby_essentials(category: str, lat: float, lng: float) -> Tuple[List[Dict
     from services.google_maps_service import GoogleCallCounter, search_nearby_places
     counter = GoogleCallCounter()
     types = PLACE_CATEGORIES[category]["types"]
-    max_results = PLACE_CATEGORIES[category].get("max_results", PLACES_SHOWN)
+    max_results = 20 if dining else PLACE_CATEGORIES[category].get("max_results", PLACES_SHOWN)
 
     def search(radius_m: int) -> Tuple[List[Dict[str, Any]], int]:
         rows = []
@@ -681,6 +686,7 @@ def _nearby_essentials(category: str, lat: float, lng: float) -> Tuple[List[Dict
                 "maps_url": p.get("maps_uri"),
                 "primary_type": p.get("primary_type"),
                 "types": p.get("types") or [],
+                **({"servesVegetarianFood": p.get("servesVegetarianFood")} if dining else {}),
             })
         return guide_places.filter_and_sort(category, rows)
 
@@ -689,12 +695,13 @@ def _nearby_essentials(category: str, lat: float, lng: float) -> Tuple[List[Dict
     if not matching:                # nothing of this category in 3 km (an empty answer, or only medicine shops)
         radius = PLACES_WIDE_RADIUS_M
         out, matching = search(radius)
-    out = out[:PLACES_SHOWN]
+    if not dining:
+        out = out[:PLACES_SHOWN]
     _cache_set(key, {"places": out, "radius_m": radius}, PLACES_CACHE_SECONDS)
     return out, False, radius, counter.count
 
 
-def lookup_places(intent: Dict[str, Any], device_lat: Optional[float], device_lng: Optional[float]) -> Dict[str, Any]:
+def lookup_places(intent: Dict[str, Any], device_lat: Optional[float], device_lng: Optional[float], *, diet="MIXED") -> Dict[str, Any]:
     """
     Where to look, then what is there. Location rule (same as voice search_nearby): a named place wins; otherwise
     the device location; neither -> needs_location (no Google call, no LLM call).
@@ -724,6 +731,9 @@ def lookup_places(intent: Dict[str, Any], device_lat: Optional[float], device_ln
         try:
             found, cache_hit, radius, calls = _nearby_essentials(category, center[0], center[1])
             google_calls += calls
+            if category in ("restaurant", "cafe"):
+                from restaurant_ranking import rank_food
+                found = rank_food(found, diet)[:PLACES_SHOWN]
         except Exception as e:  # GoogleQuotaError / GoogleNearbyError: honest "unavailable", never invented places
             log.warning("[TOURGUIDE PLACES] nearby failed: %s", type(e).__name__)
             result = {**base, "status": "unavailable", "source": source, "label": label}
@@ -878,10 +888,13 @@ def _prepare_turn(user_id, message, mode, trip_id, dest, eff_lat, eff_lng, recen
     # 1b. Real places (Google) for "nearest hospital / medical shop / cafe near X": before any model call.
     found = None
     intent = detect_place_intent(message)
+    from restaurant_ranking import resolve_diet
+    dining = intent and intent["category"] in ("restaurant", "cafe")
+    diet = resolve_diet(user_id, trip_id, message) if dining else "MIXED"
     if intent:
         found = lookup_places(intent,
                               device_lat if device_lat is not None else eff_lat,
-                              device_lng if device_lng is not None else eff_lng)
+                              device_lng if device_lng is not None else eff_lng, diet=diet)
         if found["status"] != "ok":
             reply, chips = _place_early_reply(found)
             payload = {"reply": reply, "chips": chips, "card": None, "mode": mode, "gate": gate_reason,
@@ -903,6 +916,10 @@ def _prepare_turn(user_id, message, mode, trip_id, dest, eff_lat, eff_lng, recen
         rows = fetch_chat_history(user_id, trip_id=trip_id if mode == "trip" else None, limit=6)
         recent_history = [{"role": r["role"], "content": r["content"]} for r in rows]
 
+    category = None if found else _find_category(message)
+    if category and category[0] in ("restaurant", "cafe"):
+        diet = resolve_diet(user_id, trip_id, message)
+        anchor += f"\nDining preference: {diet}. Respect this for meals. Do not claim unverified menu details."
     places_block = guide_places.places_block(found) if found else ""
     prompt = f"{anchor}\n\n{places_block}{_build_history_block(recent_history)}Traveler current query: {message}"
     if not found:
@@ -1272,7 +1289,8 @@ def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> floa
 
 
 def rank_places(places, user_prefs=None, limit=10):
-    return places[:limit] if places else []
+    from restaurant_ranking import rank_food_slots
+    return rank_food_slots(places or [], (user_prefs or {}).get("diet", "MIXED"))[:limit]
 
 
 def get_or_create_session(user_id):

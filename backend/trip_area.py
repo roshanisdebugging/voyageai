@@ -25,8 +25,8 @@ class PlaceOutsideTripArea(ValueError):
     code = PLACE_OUTSIDE_TRIP_AREA
 
     def __init__(self, destination_name: str):
-        self.message = f"Yeh jagah aapke {destination_name} trip ke area ke bahar hai." if destination_name \
-            else "Yeh jagah aapke trip ke area ke bahar hai."
+        self.message = f"This place is outside your {destination_name} trip area." if destination_name \
+            else "This place is outside your trip area."
         super().__init__(self.message)
 
 

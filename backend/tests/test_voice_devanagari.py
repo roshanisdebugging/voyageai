@@ -89,7 +89,7 @@ def ra(text, conv, queue=None):
 
 
 FULL_DRAFT = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(20), "end_date": d(23),
-                                              "adults": 2, "children": 0, "budget_inr": 50000}))]
+                                              "adults": 2, "children": 0, "diet": "MIXED", "budget_inr": 50000}))]
 
 
 def summary(r):

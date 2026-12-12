@@ -7,6 +7,13 @@ export type MapScope = 'near' | 'trip' | 'area';
 export const nearestFirst = <T extends { distanceMeters?: number }>(places: T[]): T[] =>
   [...places].sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity));
 
+/** Keep dining matches in server order within the distance-sorted list's food slots. */
+export function mapDisplayOrder<T extends { distanceMeters?: number; canonicalCategory?: string }>(places: T[]): T[] {
+  const food = places.filter(p => p.canonicalCategory === 'food');
+  let next = 0;
+  return nearestFirst(places).map(p => p.canonicalCategory === 'food' ? food[next++] : p);
+}
+
 /** The line over the list. Distances are always measured from the place named here. */
 export function listCaption(scope: MapScope, destination: string): string {
   if (scope === 'trip') return `Around ${destination || 'your trip'} · distances from the centre`;

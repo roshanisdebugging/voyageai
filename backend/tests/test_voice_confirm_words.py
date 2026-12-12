@@ -114,7 +114,7 @@ check("helper: more than 8 words with one 'ok' is not a yes", not YES("ok ok but
 def to_review(conv):
     """Kolkata -> Goa, 3 adults: the read-back, then 'सही है।' -> the review page (no model call)."""
     r = ra("Kolkata se Goa, 25 se 27, teen log", USER_A, conv, queue=[("tool", ("update_trip_draft", {
-        "origin_city": "Kolkata", "destination": "Goa", "start_date": d(20), "end_date": d(22), "adults": 3, "children": 0,
+        "origin_city": "Kolkata", "destination": "Goa", "start_date": d(20), "end_date": d(22), "adults": 3, "children": 0, "diet": "MIXED",
         "budget_inr": 50000}))])
     assert r.step == "confirm_date" and r.reply_text.startswith("Kolkata se Goa,") and r.reply_text.endswith("Sahi hai?"), r.reply_text
     n = len(FakeTools.calls)
@@ -151,7 +151,7 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
     # a natural yes at the read-back: the same as "haan" there (-> the review page, not straight to creation)
     C = f"conv_cw_{uuid.uuid4().hex[:6]}"
     ra("Kolkata se Goa", USER_A, C, queue=[("tool", ("update_trip_draft", {"origin_city": "Kolkata", "destination": "Goa",
-        "start_date": d(20), "end_date": d(22), "adults": 3, "children": 0, "budget_inr": 50000}))])
+        "start_date": d(20), "end_date": d(22), "adults": 3, "children": 0, "diet": "MIXED", "budget_inr": 50000}))])
     n = len(FakeTools.calls)
     r = ra("haan bana dijiye", USER_A, C)
     check("read-back: 'haan bana dijiye' -> the review page (same as 'haan' there), no model call",

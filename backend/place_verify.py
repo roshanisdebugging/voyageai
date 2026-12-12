@@ -115,10 +115,27 @@ def verify_itinerary(schema, trip, search_fn: Callable = None, *, time_limit_s: 
         dest_name = str(dest.get("name") or trip.title or "")
         city = str(dest.get("city") or dest_name)
 
-        def counted_search(query: str):
+        from restaurant_ranking import saved_diet, rank_food
+        diet = saved_diet((getattr(trip, "preferences_snapshot", None) or {}).get("dietaryPreferences"))
+
+        def counted_search(query: str, *, dining=False):
             if not budget.take():
                 raise _CapReached()
-            return (search_fn or PCI._default_search)(query)
+            if not dining or not diet:
+                return (search_fn or PCI._default_search)(query)
+
+            # Keep the same search budget and name/radius checks. Diet breaks ties between
+            # matching branches, never substitute a different venue in a named activity.
+            import places
+            if search_fn:
+                found = search_fn(query)
+            else:
+                from services.google_maps_service import text_search_places
+                rows = places._run_sync(text_search_places(query, included_type="restaurant", with_rating=True))
+                found = places.rank_places(query, rows)
+            if getattr(found, "unavailable", False):
+                return found
+            return places.PlaceSearch(results=rank_food(getattr(found, "results", []), diet))
 
         centre = PCI.destination_centre(trip, city, counted_search)
 
@@ -156,7 +173,11 @@ def verify_itinerary(schema, trip, search_fn: Callable = None, *, time_limit_s: 
                 return key, (None, "stopped")
             act = names[key]
             name = venue_of(act, dest_name)
-            place, why = PCI.resolve(name, city, counted_search, centre, radius_km=VERIFY_RADIUS_KM)
+
+            def search_venue(query):
+                return counted_search(query, dining=str(getattr(act, "activityType", "")).upper() == "DINING")
+
+            place, why = PCI.resolve(name, city, search_venue, centre, radius_km=VERIFY_RADIUS_KM)
             if why == "error:_CapReached":
                 why = "cap"
             if why in ("unavailable", "cap") or why.startswith("error:"):

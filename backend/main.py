@@ -20,6 +20,7 @@ from places import (MAP_SEARCH_UNAVAILABLE_MESSAGE, MapSearchUnavailable, resolv
                     search_nearby_restaurants,
                     validate_destination_payload)
 import auth
+from restaurant_ranking import explicit_diet, rank_food, rank_food_slots, resolve_diet
 from trip_lifecycle import create_trip_for_user, serialize_trip, close_finished_trips, activities_by_day, TripValidationError
 from ownership import (
     trip_id_candidates,
@@ -1209,7 +1210,8 @@ async def process_ws_action(
         q = data.get("query") or data.get("q") or ""
         lat = data.get("lat") or data.get("latitude")
         lon = data.get("lon") or data.get("lng") or data.get("longitude")
-        return await run_in_threadpool(search_nearby_restaurants, q, lat, lon)
+        diet = resolve_diet(user.id if user else None, data.get("tripId") or data.get("trip_id"), q, db)
+        return await run_in_threadpool(search_nearby_restaurants, q, lat, lon, diet)
 
     # 3. Tour Guide Actions
     elif reqname == "tour_guide:get_nearby":
@@ -1231,6 +1233,8 @@ async def process_ws_action(
                 "travelStyles": session[2].travelStyles or [],
             }
 
+        user_prefs = {**(user_prefs or {}), "diet": resolve_diet(
+            user.id if user else None, data.get("tripId") or data.get("trip_id"), db=db)}
         raw_places = await run_in_threadpool(search_nearby_pois, lat, lng, radius_m=radius, category="all")
         ranked = rank_places(raw_places, user_prefs, limit=10)
 
@@ -1976,7 +1980,10 @@ async def get_nearby_places(
     lat: Optional[float] = None,
     lon: Optional[float] = None,
     lng: Optional[float] = None,
-    radius: Optional[int] = 5000
+    radius: Optional[int] = 5000,
+    trip_id: Optional[str] = None,
+    current_user: AuthUser = Depends(get_user_or_guest),
+    db: Session = Depends(get_db),
 ):
     """Nearby places from Google Places API (New) searchNearby (no other provider, no mock data)."""
     resolved_lng = lng if lng is not None else lon
@@ -1995,8 +2002,8 @@ async def get_nearby_places(
                 place_types = ["pharmacy", "drugstore"]
             elif "hospital" in cat_l or "medical" in cat_l:
                 place_types = ["hospital", "doctor"]
-            elif "food" in cat_l or "restaurant" in cat_l:
-                place_types = ["restaurant", "cafe"]
+            elif "food" in cat_l or "restaurant" in cat_l or "cafe" in cat_l:
+                place_types = ["restaurant", "cafe", "fast_food_restaurant"]
             elif "hotel" in cat_l or "stay" in cat_l:
                 place_types = ["lodging", "hotel"]
             elif "atm" in cat_l or "bank" in cat_l:
@@ -2008,7 +2015,8 @@ async def get_nearby_places(
 
         places = await search_nearby_places(lat, resolved_lng, radius=radius or 5000, place_types=place_types)
         
-        if q and len(q.strip()) >= 2:
+        dietary_query = (not place_types or "restaurant" in place_types) and explicit_diet(q)
+        if q and len(q.strip()) >= 2 and not dietary_query:
             clean_q = q.strip().lower()
             places = [
                 p for p in places 
@@ -2017,6 +2025,9 @@ async def get_nearby_places(
                 or clean_q in (p.get("address") or "").lower()
             ]
 
+        if not place_types or "restaurant" in place_types:
+            diet = resolve_diet(current_user.id, trip_id, q, db)
+            return rank_food(places, diet) if place_types else rank_food_slots(places, diet)
         return places
     except Exception as e:
         print(f"[NEARBY ENDPOINT ERROR]: {e}", flush=True)
@@ -2127,11 +2138,15 @@ class ConciergeRequest(BaseModel):
 def get_trip_highlights_query(
     destination: Optional[str] = Query(None),
     lat: Optional[float] = Query(None),
-    lng: Optional[float] = Query(None)
+    lng: Optional[float] = Query(None),
+    trip_id: Optional[str] = None,
+    current_user: AuthUser = Depends(get_user_or_guest),
+    db: Session = Depends(get_db),
 ):
     try:
         from trips_service import generate_live_destination_highlights
-        return generate_live_destination_highlights(destination=destination, lat=lat, lng=lng)
+        diet = resolve_diet(current_user.id, trip_id, db=db)
+        return generate_live_destination_highlights(destination=destination, lat=lat, lng=lng, diet=diet)
     except Exception as e:
         print(f"[HIGHLIGHTS FETCH FAILED]: {e}", flush=True)
         raise HTTPException(status_code=503, detail="Live highlights are unavailable right now. Please try again in a minute.")
@@ -2140,11 +2155,15 @@ def get_trip_highlights_query(
 def get_trip_highlights_endpoint(
     destination: str,
     lat: Optional[float] = Query(None),
-    lng: Optional[float] = Query(None)
+    lng: Optional[float] = Query(None),
+    trip_id: Optional[str] = None,
+    current_user: AuthUser = Depends(get_user_or_guest),
+    db: Session = Depends(get_db),
 ):
     try:
         from trips_service import generate_live_destination_highlights
-        return generate_live_destination_highlights(destination=destination, lat=lat, lng=lng)
+        diet = resolve_diet(current_user.id, trip_id, db=db)
+        return generate_live_destination_highlights(destination=destination, lat=lat, lng=lng, diet=diet)
     except Exception as e:
         print(f"[HIGHLIGHTS FETCH FAILED]: {e}", flush=True)
         raise HTTPException(status_code=503, detail="Live highlights are unavailable right now. Please try again in a minute.")
@@ -3842,13 +3861,24 @@ def ai_concierge(
                         ]
                     })
 
+    from tour_guide_service import detect_place_intent, process_concierge_message
+    dining_intent = detect_place_intent(user_msg)
+    if req.intent in (None, "CHAT", "GENERAL_CHAT") and dining_intent and dining_intent["category"] in ("restaurant", "cafe"):
+        result = process_concierge_message(
+            user_id=current_user.id, message=user_msg, mode="trip" if trip else "local",
+            trip_id=trip.id if trip else None, destination_name=destination_info.get("name") if trip else None,
+            lat=req.latitude, lng=req.longitude, db=db, device_lat=req.latitude, device_lng=req.longitude,
+        )
+        return {"type": "chat_response", **result}
+
+    trip_context["diet"] = resolve_diet(current_user.id, effective_trip_id, user_msg, db)
     # Add physical user location POI context if latitude and longitude are supplied
     lat = req.latitude if req.latitude is not None else (req.lat if hasattr(req, "lat") else None)
     lng = req.longitude if req.longitude is not None else (req.lng if hasattr(req, "lng") else None)
     if lat is not None and lng is not None:
         try:
             from tour_guide_service import search_nearby_pois
-            nearby = search_nearby_pois(float(lat), float(lng), 5000)
+            nearby = rank_food_slots(search_nearby_pois(float(lat), float(lng), 5000), trip_context["diet"])
             if nearby:
                 trip_context["nearbyPlaces"] = [
                     f"{p['name']} ({p.get('category', 'Place')}, {p.get('distanceMeters', 0)}m away)"
@@ -4749,7 +4779,9 @@ async def tour_guide_nearby(
     lat: float,
     lng: float,
     radius: int = 5000,
+    trip_id: Optional[str] = None,
     who=Depends(get_current_user_or_guest),
+    db: Session = Depends(get_db),
 ):
     """Discover nearby POIs within radius using Google Places Platform proxy with Redis caching."""
     radius = min(radius, 5000)
@@ -4769,6 +4801,7 @@ async def tour_guide_nearby(
     from services.google_maps_service import search_nearby_places
     raw_places = await search_nearby_places(lat, lng, radius)
 
+    user_prefs = {**(user_prefs or {}), "diet": resolve_diet(user_id, trip_id, db=db)}
     ranked = rank_places(raw_places, user_prefs, limit=10)
 
     # Update session

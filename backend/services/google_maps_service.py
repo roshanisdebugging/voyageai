@@ -472,8 +472,12 @@ async def search_nearby_places(
     """
     # Clamp radius between 500m and 50000m
     clamped_radius = max(500, min(int(radius or 5000), 50000))
+    from restaurant_ranking import FOOD_TYPES
+    dining = not place_types or bool(FOOD_TYPES.intersection(place_types))
     type_tag = "_".join(sorted(place_types)) if place_types else "all"
     cache_key = f"places:nearby:{round(lat, 3)}:{round(lng, 3)}:{clamped_radius}:{type_tag}"
+    if dining:
+        cache_key += ":food_v1"
     if not strict:
         cached_places = await cache.get(cache_key)
         if cached_places is not None and isinstance(cached_places, list):
@@ -497,13 +501,18 @@ async def search_nearby_places(
         ),
     }
 
+    if dining:
+        headers["X-Goog-FieldMask"] += ",places.servesVegetarianFood"
+        if not strict:
+            headers["X-Goog-FieldMask"] += ",places.types,places.currentOpeningHours.openNow"
+
     types_to_include = place_types or DEFAULT_NEARBY_TYPES
     # Exclude any types that cause 400 Bad Request
     safe_types = [t for t in types_to_include if t not in ["point_of_interest", "establishment"]]
 
     payload = {
         "includedTypes": safe_types,
-        "maxResultCount": max_results if strict else 15,
+        "maxResultCount": max_results if strict else (20 if dining else 15),
         "locationRestriction": {
             "circle": {
                 "center": {"latitude": lat, "longitude": lng},
@@ -564,12 +573,15 @@ async def search_nearby_places(
                         "is_mock": False,
                         "_isMock": False,
                     }
-                    if strict:
+                    if dining:
+                        item["servesVegetarianFood"] = place.get("servesVegetarianFood")
+                    if strict or dining:
                         # Google's own values only; None when Google doesn't say (shown as unknown, never guessed).
                         open_now = (place.get("currentOpeningHours") or {}).get("openNow")
                         item["open_now"] = open_now if isinstance(open_now, bool) else None
-                        item["phone"] = place.get("nationalPhoneNumber") or None
-                        item["maps_uri"] = place.get("googleMapsUri") or None
+                        if strict:
+                            item["phone"] = place.get("nationalPhoneNumber") or None
+                            item["maps_uri"] = place.get("googleMapsUri") or None
                         item["primary_type"] = place.get("primaryType") or None
                         item["types"] = [t for t in place.get("types") or [] if isinstance(t, str)]
                     transformed.append(item)
@@ -713,7 +725,7 @@ async def text_search_places(query: str, counter: Optional[GoogleCallCounter] = 
                              page_size: int = TEXT_SEARCH_PAGE,
                              strict: bool = False) -> List[Dict[str, Any]]:
     """
-    ONE Places Text Search (New) call (regionCode IN): name, address, coordinates and types for up to 6 places.
+    ONE Places Text Search (New) call (regionCode IN): up to 20 dining candidates or 6 other places.
     Cached 1 hour like autocomplete. Raises GoogleQuotaError on a quota/paused error; other failures return [].
     Category search (voice "X ke paas restaurant"): included_type (a Google place type, not strict), bias =
     (lat, lng, radius_m) as a locationBias circle, with_rating adds rating + userRatingCount. Still one call.
@@ -732,6 +744,9 @@ async def text_search_places(query: str, counter: Optional[GoogleCallCounter] = 
         extra = f":{included_type or '-'}:{b}:{'r' if with_rating else '-'}"
         if with_hours or page_size != TEXT_SEARCH_PAGE:
             extra += f":{'h' if with_hours else '-'}:{page_size}"
+    dining = with_rating and included_type in ("restaurant", "cafe")
+    if dining:
+        extra += ":food_v1"
     cache_key = f"places:textsearch:{TEXT_SEARCH_CACHE_VERSION}:{clean_q.lower()}{extra}"
     cached_val = await cache.get(cache_key)
     if cached_val is not None:
@@ -747,6 +762,9 @@ async def text_search_places(query: str, counter: Optional[GoogleCallCounter] = 
     headers = {"Content-Type": "application/json", "X-Goog-Api-Key": GOOGLE_MAPS_SERVER_KEY,
                "X-Goog-FieldMask": mask}
     payload: Dict[str, Any] = {"textQuery": clean_q, "regionCode": "IN", "languageCode": "en", "pageSize": page_size}
+    if dining:
+        payload["pageSize"] = 20
+        headers["X-Goog-FieldMask"] += ",places.servesVegetarianFood,places.currentOpeningHours.openNow"
     if included_type:
         payload["includedType"] = included_type          # a preference, not strictTypeFiltering
     if bias:
@@ -777,6 +795,8 @@ async def text_search_places(query: str, counter: Optional[GoogleCallCounter] = 
                 "latitude": loc["latitude"], "longitude": loc["longitude"],
                 "displayName": address or name, "display_name": address or name,
                 "types": [t for t in (p.get("types") or []) if isinstance(t, str)],
+                **({"servesVegetarianFood": p.get("servesVegetarianFood"),
+                    "open_now": (p.get("currentOpeningHours") or {}).get("openNow")} if dining else {}),
                 **({"rating": p["rating"], "user_rating_count": p.get("userRatingCount")}
                    if with_rating and isinstance(p.get("rating"), (int, float)) else {}),
                 **({"periods": (p.get("regularOpeningHours") or {}).get("periods"),

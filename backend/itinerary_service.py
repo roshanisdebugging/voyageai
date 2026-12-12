@@ -204,6 +204,12 @@ H. ARRIVAL: In `transportSuggestions`, include how to reach the base area from t
 I. FORMAT: Keep exactly the JSON format below; "planSlot" is the only extra field, and only on the activities named in C, D and F."""
 
 
+def _dining_preference(prefs: Dict[str, Any]) -> str:
+    from restaurant_ranking import saved_diet, VEG, NON_VEG
+    diet = saved_diet(prefs.get("dietaryPreferences"))
+    return {VEG: "vegetarian", NON_VEG: "non-vegetarian"}.get(diet, "")
+
+
 def construct_ai_prompt(ai_input: Dict[str, Any]) -> str:
     dest = ai_input.get('destination', {})
     dest_name = dest.get('name', 'India')
@@ -212,6 +218,12 @@ def construct_ai_prompt(ai_input: Dict[str, Any]) -> str:
     total_days = ai_input.get('totalDays', 5)
     start_date = ai_input.get('startDate', '2026-10-15')
     prefs = ai_input.get('preferencesSnapshot', {})
+    diet = _dining_preference(prefs)
+    dining_rule = (
+        f"\n- Dining: Prioritize highly rated restaurants and cafes serving {diet} food "
+        f"near each day's stops. Recommend {diet} meals throughout the trip. Never invent ratings."
+        if diet else ""
+    )
     styles = prefs.get('travelStyles', ['BALANCED'])
     budget_info = ai_input.get('budget') or {}
     budget = budget_info.get('level', 'MODERATE')
@@ -282,7 +294,7 @@ TRIP PARAMETERS:
 - Duration: Exactly {total_days} days
 - Group: {group_text}
 - Travel Style: {style_text}
-- Budget: {budget_text}{purpose_block}
+- Budget: {budget_text}{dining_rule}{purpose_block}
 
 OPERATIONAL CONSTRAINTS:
 1. DATE ARITHMETIC: Days must strictly sequence from Day 1 ({start_date}) to Day {total_days} with no gaps.
@@ -592,6 +604,10 @@ def process_async_itinerary_generation(trip_id: str, db_session_factory):
         )
 
         print(f"\n[TRIP CREATION STEP 1/3] Generating AI itinerary for '{trip.title}' (Destination: {dest_name}, {trip.total_days} Days)", flush=True)
+
+        diet = _dining_preference(prefs)
+        if diet:
+            cache_key += f":diet_{diet}"
 
         prompt = construct_ai_prompt(ai_input)
         parsed_schema = None

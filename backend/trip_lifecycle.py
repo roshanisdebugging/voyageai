@@ -403,11 +403,17 @@ def create_trip_for_user(
         for idx in range(children)
     ]
 
+    diet = trip_data.get("dietaryPreferences")
+    if diet is None:
+        diet = prefs.dietaryPreferences
+    elif diet not in (["VEGETARIAN"], ["NON_VEGETARIAN"], ["MIXED"]):
+        raise TripValidationError("Choose Veg, Non-veg or Mixed for this trip.")
+
     pref_snapshot = {
         "snapshotVersion": 1,
         "travelStyles": trip_data.get("tripStyle") or prefs.travelStyles,
         "transportPreferences": prefs.transportPreferences,
-        "dietaryPreferences": prefs.dietaryPreferences,
+        "dietaryPreferences": diet,
         "foodInterests": prefs.foodInterests,
         "activityInterests": prefs.activityInterests,
         "budgetLevel": budget_level,

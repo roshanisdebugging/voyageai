@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useDiningKey } from '../../features/trip/useDiningKey';
 import { useTrip } from '../../features/trip/TripContext';
 import { useNavigation } from '../../context/NavigationContext';
 import {
@@ -9,7 +10,7 @@ import {
 } from 'lucide-react';
 import { MarkerClusterer, SuperClusterAlgorithm } from '@googlemaps/markerclusterer';
 import './mapView.css';
-import { getApiBaseUrl, DEFAULT_HEADERS } from '../../config/apiConfig';
+import { getApiBaseUrl, DEFAULT_HEADERS, fetchWithAuth } from '../../config/apiConfig';
 import { useAudioGuide } from '../../hooks/useAudioGuide';
 import { AddToItineraryModal } from '../itinerary/AddToItineraryModal';
 import { usePlaceItineraryAdd } from '../itinerary/usePlaceItineraryAdd';
@@ -41,7 +42,7 @@ import { tripCentre } from '../../features/trip/tripArea';
 import { MapPanel } from './desktop/MapPanel';
 import { PlaceDetail } from './desktop/PlaceDetail';
 import { MapStage } from './desktop/MapStage';
-import { areaOf, directionsUrl, emptyText, listCaption, movedAway, nearestFirst, outsideBanner, type MapScope } from './desktop/mapPanelModel';
+import { areaOf, directionsUrl, emptyText, listCaption, movedAway, mapDisplayOrder, outsideBanner, type MapScope } from './desktop/mapPanelModel';
 import '../../styles/desktop-map.css';
 
 // Shown when there is no location and no trip yet, so search still works.
@@ -70,6 +71,7 @@ export interface PlaceItem {
   distanceMeters?: number;
   address?: string;
   rating?: number;
+  checkMenu?: boolean;
   price_approx?: string;
   description?: string;
   /** mock / sample data: never routed */
@@ -100,6 +102,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
   const { currentTrip, currentItinerary } = useTrip();
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const hasTrip = useHasActiveTrip();
+  const dietKey = useDiningKey(currentTrip);
   const { mapFocusTarget, setMapFocusTarget, navigateToExplore } = useNavigation();
   const navigate = useNavigate();
   const { theme } = useTheme();
@@ -294,7 +297,8 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
   const fetchMapPlaces = useCallback(async (
     centerLat: number,
     centerLng: number,
-    radius: number = 5000
+    radius: number = 5000,
+    signal?: AbortSignal
   ) => {
     const seq = ++placesSeqRef.current;
     setIsLoadingPlaces(true);
@@ -302,9 +306,9 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
     try {
       const baseUrl = getApiBaseUrl();
       // Fetch all nearby POIs in one call so category filtering is completely client-side
-      const url = `${baseUrl}/api/places/nearby?lat=${centerLat}&lng=${centerLng}&radius=${radius}&limit=40`;
+      const url = `${baseUrl}/api/places/nearby?lat=${centerLat}&lng=${centerLng}&radius=${radius}&limit=40&trip_id=${encodeURIComponent(currentTrip?.id || "")}`;
 
-      const res = await fetch(url, { headers: DEFAULT_HEADERS });
+      const res = await fetchWithAuth(url, { signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       {
         const data = await res.json();
@@ -328,18 +332,20 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
               distanceMeters: p.distance_meters || p.distanceMeters || Math.round(calculateDistance(centerLat, centerLng, p.latitude, p.longitude)),
               // Only real values from the place search; nothing invented.
               address: p.address || '',
+              checkMenu: p.checkMenu === true,
               rating: typeof p.rating === 'number' ? p.rating : undefined,
               price_approx: p.price_approx || undefined,
               description: p.description || undefined,
               isMock: Boolean(p.is_mock || p._isMock),
             };
           });
-          setAllPlaces(fetchedPlaces);
+          if (!signal?.aborted) setAllPlaces(fetchedPlaces);
           return;
         }
       }
       setAllPlaces([]);
     } catch (err) {
+      if (signal?.aborted) return;
       console.warn('[MAP] Failed to fetch nearby POIs:', err);
       if (seq !== placesSeqRef.current) return;
       setAllPlaces([]);
@@ -350,13 +356,15 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
         setPlacesAnswered(true);
       }
     }
-  }, []);
+  }, [currentTrip?.id]);
 
   // Initial load: Only fetches when coordinates anchor changes
   useEffect(() => {
     if (searchLat === undefined || searchLng === undefined) return;
-    fetchMapPlaces(searchLat, searchLng, searchRadius);
-  }, [searchLat, searchLng, searchRadius, fetchMapPlaces]);
+    const controller = new AbortController();
+    fetchMapPlaces(searchLat, searchLng, searchRadius, controller.signal);
+    return () => controller.abort();
+  }, [searchLat, searchLng, searchRadius, fetchMapPlaces, dietKey]);
 
   // ── GOOGLE MAP: create (again on a theme switch, keeping the view) and clean up ──
   useEffect(() => {
@@ -665,11 +673,6 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
     return basePlaces.filter(p => (p.canonicalCategory || getCanonicalCategory(p.category, p.name)) === activeCategory);
   }, [basePlaces, activeCategory]);
 
-  // Nearest-first order for the scrollable card row
-  const sortedPlaces = useMemo(() => {
-    return [...filteredPlaces].sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity));
-  }, [filteredPlaces]);
-
   // Selects a place from a card tap, and flies the map to it
   const focusPlace = useCallback((place: PlaceItem) => {
     setSelectedPlace(place);
@@ -802,6 +805,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
           longitude: p.lng,
           address: p.address || '',
           rating: p.rating,
+          checkMenu: p.checkMenu,
           ...(here ? { distanceMeters: Math.round(calculateDistance(here[0], here[1], p.lat, p.lng)) } : {}),
         };
       });
@@ -1096,6 +1100,12 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
                     <p className="text-xs text-gray-500 dark:text-zinc-400 truncate">
                       {place.address}
                     </p>
+                    {place.canonicalCategory === 'food' && (
+                      <div className="flex flex-wrap gap-x-2 text-xs text-(--color-text-secondary)">
+                        {place.rating != null && <span>★ {place.rating}</span>}
+                        {place.checkMenu && <span>Diet unconfirmed · Check menu</span>}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
@@ -1265,7 +1275,10 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
   const searched = searchCentre ? { lat: searchCentre[0], lng: searchCentre[1], radius: searchRadius } : null;
   const offerAreaSearch = userMoved && view !== null && !isLoadingPlaces && !detailPlace && (!searched || movedAway(searched, view));
 
-  const listed = nearestFirst(filteredPlaces);
+  const listed = mapDisplayOrder(filteredPlaces);
+  const hasFood = listed.some(p => p.canonicalCategory === 'food');
+  const caption = voiceResults ? (hasFood ? 'These results' : 'These results · nearest first')
+    : hasFood && scope === 'near' ? 'Near you' : listCaption(scope, tripName);
   const addState = (place: PlaceItem) => addToTrip(place, addedPlaceDays.get(place.id));
   const outside = listed.filter((p) => addState(p).hint !== null).length;
 
@@ -1297,7 +1310,7 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
         onCategory={(key) => setActiveCategory(key as CanonicalCategoryKey)}
         voiceTitle={voiceResults?.title ?? null}
         onClearVoice={() => { setVoiceResults(null); setSelectedPlace(null); }}
-        caption={voiceResults ? 'These results · nearest first' : listCaption(scope, tripName)}
+        caption={caption}
         places={listed}
         total={basePlaces.length}
         loading={!voiceResults && searchCentre !== null && basePlaces.length === 0 && (isLoadingPlaces || !placesAnswered)}
@@ -1616,12 +1629,12 @@ export const MapView: React.FC<{ tools?: React.ReactNode }> = ({ tools }) => {
             )}
           </div>
         </div>
-      ) : sortedPlaces.length > 0 ? (
+      ) : filteredPlaces.length > 0 ? (
         <div
           ref={cardScrollRef}
           className="map-places-overlay absolute inset-x-0 z-[500] flex gap-3 px-3 pb-1 snap-x snap-mandatory pointer-events-auto animate-slideUp"
         >
-          {sortedPlaces.map((place) => {
+          {listed.map((place) => {
             const isSelected = selectedPlace?.id === place.id;
             return (
               <div

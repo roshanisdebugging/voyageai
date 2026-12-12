@@ -70,6 +70,8 @@ const Row: React.FC<{ place: PlaceItem; selected: boolean } & Pick<MapPanelProps
           <span className="d-mp-name">{place.name}</span>
           <span className="d-mp-meta">
             <span className="truncate">{typeLabel(place.category)}</span>
+            {kind === 'food' && place.rating != null && <span>★ {place.rating}</span>}
+            {kind === 'food' && place.checkMenu && <span>Check menu</span>}
           </span>
           {day !== undefined && <span className="d-mp-added"><Check className="size-3 stroke-[3]" aria-hidden="true" /> Added to Day {day}</span>}
         </span>
@@ -102,7 +104,7 @@ const Message: React.FC<{ icon: React.ReactNode; title: string; text?: string; d
   </div>
 );
 
-/** The desktop map's left column: search, filters and the places, nearest first; or the one place that is open. */
+/** The desktop map's left column: search, filters and the ranked places; or the one place that is open. */
 export const MapPanel: React.FC<MapPanelProps> = (props) => {
   const { search, places, destination, scope, banner } = props;
   const typing = !props.detail && (search.suggestions.length > 0 || Boolean(search.message));
