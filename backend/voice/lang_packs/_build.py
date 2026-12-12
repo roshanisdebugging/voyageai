@@ -51,7 +51,8 @@ GROUPS = {"err.": "booking_flow:ERRORS", "ask.": "booking_flow:PROMPTS", "sp.": 
           "pb.": "voice.draft:PROBLEMS", "pw.": "voice.draft:PURPOSE_WORDS", "q.": "voice.draft:QUESTIONS",
           "pg.": "voice.pages:CONFIRM", "cat.": "voice.tools.actions:CATEGORY_WORD", "t.": "voice.tools.actions:T",
           "mode.": "voice.tools.lookups:MODE_WORDS", "wj.": "voice.tools.lookups:WEATHER_JUDGEMENT",
-          "sm.": "voice.tools.smart:TEXT"}
+          "sm.": "voice.tools.smart:TEXT",
+          "sd.": "voice.tools.save_day:TEXT"}
 
 
 def lines(block: str) -> Dict[str, str]:
@@ -243,6 +244,22 @@ def build(code: str, text: str, words: str, numbers: Dict[str, int], months: str
         "voice.confirm_words:_NEGATIVE": get("no", "change", "wait"),
         "voice.confirm_words:_POSITIVE": get("yes", "do"),
         "voice.confirm_words:_POSITIVE_PHRASES": phrases("positive_phrases+"),
+        "voice.nearby_choice:_GO_OUT": get("go_out"),
+        "voice.nearby_choice:_GO_OUT_WEAK": get("go_out_weak"),
+        "voice.nearby_choice:_WISH": get("wish"),
+        "voice.nearby_choice:_FILLER": get("go_filler"),
+        "voice.nearby_choice:_NOT_A_STATEMENT": get("go_question"),
+        "voice.nearby_choice:_TRIP": get("nb_trip"),
+        "voice.nearby_choice:_NEARBY": get("nb_near"),
+        "voice.nearby_choice:_NEGATION": get("nb_no"),
+        "voice.nearby_choice:_ANSWER_FILLER": get("nb_filler", "go_filler", "go_out", "wish"),
+        "voice.nearby_choice:_UNCLEAR": get("yes", "dont_know", "nb_no"),
+        "voice.nearby_choice:_HALF": get("half"),
+        "voice.nearby_choice:_FULL": get("full"),
+        "voice.nearby_choice:_DAY_WORD": get("day"),
+        "voice.nearby_choice:_DAY_FILLER": get("day", "day_filler"),
+        "voice.nearby_choice:_CITY_FILLER": get("city_filler", "go_filler"),
+        "voice.nearby_choice:_OTHER_INTENT": get("go_question", "nb_trip", "nb_near", "go_out", "wish", "nb_no", "yes", "cancel", "cancel_first", "other_intent"),
         "voice.draft:NOT_A_CITY_WORDS": get("skip_filler", "no", "dont_know"),
         "voice.tools.lookups:DAY_WORDS": day_map,
         "trip_purpose:_LABELS_BN": groups("labels+"), "trip_purpose:_SKIP_PHRASES_BN": raw("purpose_skip+"),

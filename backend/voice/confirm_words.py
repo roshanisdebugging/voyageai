@@ -25,7 +25,7 @@ POSITIVE = (
     "हां", "हाँ", "हा", "हांजी", "जी", "यस", "ओके", "ठीक", "सही", "बिल्कुल", "करो", "बनाओ", "चलो", "शुरू", "कन्फर्म", "पक्का",
 )
 POSITIVE_PHRASES = (
-    "kar do", "kar dijiye", "kar dijie", "bana do", "bana dijiye", "bana dijie", "go ahead",
+    "kar do", "kar dijiye", "kar dijie", "bana do", "bana dijiye", "bana dijie", "go ahead", "done kardo",
     "कर दो", "कर दीजिए", "कर दीजिये", "बना दो", "बना दीजिए", "बना दीजिये",
 )
 NEGATIVE = (

@@ -31,7 +31,7 @@ LANGS = {"hi", "en", "bn"}
 MODULES = ["voice.agent", "voice.draft", "voice.booking_voice", "voice.pages", "voice.pipeline", "voice.tools.lookups",
            "voice.tools.actions", "voice.tools.smart", "voice.languages", "voice.lang", "voice.confirm_words",
            "voice.bn_words", "voice.text_utils", "booking_flow", "booking_mail", "tour_guide_service", "guide_places",
-           "trip_purpose"]
+           "trip_purpose", "voice.nearby_choice", "voice.tools.save_day"]
 SKIP = {"LANGUAGES", "_ALL_LANGUAGES"}      # the language table itself
 # Collections with Bangla in them that a pack does NOT fill, and why (everything else with Bangla in it is required).
 IGNORE_WORDS = {
@@ -42,6 +42,8 @@ IGNORE_WORDS = {
     "voice.confirm_words:POSITIVE_PHRASES_BN": "merged into _POSITIVE_PHRASES at import (the pack fills that)",
     "voice.confirm_words:NEGATIVE_BN": "merged into _NEGATIVE at import (the pack fills _NEGATIVE)",
     "voice.confirm_words:FILLER_BN": "merged into _FILLER at import (the pack fills _FILLER)",
+    **{f"voice.tools.save_day:{n}": "reads a bare time / place answer in hi / en / bn; any other answer goes to the model"
+       for n in ("_TIME_MARKERS", "_PM_WORDS", "_AM_WORDS", "_ANSWER_FILLER", "_NOT_A_PLACE")},
     "voice.booking_voice:BN_AIRLINES": "merged into _AIRLINE_PHRASES / _SAID_PHRASES at import (the pack fills those)",
 }
 failed = 0
