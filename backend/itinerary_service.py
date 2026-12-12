@@ -265,6 +265,8 @@ def construct_ai_prompt(ai_input: Dict[str, Any]) -> str:
             "closed place.\nPLACES (ref | name | kind | Google rating | hours on each trip day, D1 = Day 1):\n"
             + place_pool)
     purpose_block = _purpose_block(ai_input, dest_name, dest_lat, dest_lng)
+    half_day_line = ("\n- Day part: a half-day outing, 2 to 3 activities, afternoon and evening only."
+                     if ai_input.get("dayPart") == "HALF" and not purpose_block else "")
     # The style comes from the account's saved preferences when the trip has none (trip_lifecycle); for business /
     # event / other it must not push luxury, nightlife or tourism, so it is not shown. Leisure / none: as before.
     style_text = "not applicable, follow the purpose rules" if purpose_block else ', '.join(styles)
@@ -282,7 +284,7 @@ TRIP PARAMETERS:
 - Duration: Exactly {total_days} days
 - Group: {group_text}
 - Travel Style: {style_text}
-- Budget: {budget_text}{purpose_block}
+- Budget: {budget_text}{purpose_block}{half_day_line}
 
 OPERATIONAL CONSTRAINTS:
 1. DATE ARITHMETIC: Days must strictly sequence from Day 1 ({start_date}) to Day {total_days} with no gaps.
@@ -552,13 +554,15 @@ def process_async_itinerary_generation(trip_id: str, db_session_factory):
             "adultsCount": sum(1 for t in travelers if t.get("type") != "CHILD"),
             "childrenCount": sum(1 for t in travelers if t.get("type") == "CHILD"),
             "budget": trip.budget,
-            "preferencesSnapshot": {k: v for k, v in (trip.preferences_snapshot or {}).items() if k != "planCard"},
+            "preferencesSnapshot": {k: v for k, v in (trip.preferences_snapshot or {}).items() if k not in ("planCard", "dayPart")},
             # business / event / other only (trip_purpose.FOCUSED_PURPOSES); otherwise None and planned as before
             "purpose": ({"type": trip.purpose_type, "text": trip.purpose_text, "baseArea": trip.base_area}
                         if is_focused(trip.purpose_type) else None),
             "travelReserve": travel_reserve if target_amount else 0,
             "stayReserve": sum(reserve_parts.values()) if target_amount else 0,
         }
+        if (trip.preferences_snapshot or {}).get("dayPart") == "HALF" and trip.total_days == 1:
+            ai_input["dayPart"] = "HALF"     # only a half-day outing has the key: every other prompt is unchanged
 
         dest_dict = trip.destination if isinstance(trip.destination, dict) else {}
         dest_name = dest_dict.get('name') or str(trip.destination or 'India')
@@ -588,7 +592,8 @@ def process_async_itinerary_generation(trip_id: str, db_session_factory):
             purpose_text=trip.purpose_text,
             group_key=budget_cache_part(target_amount, int(trip.total_days or 1), adults_n, children_n)
             # with opening hours, the plan depends on the weekdays: the start weekday is part of the key
-            + (f":wd{open_places.weekday_of(trip.start_date)}" if pool else ""),
+            + (f":wd{open_places.weekday_of(trip.start_date)}" if pool else "")
+            + (":halfday" if ai_input.get("dayPart") == "HALF" else ""),    # a half-day plan never reuses a full-day one
         )
 
         print(f"\n[TRIP CREATION STEP 1/3] Generating AI itinerary for '{trip.title}' (Destination: {dest_name}, {trip.total_days} Days)", flush=True)

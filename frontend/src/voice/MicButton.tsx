@@ -239,7 +239,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
         // Step 4: a reply with a pending confirmation shows the Confirm card; any other reply closes it.
         const pc = msg.pending_confirmation;
         setConfirmCard(pc && typeof pc.id === 'string' && typeof pc.summary === 'string'
-          ? { id: pc.id, summary: pc.summary.slice(0, 400), title: typeof pc.title === 'string' ? pc.title.slice(0, 60) : undefined }
+          ? { id: pc.id, summary: pc.summary.slice(0, 1500), title: typeof pc.title === 'string' ? pc.title.slice(0, 60) : undefined }
           : null);
         setConfirmBusy(false);
         // the user already moved on (e.g. started recording); a live session has no such step: always handled

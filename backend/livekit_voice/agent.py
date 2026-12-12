@@ -55,6 +55,9 @@ PREFIX_PADDING_S = 0.5      # silero prefix_padding_duration: audio kept from be
 MAX_SPEECH_S = 29.0         # ours: a longer utterance is closed and a new one starts
                             # (29 + 0.5 s padding stays under Sarvam's 30 s REST limit)
 MIN_UTTERANCE_S = 0.5       # ours: filter after "speech ended"; shorter = "dropped (too short)"
+# While the brain says a yes / no question is open (VOICE_SAVE_MY_DAY), a short "haan" is sent too; the backend
+# takes it only if it is an answer.
+MIN_ANSWER_S = 0.25
 # min_speech_duration stays at the plugin default (0.05 s) so "speech started" isn't delayed.
 # The plugin's own buffer must hold more than one of our pieces; we never use its copy.
 MAX_BUFFERED_SPEECH_S = MAX_SPEECH_S + 5
@@ -392,7 +395,8 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
                   on_utterance: Optional[OnUtterance] = None,
                   ignore: Optional[Callable[[], bool]] = None,
                   activity: Optional[Callable[[], None]] = None,
-                  barge: Optional["BargeIn"] = None) -> None:
+                  barge: Optional["BargeIn"] = None,
+                  gate: Optional["BrainTurns"] = None) -> None:
     """Push mic frames through one VAD stream and act on its events.
     ignore(): True while the agent is speaking (Speaker.guarded); speech that starts then is ignored entirely.
     activity(): called when the user's (not ignored) speech starts and ends (the idle timer).
@@ -483,10 +487,13 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
                         buf = []
                         continue
                 # Filter on the whole spoken stretch, so the tail of a split utterance is kept.
-                if ev.speech_duration < MIN_UTTERANCE_S:
+                short = ev.speech_duration < MIN_UTTERANCE_S
+                if ev.speech_duration < (gate.min_utterance() if gate else MIN_UTTERANCE_S):
                     stats.dropped += 1
                     logger.info("t=%.2fs dropped (too short, %.2f s)", ev.timestamp, ev.speech_duration)
                 else:
+                    if short and gate:
+                        gate.mark_short()       # read by reserve() inside on_utterance
                     await close_piece(ev.speech_duration - offset, ev.timestamp)
                 buf = []
 
@@ -609,6 +616,7 @@ class Slot:
     inbound: Optional[Carry]        # a held split piece to put in front of our text
     outbound: Optional[Carry]       # we are a split piece: hold our text for the continuation
     context: Optional[Dict] = None  # the page context when speech ended (screen, trip hint, location, ...)
+    short: bool = False             # under MIN_UTTERANCE_S, kept only because a yes / no question was open
 
 
 def backend_down_code(code: str) -> bool:
@@ -806,6 +814,15 @@ class BrainTurns:
         self._tail: Optional[asyncio.Future] = None
         self._carry: Optional[Carry] = None
         self._ack_timers: set = set()   # pending _ack_later tasks (stop_acks() cancels them)
+        self.expects_yes_no = False     # from the brain's last reply
+        self.session_language: Optional[str] = None   # the brain's language lock, for short utterances' acks
+        self._short_next = False
+
+    def min_utterance(self) -> float:
+        return MIN_ANSWER_S if self.expects_yes_no else MIN_UTTERANCE_S
+
+    def mark_short(self) -> None:
+        self._short_next = True
 
     def stop_acks(self) -> int:
         """Barge-in: no ack for the turns already waiting on the brain (their replies still come). Returns how many
@@ -835,7 +852,8 @@ class BrainTurns:
             outbound = Carry(ready=asyncio.get_running_loop().create_future(), ended=ended, context=context)
             self._carry = outbound
             self._spawn(self._watch(outbound))
-        return Slot(prev, done, inbound, outbound, context)
+        short, self._short_next = self._short_next, False
+        return Slot(prev, done, inbound, outbound, context, short)
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -855,7 +873,8 @@ class BrainTurns:
                 if slot.prev:
                     await slot.prev
                 return
-            await self._turn(slot.prev, text, ids, language, audio_ms, ended, slot.context, own=slot.done)
+            await self._turn(slot.prev, text, ids, language, audio_ms, ended, slot.context, own=slot.done,
+                             short=slot.short and not slot.inbound)
         finally:
             if slot.outbound and not slot.outbound.ready.done():
                 slot.outbound.ready.set_result(("", ids, audio_ms))
@@ -904,7 +923,7 @@ class BrainTurns:
 
     async def _turn(self, prev: Optional[asyncio.Future], text: str, ids: List[str], language: Optional[str],
                     audio_ms: int, ended: float, context: Optional[Dict] = None,
-                    own: Optional[asyncio.Future] = None) -> None:
+                    own: Optional[asyncio.Future] = None, short: bool = False) -> None:
         rid = ids[-1]  # the row of the last piece on the page
         log = self.turnlog
         if log:
@@ -929,9 +948,14 @@ class BrainTurns:
             payload.update({"trip_id": context.get("trip_id"), "screen": context.get("screen"),
                             "location": context.get("location"), "screen_place": context.get("screen_place"),
                             "voice_language": context.get("voice_language")})
+        if short:
+            payload["short_answer"] = True
         started = time.perf_counter()
-        ack_timer = (asyncio.create_task(self._ack_later(rid, self._ack_language(language, context), ended, own))
-                     if self.ack and self.ack_after_s > 0 else None)
+        ack_language = self._ack_language(
+            self.session_language if self.session_language and (len(text.split()) <= 3 or audio_ms < 1500) else language,
+            context)
+        ack_timer = (asyncio.create_task(self._ack_later(rid, ack_language, ended, own))
+                     if self.ack and self.ack_after_s > 0 and not short else None)
         if ack_timer:
             self._ack_timers.add(ack_timer)
             ack_timer.add_done_callback(self._ack_timers.discard)
@@ -957,6 +981,14 @@ class BrainTurns:
         brain_s = time.perf_counter() - started
         if ack_timer:
             ack_timer.cancel()   # answered in time: no ack (an ack already queued plays; the reply follows it)
+        if body.get("ignored"):  # a short sound that was no answer: as if it had been dropped
+            self.stats.brain_skipped += 1
+            if log:
+                log.done(rid, outcome="skipped", reason="short_not_answer")
+            await self._send({"type": "turn_skipped", "id": rid}, rid)
+            return
+        self.expects_yes_no = bool(body.get("expects_yes_no"))
+        self.session_language = body.get("session_language")
         message = {"type": "reply_meta", "id": rid, **({"ids": ids} if len(ids) > 1 else {}), **body["reply"]}
         if log:
             log.add(rid, brain_ms=int(brain_s * 1000), backend_ms=body.get("brain_ms"), pre_ms=body.get("pre_ms"),
@@ -2236,10 +2268,11 @@ async def entrypoint(ctx: JobContext):
         started.add(track.sid)
         logger.info("listening to a mic track (debug wav %s)", "on" if DEBUG_WAV else "off")
         if barge is not None:   # BARGE_IN=1: speech while speaking is decided by the barge-in rules
-            spawn(run_vad(mic_frames(track), vad, stats, saver, on_utterance, activity=limits.touch, barge=barge))
+            spawn(run_vad(mic_frames(track), vad, stats, saver, on_utterance, activity=limits.touch, barge=barge,
+                          gate=turns))
         else:                   # default: the speak guard, unchanged
             spawn(run_vad(mic_frames(track), vad, stats, saver, on_utterance, ignore=speaker.guarded,
-                          activity=limits.touch))
+                          activity=limits.touch, gate=turns))
 
     # A LiveKit reconnect must not end the session: only a deliberate leave ends it at once (LeaveGrace).
     grace = LeaveGrace(lambda: len(ctx.room.remote_participants), lambda why: ctx.shutdown(reason=why))

@@ -6,7 +6,7 @@
  */
 import type { TravelStyle } from '../../auth/types';
 import { isPurposeType, purposePayload, type PurposeType } from './tripPurpose';
-import type { CreateTripPayload, DestinationReference, TripDraft } from './types';
+import type { CreateTripPayload, DayPart, DestinationReference, TripDraft } from './types';
 
 export interface WizardState {
   destination: DestinationReference | null;
@@ -18,6 +18,7 @@ export interface WizardState {
   styles: TravelStyle[];
   budgetAmount: number;
   planCardId: string | undefined;
+  dayPart: DayPart | undefined;
   purposeType: PurposeType | null;
   purposeText: string;
   baseArea: DestinationReference | null;
@@ -45,6 +46,7 @@ export function applyDraftToState(state: WizardState, d: TripDraft, todayStr: st
   if (d.tripStyle) next.styles = d.tripStyle;
   if (d.customBudgetAmount) next.budgetAmount = d.customBudgetAmount;
   next.planCardId = d.planCardId;
+  next.dayPart = d.dayPart === 'HALF' || d.dayPart === 'FULL' ? d.dayPart : undefined;
   if (d.purposeType !== undefined) next.purposeType = isPurposeType(d.purposeType) ? d.purposeType : null;
   if (d.purposeText !== undefined) next.purposeText = d.purposeText || '';
   if (d.baseArea !== undefined) next.baseArea = d.baseArea || null;
@@ -63,6 +65,7 @@ export function buildCreateTripPayload(s: WizardState & { destination: Destinati
     tripStyle: s.styles,
     budgetAmount: s.budgetAmount,
     ...(s.planCardId ? { planCardId: s.planCardId } : {}),
+    ...(s.dayPart === 'HALF' ? { dayPart: 'HALF' as const } : {}),
     ...(s.purposeType ? purposePayload(s.purposeType, s.purposeText, s.baseArea) : {}),
   };
 }

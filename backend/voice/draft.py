@@ -99,9 +99,28 @@ class TripDraftState:
     area_pending: bool = False
     area_failed: int = 0
     area_skipped: bool = False
+    # A nearby one-day outing (voice/nearby_choice.py): the destination is the user's own city, the date is code-set,
+    # and the only extra question is the day part. False for every other trip.
+    nearby: bool = False
+    day_part: Optional[str] = None                 # "HALF" | "FULL", only for a nearby outing
 
     def missing_fields(self) -> List[str]:
-        return [f for f in REQUIRED if getattr(self, f) is None and not (f == "end_date" and self.days)]
+        miss = [f for f in REQUIRED if getattr(self, f) is None and not (f == "end_date" and self.days)]
+        return miss + ["day_part"] if self.wants_day_part() else miss
+
+    def leave_nearby(self) -> None:
+        """The destination of a nearby outing changed: it is an ordinary trip now. The code-set date goes, and the
+        questions the outing switched off (dates, starting city, purpose, area) are asked as for any trip."""
+        self.nearby, self.day_part = False, None
+        self.start_date = self.end_date = self.days = None
+        self.dates_confirmed = False
+        self.origin_skipped = self.origin_suggest_tried = False
+        self.purpose_skipped = self.area_skipped = False
+
+    def wants_day_part(self) -> bool:
+        """Full or half day? Only for a nearby outing that is still one day (a longer one has no day part)."""
+        one_day = not (self.start_date and self.end_date) or self.start_date == self.end_date
+        return self.nearby and self.day_part is None and one_day
 
     def wants_origin(self) -> bool:
         """Ask for the starting city? Only once, and never after a skip."""
@@ -478,6 +497,8 @@ def apply_update(draft: TripDraftState, args: Dict[str, Any], lang: str, today: 
     if args.get("destination"):
         ref, err = place(args["destination"])
         if ref:
+            if draft.nearby and not same_place(draft.destination, ref):
+                draft.leave_nearby()      # before the dates below, so dates said in the same sentence are kept
             draft.destination = ref
             out.changed.append("destination")
         elif err:
@@ -630,6 +651,7 @@ QUESTIONS = {
     "purpose": {"hi": "Kis kaam se ja rahe hain? Ghoomna, kaam ya business, event ya hackathon, teerth, ya kuch aur?",
                 "en": "What's the trip for? A holiday, work or business, an event like a hackathon, a pilgrimage, "
                       "or something else?", "bn": "কী কাজে যাচ্ছেন? বেড়াতে, অফিসের কাজে বা বিজনেসে, হ্যাকাথনের মতো কোনো ইভেন্টে, তীর্থে, নাকি অন্য কিছু?"},
+    "day_part": {"hi": "Poora din ya aadha din?", "en": "Full day or half day?", "bn": "পুরো দিন নাকি অর্ধেক দিন?"},
     "base_area": {"hi": "Kis area mein zyada rehna ya kaam hai? Jaise Electronic City.",
                   "en": "Which area will you mostly be in? For example Electronic City.", "bn": "কোন এলাকায় বেশি থাকবেন বা কাজ করবেন? যেমন Electronic City।"},
 }
@@ -772,6 +794,7 @@ def prefill(draft: TripDraftState) -> Dict[str, Any]:
         "childrenCount": draft.children,
         "customBudgetAmount": draft.budget_inr,
         **({"planCardId": draft.plan_card_id} if draft.plan_card_id else {}),
+        **({"dayPart": draft.day_part} if draft.nearby and draft.day_part else {}),
         **_purpose_prefill(draft),
     }
 

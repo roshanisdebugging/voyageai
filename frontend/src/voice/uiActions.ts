@@ -130,6 +130,7 @@ export function sanitizePrefill(raw: unknown): TripDraft | null {
     childrenCount: isInt(p.childrenCount, 0, 19) ? (p.childrenCount as number) : undefined,
     customBudgetAmount: isInt(p.customBudgetAmount, 1000, 100_000_000) ? (p.customBudgetAmount as number) : undefined,
     planCardId: typeof p.planCardId === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(p.planCardId) ? p.planCardId : undefined,
+    dayPart: p.dayPart === 'HALF' || p.dayPart === 'FULL' ? p.dayPart : undefined,
     ...prefillPurpose(p),
   };
 }

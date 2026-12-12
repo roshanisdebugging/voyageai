@@ -65,5 +65,18 @@ check('a draft without purpose keys keeps the values already on the page', kept.
 const noPurpose = W.buildCreateTripPayload({ ...initial(), destination: BLR });
 check('no purpose chosen -> no purpose keys in the payload (as before)', !('purposeType' in noPurpose) && !('baseArea' in noPurpose));
 
+// A voice "nearby outing" (one day): dayPart rides the prefill -> wizard -> payload. Only HALF is sent.
+const NEARBY = { destination: BLR, origin: null, startDate: TODAY, endDate: TODAY, adultsCount: 2, childrenCount: 0, customBudgetAmount: 3000 };
+check('sanitizePrefill keeps dayPart HALF / FULL', U.sanitizePrefill({ ...NEARBY, dayPart: 'HALF' }).dayPart === 'HALF'
+  && U.sanitizePrefill({ ...NEARBY, dayPart: 'FULL' }).dayPart === 'FULL');
+check('sanitizePrefill drops an unknown dayPart', U.sanitizePrefill({ ...NEARBY, dayPart: 'NIGHT' }).dayPart === undefined);
+const halfState = W.applyDraftToState(initial(), U.sanitizePrefill({ ...NEARBY, dayPart: 'HALF' }), TODAY);
+check('wizard state after a HALF prefill', halfState.dayPart === 'HALF');
+check('HALF is sent in the createTrip payload', W.buildCreateTripPayload(halfState).dayPart === 'HALF');
+const fullState = W.applyDraftToState(initial(), U.sanitizePrefill({ ...NEARBY, dayPart: 'FULL' }), TODAY);
+check('FULL is not sent (the server default): payload has no dayPart key', !('dayPart' in W.buildCreateTripPayload(fullState)));
+check('a prefill without dayPart: no dayPart key in the payload (every other trip as before)',
+  !('dayPart' in W.buildCreateTripPayload(W.applyDraftToState(initial(), U.sanitizePrefill(NEARBY), TODAY))));
+
 console.log(`\n${total - failed}/${total} passed`);
 process.exit(failed ? 1 : 0);

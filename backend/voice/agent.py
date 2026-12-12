@@ -21,6 +21,7 @@ import os
 import re
 import time
 import traceback
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -473,6 +474,12 @@ TOOLS = [NAVIGATE_TOOL, ANSWER_TOOL, SEARCH_TOOL, NEARBY_TOOL, WEATHER_TOOL, TRA
 TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
 
 
+def offered_tools() -> List[Dict[str, Any]]:
+    """TOOLS, plus replan_today when VOICE_SAVE_MY_DAY is on."""
+    from voice.tools import save_day
+    return TOOLS + [save_day.TOOL] if save_day.enabled() else TOOLS
+
+
 @dataclass
 class TripInfo:
     title: str
@@ -530,6 +537,8 @@ def build_system_prompt(screen: Optional[str], trip: Optional[TripInfo], today: 
         today = f"{now.strftime('%A %d %B %Y')} ({now.date().isoformat()})"
     prompt = SYSTEM_PROMPT.format(screen=(screen or "unknown")[:120], trip_line=trip_line, today=today,
                                   draft_line=draft_line, trip_context=trip_context)
+    from voice.tools import save_day
+    prompt = save_day.add_prompt_lines(prompt)     # VOICE_SAVE_MY_DAY on only; off = unchanged
     return prompt.replace(REPLY_LANGUAGE_LINE, reply_rule, 1) if reply_rule else prompt
 
 
@@ -839,8 +848,11 @@ def clear_memory(redis_conn, user_id: str, conversation_id: Optional[str] = None
             redis_conn.delete(f"voice:draft:{user_id}:{conversation_id}")    # step 4: the trip draft
             redis_conn.delete(f"voice:confirm:{user_id}:{conversation_id}")  # step 4: the pending confirmation
             redis_conn.delete(f"voice:lastplace:{user_id}:{conversation_id}")  # step 5: the last place found
+            redis_conn.delete(f"voice:nearby:{user_id}:{conversation_id}")   # the "trip or nearby?" state
+            redis_conn.delete(f"voice:saveday:{user_id}:{conversation_id}")  # Save My Day: the question waiting
+            redis_conn.delete(f"voice:lang:{user_id}:{conversation_id}")     # LiveKit: the conversation's language
         else:
-            for prefix in ("voice:mem", "voice:pending", "voice:draft", "voice:confirm", "voice:lastplace"):
+            for prefix in ("voice:mem", "voice:pending", "voice:draft", "voice:confirm", "voice:lastplace", "voice:nearby", "voice:saveday", "voice:lang"):
                 for key in redis_conn.scan_iter(f"{prefix}:{user_id}:*"):
                     redis_conn.delete(key)
     except Exception as err:
@@ -1276,6 +1288,95 @@ def answer_plan_offer(redis_conn, user_id: str, conversation_id: str, d, said: O
     return draft_next(redis_conn, user_id, conversation_id, d, lang, PLAN_ACCEPTED[lang], origin_location)
 
 
+# ---------------- "I want to go out" with no destination: a trip or a nearby outing? (voice/nearby_choice.py)
+
+def _nearby_question(lang: str) -> str:
+    return lt("agent.nearby_choice.1", lang, {"hi": "Trip pe jaana hai ya aaspaas ghoomna hai?",
+                                              "en": "Do you want to go on a trip, or just go out nearby?",
+                                              "bn": "ট্রিপে যেতে চান, নাকি কাছাকাছি ঘুরতে চান?"})
+
+
+def _nearby_city_question(lang: str) -> str:
+    return lt("agent.nearby_city.1", lang, {"hi": "Aap kis shehar mein ho?", "en": "Which city are you in?",
+                                            "bn": "আপনি কোন শহরে আছেন?"})
+
+
+def _nearby_draft(redis_conn, user_id: str, conversation_id: str, lang: str, city: Dict[str, Any],
+                  day_part: Optional[str] = None) -> AgentResult:
+    """The nearby outing as a normal trip draft: destination = the user's city, one day (today, tomorrow after 16:00),
+    no starting city (a local trip: no intercity transport, no travel money), no purpose and no base area question.
+    draft_next then asks what is still missing (adults, children, budget, day part)."""
+    from voice import draft as D, nearby_choice as NC
+    d = D.TripDraftState()
+    d.destination = city
+    d.start_date = d.end_date = NC.outing_date().isoformat()
+    d.nearby = True
+    d.day_part = day_part             # said with the answer ("aaspaas, aadha din"): not asked again
+    d.dates_confirmed = True          # the date is set by code, not heard: nothing to read back (the review page shows it)
+    d.origin_skipped = d.origin_suggest_tried = True    # never ask for, or offer, a starting city
+    d.purpose_skipped = d.area_skipped = True           # never ask why or where: it is a day out in the user's own city
+    D.save(redis_conn, user_id, conversation_id, d)
+    print(f"[TRIP DRAFT] event=nearby_outing source=voice draft={conversation_id}", flush=True)   # never the city
+    return draft_next(redis_conn, user_id, conversation_id, d, lang, f"{city.get('name', '')}.", None)
+
+
+def _nearby_turn(redis_conn, user_id: str, conversation_id: str, transcript: str, lang: str, *, trip, draft_state,
+                 pending_conf, pending, origin_location) -> Optional[AgentResult]:
+    """Runs before the model. None = not this feature's turn: the normal path goes on (and any state is cleared, so it
+    never swallows a message). VOICE_NEARBY_CHOICE off = always None, nothing read or written."""
+    from voice import draft as D, nearby_choice as NC
+    if not NC.enabled():
+        return None
+    state = NC.load(redis_conn, user_id, conversation_id)
+    if state is None:
+        if (draft_state is not None or pending_conf is not None or pending or trip is not None
+                or not NC.is_go_out_statement(transcript)):
+            return None
+        NC.save(redis_conn, user_id, conversation_id, {"stage": NC.AWAITING_CHOICE, "asks": 1, "lang": lang})
+        return AgentResult(_nearby_question(lang), action="nearby_choice", step="ask")
+    lang = state.get("lang") or lang       # one word ("aaspaas") has no language of its own: stay in the question's
+    NC.clear(redis_conn, user_id, conversation_id)       # every path below uses the state up (re-saved only to ask again)
+    if draft_state is not None or pending_conf is not None or trip is not None:
+        return None                                       # something else is open now
+    if state["stage"] == NC.AWAITING_CITY:
+        name = NC.city_from_answer(transcript)
+        hit = NC.find_place(name) if name and not D.is_not_a_city(name) else None
+        if not hit or (hit.get("types") and hit.get("kind") != "area"):   # a shop or a monument is not "my city"
+            return None                                   # asked once; the normal path takes the message
+        return _nearby_draft(redis_conn, user_id, conversation_id, lang, D.place_ref(hit, name), state.get("dayPart"))
+    kind = NC.classify_answer(transcript)
+    if kind == "trip":
+        return update_draft(redis_conn, user_id, conversation_id, {}, lang, origin_location)   # the normal draft flow
+    if kind == "nearby":
+        from voice import origin_suggest
+        part = NC.day_part_from(transcript)
+        city = origin_suggest.current_city(origin_location) if origin_location is not None else None
+        if city is None:
+            NC.save(redis_conn, user_id, conversation_id, {"stage": NC.AWAITING_CITY, "lang": lang, "dayPart": part})
+            return AgentResult(_nearby_city_question(lang), action="nearby_choice", step="ask_city")
+        return _nearby_draft(redis_conn, user_id, conversation_id, lang, city, part)
+    if kind == "unclear" and state.get("asks", 1) < NC.MAX_CHOICE_ASKS:
+        NC.save(redis_conn, user_id, conversation_id,
+                {"stage": NC.AWAITING_CHOICE, "asks": state.get("asks", 1) + 1, "lang": lang})
+        return AgentResult(_nearby_question(lang), action="nearby_choice", step="ask")
+    return None                                           # a second unclear answer, or a different message
+
+
+def answer_day_part(redis_conn, user_id: str, conversation_id: str, d, transcript: str, lang: str) -> Optional[AgentResult]:
+    """The answer to "Poora din ya aadha din?" (a nearby outing's draft only). Set by CODE from the words. A bare answer
+    goes straight to the next question; more in the same sentence ("do log, poora din") is left to the model, and
+    update_draft keeps the day part saved here."""
+    from voice import draft as D, nearby_choice as NC
+    part = NC.day_part_answer(transcript)
+    if part is None:
+        return None
+    d.day_part = part
+    D.save(redis_conn, user_id, conversation_id, d)
+    if not NC.only_day_part_words(transcript):
+        return None
+    return draft_next(redis_conn, user_id, conversation_id, d, lang)
+
+
 # A pending item was found and used ("smart_failed": it ran and the service failed; nothing changed).
 CONFIRMED_ACTIONS = {"trip_confirm", "expense_added", "regen_queued", "smart_applied", "smart_failed"}
 NOTHING_CHANGED = {"hi": "Theek hai, kuch nahi badla.", "en": "Okay, nothing changed.", "bn": "ঠিক আছে, কিছু বদলানো হয়নি।"}
@@ -1299,7 +1400,9 @@ def confirm_pending(redis_conn, user_id: str, conversation_id: str, lang: str, p
     pc = P.take(redis_conn, user_id, conversation_id, pending_id)
     if not pc:
         return AgentResult(NOTHING_TO_CONFIRM[lang], action="confirm_none", error_code="no_pending")
-    from voice.tools import smart
+    from voice.tools import save_day, smart
+    if pc.get("tool") == save_day.TOOL_NAME:
+        return save_day.apply_confirmed(pc, user_id, lang)
     if pc.get("tool") in smart.SMART_TOOL_NAMES:   # step 6: weather replan / optimize day / optimize budget
         return smart.apply_confirmed(pc, user_id, lang, redis_conn)
     if pc.get("tool") == "add_expense":
@@ -1317,7 +1420,7 @@ def cancel_pending(redis_conn, user_id: str, conversation_id: str, lang: str) ->
     if current is None or current.get("tool") == "create_trip":
         return cancel_trip(redis_conn, user_id, conversation_id, lang)
     P.clear(redis_conn, user_id, conversation_id)
-    if current.get("tool") in smart.SMART_TOOL_NAMES:
+    if current.get("tool") in smart.SMART_TOOL_NAMES + ("replan_today",):
         return AgentResult(NOTHING_CHANGED[lang], action="smart_cancel", step="cancelled")
     return AgentResult(NOTHING_CHANGED[lang], action="pending_cancel")
 
@@ -1429,7 +1532,8 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
     """Check the model's choice and run the tool. user_id comes from the session, never from the model;
     location from the app (the user's own position, this turn only), never from the model.
     fast: the LiveKit path only (answer_question's fast path); False = exactly as before."""
-    call = next((c for c in tool_calls if c.get("name") in TOOL_NAMES), None)
+    names = {t["function"]["name"] for t in offered_tools()}
+    call = next((c for c in tool_calls if c.get("name") in names), None)
     if call is None:
         if tool_calls:  # a tool we don't offer
             names = ",".join(str(tc.get("name")) for tc in tool_calls)[:100]
@@ -1480,7 +1584,14 @@ def _decide(tool_calls: List[Dict[str, Any]], content: Optional[str], lang: str,
         if name == "swap_activity":
             return A.swap_activity(user_id, trip_ctx, args, lang)
         return A.regenerate_itinerary(redis_conn, user_id, conversation_id, trip_ctx, args, lang)
-    from voice.tools import smart
+    from voice.tools import save_day, smart
+    if name == save_day.TOOL_NAME:     # Save My Day; args already checked against the sentence (run_agent)
+        if not user_id or not conversation_id or redis_conn is None:
+            return _failed("no_user", {"stage": "tool", "tool": name, "detail": "missing user_id/conversation_id/redis"})
+        if trip is None or not trip.id:
+            return AgentResult(smart.TEXT["no_trip"][lang], ui_actions=[{"type": "navigate", "to": pages.ROUTES["my_trips"]}],
+                               action="smart_no_trip", error_code="no_trip")
+        return save_day.propose(args, user_id, trip, lang, redis_conn, conversation_id, location)
     if name in smart.SMART_TOOL_NAMES:
         if not user_id or not conversation_id or redis_conn is None:
             return _failed("no_user", {"stage": "tool", "tool": name, "detail": "missing user_id/conversation_id/redis"})
@@ -1749,6 +1860,11 @@ def _record_steps(result: AgentResult, started: float, marks: Dict[str, float], 
     result.steps = {**steps, **(result.steps or {})}
 
 
+# The conversation's language for a short utterance, set per request by the LiveKit route only
+# (livekit_voice/turn_hints.py). None everywhere else: templates follow the user's words, as before.
+SESSION_LANGUAGE: ContextVar[Optional[str]] = ContextVar("voice_session_language", default=None)
+
+
 def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, conversation_id: str,
               screen: Optional[str], trip: Optional[TripInfo], redis_conn=None,
               screen_place: Optional[Dict[str, Any]] = None,
@@ -1765,7 +1881,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
     from voice import languages as L
 
     forced = L.template_lang(language, conversation_id)
-    lang = forced or template_language(stt_language, transcript)
+    lang = forced or SESSION_LANGUAGE.get() or template_language(stt_language, transcript)
     if redis_conn is None:
         from redis_client import redis_conn as _r
         redis_conn = _r
@@ -1792,6 +1908,11 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
             # "बना दो" / "हाँ, बना दो" / "ok chalo" at the read-back or the review page: the same as "haan" (no model call)
             said = "yes"
             print(f"[TRIP DRAFT] event=natural_yes source=voice draft={conversation_id}", flush=True)
+
+    if said is None and pending_conf is not None and pending_conf.get("tool") == "replan_today":
+        from voice.tools import save_day as _sd
+        if _sd.enabled() and _sd.says_yes(transcript):
+            said = "yes"          # "Ha, apply karo" / "Maine bola haan"
 
     if pending_conf and said == "yes":
         # "haan" to the Confirm card: same action as the Confirm button.
@@ -1836,11 +1957,28 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
     elif (draft_state is not None and (draft_state.purpose_pending or draft_state.area_pending)
           and not draft_state.origin_pending and is_purpose_area_skip(transcript)):
         result = skip_purpose_area(redis_conn, user_id, conversation_id, draft_state, lang)   # no model call
+    elif (draft_state is not None and draft_state.nearby and draft_state.day_part is None
+          and "day_part" in draft_state.last_asked
+          and (day_part_result := answer_day_part(redis_conn, user_id, conversation_id, draft_state, transcript, lang)) is not None):
+        result = day_part_result     # "poora din" / "aadha din" to the nearby outing's question (no model call)
     elif (booking_result := _booking_turn(transcript, lang, user_id, conversation_id, trip, redis_conn)) is not None:
         result = booking_result      # booking stage 2: "book karwana hai" / an answer to the last booking question
 
+    from voice.tools import save_day
+    day_forced = False      # Save My Day takes this turn: the model only extracts, with replan_today forced
     if result is not None:
         pass
+    elif pending_conf is None and draft_state is None and (day_result := save_day.answer_turn(
+            transcript, lang, user_id, trip, redis_conn, conversation_id, location)) is not None:
+        result = day_result          # Save My Day: a bare answer to its question (no model call)
+    elif (draft_state is None and (pending_conf is None or pending_conf.get("tool") == save_day.TOOL_NAME)
+          and not is_garbled(transcript) and not is_delete_request(transcript)
+          and (day_forced := save_day.must_replan(transcript, trip, redis_conn, user_id, conversation_id))):
+        pass                         # answered by the model call below
+    elif (nearby_result := _nearby_turn(redis_conn, user_id, conversation_id, transcript, lang, trip=trip,
+                                        draft_state=draft_state, pending_conf=pending_conf, pending=pending,
+                                        origin_location=origin_location)) is not None:
+        result = nearby_result       # "ghoomne jaana hai": trip or nearby? (VOICE_NEARBY_CHOICE; no model call)
     elif answer_to_pending == "yes":
         # "Taj Mahal kahan hai?" -> "... Map par dikhaun?" -> "haan": run the kept map actions, no LLM call.
         name = next((a.get("name") for a in pending if a.get("type") == "map_focus"), "")
@@ -1864,7 +2002,7 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
           and _is_decline_followup(redis_conn, user_id, conversation_id, transcript)):
         # Item 5: a vague follow-up right after the off-topic decline: the same decline, no model call.
         result = AgentResult(DECLINE_REPLY[lang], action="decline", step="decline_followup")
-    else:
+    if result is None:
         marks["route"] = time.perf_counter()
         from voice import context as trip_context
         if draft_state is not None and skip_kind is None:
@@ -1887,17 +2025,27 @@ def run_agent(transcript: str, stt_language: Optional[str], *, user_id: str, con
         prep_done = time.perf_counter()
         attempt = 1
         tool_name: Optional[str] = None
+        choice: Any = ({"type": "function", "function": {"name": save_day.TOOL_NAME}} if day_forced else "auto")
         try:
             try:
-                answer = chat_tools(messages, TOOLS, tool_choice="auto", temperature=0.2,
+                answer = chat_tools(messages, offered_tools(), tool_choice=choice, temperature=0.2,
                                     timeout=LLM_TIMEOUT_SECONDS, reasoning_effort="low")
             except LLMTransient:
                 # e.g. a 5xx, a timeout or a malformed tool call. One retry.
                 attempt = 2
-                answer = chat_tools(messages, TOOLS, tool_choice="auto", temperature=0.2,
+                answer = chat_tools(messages, offered_tools(), tool_choice=choice, temperature=0.2,
                                     timeout=LLM_TIMEOUT_SECONDS, reasoning_effort="low")
             llm_done = time.perf_counter()
-            tool_name = next((c.get("name") for c in answer["tool_calls"] if c.get("name") in TOOL_NAMES), None)
+            names = {t["function"]["name"] for t in offered_tools()}
+            tool_name = next((c.get("name") for c in answer["tool_calls"] if c.get("name") in names), None)
+            if day_forced:      # only replan_today runs, whatever came back
+                args = next((c.get("arguments") for c in answer["tool_calls"] if c.get("name") == save_day.TOOL_NAME), {})
+                answer = {"content": None, "tool_calls": [{"name": save_day.TOOL_NAME, "arguments": args}]}
+                tool_name = save_day.TOOL_NAME
+            if save_day.enabled() and tool_name == save_day.TOOL_NAME:
+                for c in answer["tool_calls"]:          # drop anything (a time above all) the sentence does not carry
+                    if c.get("name") == save_day.TOOL_NAME:
+                        c["arguments"] = save_day.clean_args(c.get("arguments"), transcript)
             result = _decide(answer["tool_calls"], answer["content"], lang, has_trip=trip is not None,
                              user_id=user_id, trip=trip, conversation_id=conversation_id, redis_conn=redis_conn,
                              trip_ctx=trip_ctx, screen_place=screen_place, location=location,

@@ -34,9 +34,10 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from voice import lang_packs, languages as voice_languages
-from livekit_voice import beta_gate, roman_bn
+from livekit_voice import beta_gate, roman_bn, turn_hints
 from voice import messages as m
 from voice import pipeline
+from voice.tools import save_day
 from voice.ws import (_check_rate_limits, _demo_voice_message, _parse_location, _parse_origin_location,
                       _resolve_trip, _screen_place)
 
@@ -123,6 +124,7 @@ class TurnIn(BaseModel):
     location: Optional[dict] = None
     screen_place: Optional[dict] = None
     voice_language: Optional[str] = Field(default=None, max_length=16)
+    short_answer: bool = False   # a very short sound, sent only because a yes / no question was open (turn_hints.py)
 
 
 class ControlIn(BaseModel):
@@ -164,10 +166,25 @@ def _brain_language(code: Optional[str]) -> Optional[str]:
     return code.split("-")[0].lower() if code else None
 
 
+def _takes_short_answer(body: TurnIn) -> bool:
+    """A very short sound counts only while the question is still open and the words answer it. Blocking."""
+    from redis_client import redis_conn as rc
+    choice = voice_languages.normalize_choice(body.voice_language)
+    text = body.text
+    if voice_languages.chosen(choice) is not None and voice_languages.is_beta(choice):
+        text = lang_packs.alias(choice, text)
+    trip = _resolve_trip(body.trip_id, body.user_id)
+    return turn_hints.is_answer(text) and turn_hints.expects_yes_no(rc, body.user_id, body.conversation_id, trip)
+
+
 @router.post("/internal/voice/turn")
 async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[str] = Header(default=None)) -> dict:
     _require_agent(request, x_agent_secret)
     entered = time.perf_counter()
+    hints = save_day.enabled()     # off: no short answers, no language lock, the response as before
+    if hints and body.short_answer and not await run_in_threadpool(_takes_short_answer, body):
+        logger.info("[VOICE] livekit utt=%s short sound ignored (not an answer)", body.utterance_id)
+        return {"ok": True, "ignored": True}
     fast = fast_enabled()
     # Fast: the trip check + its context start now, alongside the checks below (read-only; unused if refused).
     prefetch = _start_prefetch(body.trip_id, body.user_id) if fast else None
@@ -197,11 +214,18 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
         language=voice_languages.normalize_choice(body.voice_language),
         fast=fast, trip_ctx_future=prefetch[1] if prefetch is not None else None,
     )
+    heard, held = body.language, None
+    if hints and voice_languages.chosen(ctx.language) is None:      # "auto": a short utterance can't switch language
+        from redis_client import redis_conn as rc
+        heard, held = await run_in_threadpool(turn_hints.lock_language, rc, body.user_id, body.conversation_id,
+                                              body.language, body.text, body.audio_ms)
     result = pipeline.TurnResult(turn_id=ctx.turn_id, ok=True, text=body.text,
-                                 language=_brain_language(body.language), duration_ms=body.audio_ms)
+                                 language=_brain_language(heard), duration_ms=body.audio_ms)
     started = time.perf_counter()
     ask_again = False
-    if roman_bn.is_bengali_turn(body.language, ctx.language):
+    from voice.agent import SESSION_LANGUAGE
+    SESSION_LANGUAGE.set(held)      # this request's context only; the threadpool call below carries it
+    if roman_bn.is_bengali_turn(heard, ctx.language):
         # Sarvam writes Bengali in Roman letters; the voice code's Bengali words are in Bangla script (roman_bn.py).
         from redis_client import redis_conn as rc
         result.text, ask_again = await run_in_threadpool(roman_bn.prepare, rc, body.user_id, body.conversation_id,
@@ -258,10 +282,18 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
     from voice.lang import detect_lang
     from voice.tts import sarvam_language
     chosen = voice_languages.chosen(ctx.language)
-    tts_language = sarvam_language(chosen.code if chosen is not None else detect_lang(result.reply_text, result.language))
+    tts_language = sarvam_language(chosen.code if chosen is not None
+                                   else held or detect_lang(result.reply_text, result.language))
     if chosen is None:       # auto: detect_lang knows only Hindi / English; a Bangla reply gets the Bengali voice
         tts_language = roman_bn.reply_tts_language(result.reply_text) or tts_language
-    return {"ok": True, "brain_ms": brain_ms, "pre_ms": pre_ms, "reply": reply, "tts_language": tts_language}
+    out = {"ok": True, "brain_ms": brain_ms, "pre_ms": pre_ms, "reply": reply, "tts_language": tts_language}
+    if hints:      # what the agent needs for its next utterance
+        from redis_client import redis_conn as rc
+        out["expects_yes_no"] = await run_in_threadpool(turn_hints.expects_yes_no, rc, body.user_id,
+                                                        body.conversation_id, trip)
+        if heard and chosen is None:
+            out["session_language"] = heard
+    return out
 
 
 @router.post("/internal/voice/control")

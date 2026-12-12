@@ -222,12 +222,16 @@ export interface TripDraft {
   customBudgetAmount?: number;
   /** A checked plan accepted by voice ("haan"); the server checks it against the destination. */
   planCardId?: string;
+  /** A voice "nearby outing": a one-day trip, full or half day. Only HALF changes the plan; ignored for longer trips. */
+  dayPart?: DayPart;
   purposeType?: PurposeType | null;
   purposeText?: string | null;
   baseArea?: DestinationReference | null;
   currentStep?: number;
   updatedAt?: string;
 }
+
+export type DayPart = 'HALF' | 'FULL';
 
 export interface CreateTripPayload {
   clientRequestId?: string;
@@ -241,6 +245,8 @@ export interface CreateTripPayload {
   tripStyle?: TravelStyle[];
   budgetAmount: number;
   planCardId?: string;
+  /** Sent only when HALF (a one-day outing); the server ignores it for any longer trip. */
+  dayPart?: DayPart;
   purposeType?: PurposeType | null;
   purposeText?: string | null;
   baseArea?: DestinationReference | null;

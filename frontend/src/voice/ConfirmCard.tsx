@@ -30,7 +30,7 @@ export const ConfirmCard: React.FC<{
       style={{ bottom: bottom ?? 'calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 12px)' }}
     >
       <h2 id="voice-confirm-title" className="text-sm font-bold text-[#1F2522] dark:text-zinc-100">{title}</h2>
-      <p className="text-xs leading-relaxed text-[#5F6863] dark:text-zinc-400">{summary}</p>
+      <p className="text-xs leading-relaxed whitespace-pre-line max-h-[40vh] overflow-y-auto text-[#5F6863] dark:text-zinc-400">{summary}</p>
       <div className="flex gap-2">
         <button
           type="button"

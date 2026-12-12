@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTrip } from '../TripContext';
 import { useAuth } from '../../../auth/AuthContext';
-import type { DestinationReference, TripDraft } from '../types';
+import type { DayPart, DestinationReference, TripDraft } from '../types';
 import type { TravelStyle } from '../../../auth/types';
 import { PreferenceOption } from '../../../components/preferences/PreferenceOption';
 import { PreferenceProgress } from '../../../components/preferences/PreferenceProgress';
@@ -148,6 +148,8 @@ export const TripCreationWizard: React.FC = () => {
   const [budgetAmount, setBudgetAmount] = useState<number>(30000);
   // A checked plan accepted by voice; sent with the trip, the server keeps it only if it fits the destination.
   const [planCardId, setPlanCardId] = useState<string | undefined>(undefined);
+  // A voice "nearby outing" (one day): HALF asks the planner for an afternoon-and-evening plan. Not shown in the wizard.
+  const [dayPart, setDayPart] = useState<DayPart | undefined>(undefined);
   // Optional: why the trip is made, the user's own words, and (Business / Event / Other) the area they'll mostly be in.
   const [purposeType, setPurposeType] = useState<PurposeType | null>(null);
   const [purposeText, setPurposeText] = useState('');
@@ -159,7 +161,7 @@ export const TripCreationWizard: React.FC = () => {
 
   // All the wizard's values as one object (wizardState.ts holds the pure steps, shared with the tests).
   const wizardState = (): WizardState => ({
-    destination, origin, startDate, endDate, adults, children, styles, budgetAmount, planCardId,
+    destination, origin, startDate, endDate, adults, children, styles, budgetAmount, planCardId, dayPart,
     purposeType, purposeText, baseArea,
   });
 
@@ -174,6 +176,7 @@ export const TripCreationWizard: React.FC = () => {
     setStyles(next.styles);
     setBudgetAmount(next.budgetAmount);
     setPlanCardId(next.planCardId);
+    setDayPart(next.dayPart);
     setPurposeType(next.purposeType);
     setPurposeText(next.purposeText);
     setBaseArea(next.baseArea);
@@ -205,6 +208,7 @@ export const TripCreationWizard: React.FC = () => {
     tripStyle: styles,
     customBudgetAmount: budgetAmount,
     planCardId,
+    dayPart,
     purposeType,
     purposeText,
     baseArea,

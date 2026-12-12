@@ -242,6 +242,12 @@ def _parse_origin(raw: Any) -> Optional[Dict[str, Any]]:
     return {**place, "name": name}
 
 
+def _parse_day_part(trip_data: Dict[str, Any], total_days: int) -> str:
+    """The optional dayPart ("HALF" | "FULL", default FULL): HALF counts only for a one-day trip."""
+    raw = str(trip_data.get("dayPart") or "").strip().upper()
+    return "HALF" if raw == "HALF" and total_days == 1 else "FULL"
+
+
 def _parse_purpose(trip_data: Dict[str, Any], destination: Dict[str, Any]) -> tuple:
     """The optional purpose (purposeType, purposeText) and base area (baseArea): checked like the origin. Text and
     area are kept only for business / event / other; leisure, pilgrimage and no purpose store none (planned as today).
@@ -412,6 +418,11 @@ def create_trip_for_user(
         "activityInterests": prefs.activityInterests,
         "budgetLevel": budget_level,
     }
+
+    # A half-day outing (voice "nearby outing"): only for a one-day trip, kept as a flag in the snapshot. Full / absent
+    # / any longer trip: nothing is stored, so those trips are exactly as before.
+    if _parse_day_part(trip_data, total_days) == "HALF":
+        pref_snapshot["dayPart"] = "HALF"
 
     # A checked plan (pilgrimage card) chosen by voice: kept only if it still names this destination.
     plan_card = _plan_card_meta(trip_data.get("planCardId"), destination)
