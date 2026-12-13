@@ -6,6 +6,7 @@ import type { Itinerary, TripStay, TripTransport, TripExpense } from '../../feat
 import { createCacheSlice } from '../cache/createCacheSlice';
 import { CACHE_TTL, type CacheState } from '../cache/cacheTypes';
 import { STALE, getCacheEpoch } from '../cache/epoch';
+import { inTimeOrder } from '../../features/trip/activityOrder';
 
 export interface TripDetail {
   tripId: string;
@@ -45,13 +46,13 @@ export const fetchTripDetail = createAsyncThunk<{ tripId: string; itinerary: Iti
     try {
       const data = await wsClient.sendRequest<Itinerary>('trips:get_itinerary', { trip_id: tripId });
       if (epoch !== getCacheEpoch()) return rejectWithValue(STALE);
-      if (data) return { tripId, itinerary: data };
+      if (data) return { tripId, itinerary: inTimeOrder(data) };
       return rejectWithValue('Empty itinerary');
     } catch {
       try {
         const data = await httpGet<Itinerary>(`/api/trips/${tripId}/itinerary`);
         if (epoch !== getCacheEpoch()) return rejectWithValue(STALE);
-        if (data) return { tripId, itinerary: data };
+        if (data) return { tripId, itinerary: inTimeOrder(data) };
         return rejectWithValue('Empty itinerary');
       } catch (httpErr: any) {
         return rejectWithValue(httpErr?.response?.data?.detail || 'Failed to fetch itinerary');

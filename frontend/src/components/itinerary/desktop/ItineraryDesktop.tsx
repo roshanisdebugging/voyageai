@@ -12,6 +12,7 @@ import { EmptyDay, ErrorState, GeneratingState, LoadingState } from './Itinerary
 import { GettingThere, TripStack } from './SideColumn';
 import { Timeline } from './Timeline';
 import { dayLabel, nextActivity } from './itineraryModel';
+import { minutesNowInIndia } from '../../../features/trip/activityOrder';
 import '../../../styles/desktop-itinerary.css';
 
 interface Props {
@@ -44,7 +45,7 @@ export const ItineraryDesktop: React.FC<Props> = (props) => {
   const [ref, roomy] = useIsRoomy();
   const destName = trip.destination?.name || 'Trip Destination';
   const ready = !loadFailed && !isFetching && days.length > 0;
-  const next = nextActivity(days, trip.startDate, todayInIndia());
+  const next = nextActivity(days, trip.startDate, todayInIndia(), minutesNowInIndia());
   const meta = [formatDateRange(trip.startDate, trip.endDate), ready ? `${days.length} days` : null, props.travellers > 0 ? `${props.travellers} travellers` : null].filter(Boolean);
 
   const stack = <TripStack key="stack" trip={trip} dayCount={ready ? days.length : null} travellers={props.travellers} booking={props.booking} compact={!roomy} />;

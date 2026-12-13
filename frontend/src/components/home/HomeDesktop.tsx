@@ -16,6 +16,8 @@ import { GoogleMapsAttribution } from '../common/GoogleMapsAttribution';
 import { isMockPayload } from '../../utils/mockIndicator';
 import { TripSpotlightBanner } from './TripSpotlightBanner';
 import { formatDateRange, parseISODate, tripStatus, MONTHS } from './tripDates';
+import { nextActivity } from '../itinerary/desktop/itineraryModel';
+import { minutesNowInIndia } from '../../features/trip/activityOrder';
 
 interface Props {
   greeting: string;
@@ -163,10 +165,11 @@ const NextStopCard: React.FC<{ trip: Trip }> = ({ trip }) => {
   const todays = days.find((d) => d.date === today);
   const day = todays ?? (trip.startDate > today ? days[0] : undefined);
   if (!day) return null;
-  const stop = todays ? day.activities.find((a) => !a.isDone) : day.activities[0];
+  const nextId = todays ? nextActivity(days, trip.startDate, today, minutesNowInIndia())?.id : day.activities[0]?.id;
+  const stop = day.activities.find((a) => a.id === nextId);
   const date = parseISODate(day.date);
   const when = [`Day ${day.dayNumber}`, date ? `${date.getDate()} ${MONTHS[date.getMonth()]}` : null].filter(Boolean).join(' · ');
-  const later = day.activities.filter((a) => a.id !== stop?.id && !(todays && a.isDone)).slice(0, 2);
+  const later = stop ? day.activities.slice(day.activities.indexOf(stop) + 1).filter((a) => !(todays && a.isDone)).slice(0, 2) : [];
 
   return (
     <section aria-label="Next stop" className="d-card d-lift flex flex-col gap-4 p-6">
@@ -181,7 +184,7 @@ const NextStopCard: React.FC<{ trip: Trip }> = ({ trip }) => {
           {stop.locationName && <p className="mt-1 flex items-center gap-1.5 text-sm text-[var(--color-text-secondary)]"><MapPin className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{stop.locationName}</span></p>}
         </div>
       ) : (
-        <p className="text-base font-bold text-[var(--color-text-primary)]">All done for today</p>
+        <p className="text-base font-bold text-[var(--color-text-primary)]">{day.activities.every((a) => a.isDone) ? 'All done for today' : 'No more stops today'}</p>
       )}
       {later.length > 0 && (
         <ul className="space-y-2 border-t border-[var(--d-line)] pt-3">

@@ -1,6 +1,7 @@
 /** Pure rules of the desktop itinerary (tests/itineraryModel.test.mjs). Nothing is guessed: unknown stays unknown. */
 import { MONTHS, parseISODate } from '../../home/tripDates';
 import type { ItineraryDay } from '../../../features/trip/types';
+import { timeMinutes } from '../../../features/trip/activityOrder';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -13,13 +14,14 @@ export function dayLabel(iso?: string | null, today: Date = new Date()): string 
 }
 
 /**
- * The activity to point at: while the trip is on, the first one of today that isn't done; before it starts, the first
- * one of day 1 that isn't done. Otherwise (finished trip, nothing left today) none.
+ * The activity to point at: while the trip is on, the earliest one of today that isn't done and hasn't started yet
+ * (a stop with no clock time is never "next"); before the trip, the first one of day 1 that isn't done. Otherwise
+ * (finished trip, nothing left today) none. `days` hold their activities in time order.
  */
-export function nextActivity(days: ItineraryDay[], startDate: string | undefined, today: string): { id: string; label: 'Next' | 'First up' } | null {
+export function nextActivity(days: ItineraryDay[], startDate: string | undefined, today: string, nowMinutes: number): { id: string; label: 'Next' | 'First up' } | null {
   const current = days.find((d) => d.date === today);
   const day = current ?? (startDate && startDate > today ? days[0] : undefined);
-  const stop = day?.activities.find((a) => !a.isDone);
+  const stop = day?.activities.find((a) => !a.isDone && (!current || (timeMinutes(a.timeSlot) ?? -1) > nowMinutes));
   return stop ? { id: stop.id, label: current ? 'Next' : 'First up' } : null;
 }
 
