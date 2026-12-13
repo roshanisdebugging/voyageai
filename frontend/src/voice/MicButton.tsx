@@ -8,6 +8,7 @@ import { voiceSocket, type VoiceServerMessage } from './voiceSocket';
 import { MAX_RECORDING_MS, useVoiceRecorder } from './useVoiceRecorder';
 import { replyPlayer } from './replyPlayer';
 import { runUiActions, type UiActionHandlers } from './uiActions';
+import { clearTurn, recordTurn } from './heardTurn';
 import { ConfirmCard } from './ConfirmCard';
 import { isReviewShowing, requestSubmitReview, TRIP_CREATED } from './reviewState';
 import { useTrip } from '../features/trip/TripContext';
@@ -220,6 +221,12 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
       },
     }),
   }), [navigate, refresh, showToast]);
+
+  // The transcript strip listens beside the handler below: display only, cleared on logout.
+  useEffect(() => {
+    const off = engine.onMessage(recordTurn);
+    return () => { off(); clearTurn(); };
+  }, [engine]);
 
   // Server messages
   useEffect(() => {
@@ -439,8 +446,8 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
   const inline = inlineTarget !== null;
   // The wizard has no bottom nav: sit above its Proceed button, and above the Confirm card while it shows.
   const micBottom = place === 'wizard'
-    ? `calc(env(safe-area-inset-bottom, 0px) + ${confirmCard ? 236 : 104}px)`
-    : `calc(var(--bottom-nav-h) + env(safe-area-inset-bottom, 0px) + ${raised ? 80 : 12}px)`;
+    ? `calc(env(safe-area-inset-bottom, 0px) + ${confirmCard ? 236 : 104}px + var(--voice-strip-h, 0px))`
+    : `calc(var(--bottom-nav-h) + env(safe-area-inset-bottom, 0px) + ${raised ? 80 : 12}px + var(--voice-strip-h, 0px))`;
   const button = (
     <button
       type="button"

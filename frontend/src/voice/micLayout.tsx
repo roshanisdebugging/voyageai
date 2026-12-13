@@ -1,6 +1,7 @@
 import React, { useContext, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { MicButton } from './MicButton';
+import { TranscriptStrip } from './TranscriptStrip';
 import { DEFAULT_MIC_LAYOUT, MicLayoutContext, type MicLayout } from './micLayoutContext';
 
 /**
@@ -22,5 +23,13 @@ export const GlobalMicButton: React.FC = () => {
   const location = useLocation();
   if (NO_MIC_PATHS.has(location.pathname)) return null;
   const place = location.pathname === '/trips/new' ? 'wizard' : 'shell';
-  return <MicButton raised={layout.raised} inlineTarget={place === 'wizard' ? null : layout.inlineTarget} place={place} />;
+  // Above the bottom nav, and above the screen's own bottom bar where there is one (guide, map; the wizard has no nav).
+  const bar = /^\/(?:guide|tour-guide|(?:trip\/)?map)\/?$/i.test(location.pathname) ? 72 : 8;
+  const above = place === 'wizard' ? '72px' : `var(--bottom-nav-h) + ${bar}px`;
+  return (
+    <>
+      <TranscriptStrip lift={`calc(env(safe-area-inset-bottom, 0px) + ${above})`} />
+      <MicButton raised={layout.raised} inlineTarget={place === 'wizard' ? null : layout.inlineTarget} place={place} />
+    </>
+  );
 };

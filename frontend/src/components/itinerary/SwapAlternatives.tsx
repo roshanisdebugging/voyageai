@@ -199,7 +199,7 @@ const LiveBudgetBar: React.FC = () => {
   };
 
   return (
-    <div className="fixed bottom-20 lg:bottom-4 left-1/2 -translate-x-1/2 z-40 w-[min(94vw,34rem)] space-y-1.5 pointer-events-none">
+    <div className="fixed bottom-[calc(5rem+var(--voice-strip-h,0px))] lg:bottom-[calc(1rem+var(--voice-strip-h,0px))] left-1/2 -translate-x-1/2 z-40 w-[min(94vw,34rem)] space-y-1.5 pointer-events-none">
       {mine && (
         <div role="status" className="pointer-events-auto rounded-2xl bg-[#1F2522] text-white px-3 py-2 text-xs font-bold shadow-2xl space-y-1">
           <div className="flex items-center gap-2">
