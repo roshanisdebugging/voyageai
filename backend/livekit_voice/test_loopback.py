@@ -10,6 +10,13 @@ with VOICE_ECHO_MODE=1; its ECHO_MODE is read from the agent's own "agent_mode" 
   transcript  silence; measures end of input -> first returned agent audio (ms). Also prints the agent's own
               echo_timing numbers (stt / tts_first / first_frame / gaps) and, in transcript mode, what it heard.
 
+Sending starts only when both directions are CONFIRMED (no fixed sleep): the agent subscribed to our mic
+(local_track_subscribed), we subscribed to its track, and in raw mode the agent's raw_stats report our frames arriving.
+Raw mode prints, per iteration: frames we sent; the agent's frames in / pushed to its AudioSource / loud, its longest
+capture_frame wait and the SDK's queued_duration; both sides' NetEq counters (loss, concealment, time-stretch, jitter
+buffer delay; rtc_stats.py); and the sweep matched in SEGMENTS slices (a delay that moves inside one sweep is the
+jitter buffer adapting). A failed iteration also gets a "cause:" line built from those counters.
+
 What is measured: this process -> LiveKit -> agent -> LiveKit -> this process, network and server included. NOT the
 browser's capture / playout or the sound device: a browser on wired headphones adds those on top.
 
@@ -36,6 +43,7 @@ from livekit import rtc
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dev_token  # noqa: E402
+import rtc_stats  # noqa: E402
 
 RATE = 48000                 # we publish and record at Opus's own rate
 SEND_LEAD_S = 0.04           # audio kept queued on our source ahead of playout (counted in every "sent at" time)
@@ -49,6 +57,7 @@ TAIL_QUIET_S = 1.5           # agent audio quiet this long = its reply ended
 REPLY_TIMEOUT_S = 20.0
 RAW_WINDOW_S = 3.0           # raw: how long after the sweep ends we keep listening for its echo (max measurable RTT)
 GUARD_REST_S = 1.2           # after a reply: the agent's speak-guard tail (0.5 s) plus margin before the next input
+SEGMENTS = 10                # raw diagnosis: the sweep is also matched in this many slices, each on its own
 THRESHOLDS = {"raw": ("round trip median", 300.0), "fixed": ("end of input -> first audio median", 1500.0),
               "transcript": ("end of speech -> first audio median", 1500.0)}
 
@@ -108,6 +117,8 @@ class Sender:
         self.pending: List[Tuple[np.ndarray, asyncio.Future, asyncio.Future]] = []
         self.task: Optional[asyncio.Task] = None
         self.stalls = 0   # times our model ran empty while sending (a hole in what was sent)
+        self.frames = 0   # every frame handed to capture_frame (test audio and silence)
+        self.item_frames: List[int] = []   # frames of each finished play() item
 
     def play(self, pcm: np.ndarray) -> Tuple[asyncio.Future, asyncio.Future]:
         """-> (first frame out at, last frame out at): perf_counter() + what was queued ahead of it."""
@@ -135,11 +146,13 @@ class Sender:
                     pos += FRAME
                     if pos >= len(cur[0]):
                         cur[2].set_result(out_at + FRAME / RATE)
+                        self.item_frames.append(pos // FRAME)
                         cur = None
                 else:
                     chunk = silence
                 self.queue.add(FRAME / RATE)
                 await self.source.capture_frame(rtc.AudioFrame(chunk.tobytes(), RATE, 1, FRAME))
+                self.frames += 1
             await asyncio.sleep(0.005)
 
 
@@ -207,6 +220,60 @@ def correlate(sent: np.ndarray, frames: List[Tuple[float, np.ndarray]], t_sent: 
             "gain_db": dbfs(seg.astype(np.int16)) - dbfs(sent)}
 
 
+def segment_lags(sent: np.ndarray, frames: List[Tuple[float, np.ndarray]], t_sent: float) -> List[Tuple[float, float]]:
+    """The sweep cut into SEGMENTS slices, each matched on its own in the received audio -> [(round trip ms of that
+    slice, its similarity)]. A clean loopback gives the same round trip for every slice; a jitter buffer that
+    stretches or squeezes audio mid-sweep (NetEq) shows as round trips that drift from slice to slice, and that kills
+    the whole-sweep match even when every frame arrived."""
+    if not frames:
+        return []
+    out = []
+    n = len(sent) // SEGMENTS
+    for k in range(SEGMENTS):
+        seg = sent[k * n:(k + 1) * n]
+        res = correlate(seg, frames, t_sent + k * n / RATE)
+        out.append((res["rtt_ms"], res["similarity"]) if res else (float("nan"), 0.0))
+    return out
+
+
+def failure_cause(sweep_frames: int, agent: List[Dict], loud_back: int, ours: Optional[Dict],
+                  seg_rtts: List[float]) -> str:
+    """What the evidence says about a raw iteration that did not match: which leg lost the sweep, or how it was
+    distorted. Facts only, from the counters printed above it."""
+    if len(agent) >= 2:
+        a0, a1 = agent[0], agent[-1]
+        loud_in = a1["loud_in"] - a0["loud_in"]
+        ad = rtc_stats.inbound_delta(a0.get("inbound"), a1.get("inbound")) or {}
+        if loud_in < sweep_frames // 2:
+            return (f"the sweep did not reach the agent (harness -> agent leg: {loud_in} of {sweep_frames} sweep frames "
+                    f"arrived loud; agent inbound lost {ad.get('packets_lost', '?')}, concealment events "
+                    f"{ad.get('concealment_events', '?')})")
+    if loud_back < sweep_frames // 2:
+        return f"the agent's echo did not reach us (agent -> harness leg: {loud_back} loud frames back)"
+    parts = []
+    if ours and (ours["packets_lost"] or ours["concealment_events"]):
+        parts.append(f"loss/concealment on agent -> harness ({ours['packets_lost']} lost, "
+                     f"{ours['concealment_events']} events)")
+    if len(agent) >= 2:
+        ad = rtc_stats.inbound_delta(agent[0].get("inbound"), agent[-1].get("inbound")) or {}
+        if ad.get("packets_lost") or ad.get("concealment_events"):
+            parts.append(f"loss/concealment on harness -> agent ({ad['packets_lost']} lost, "
+                         f"{ad['concealment_events']} events)")
+    if seg_rtts and max(seg_rtts) - min(seg_rtts) > 50:
+        parts.append(f"the delay moved {max(seg_rtts) - min(seg_rtts):.0f} ms inside the sweep (jitter buffer)")
+    return ("audio arrived but distorted: " + "; ".join(parts)) if parts else \
+        "audio arrived, no loss, concealment or delay change counted: unexplained (check the slices)"
+
+
+def fmt_inbound(d: Optional[Dict]) -> str:
+    if not d:
+        return "no inbound stats"
+    jb = f"{d['jitter_buffer_ms']:.0f}" if d.get("jitter_buffer_ms") is not None else "-"
+    return (f"lost {d['packets_lost']} / rcvd {d['packets_received']}, concealed {d['concealed_samples']} "
+            f"({d['concealment_events']} events), stretched +{d['inserted_for_deceleration']} "
+            f"squeezed -{d['removed_for_acceleration']} samples, jitter buffer {jb} ms")
+
+
 async def main() -> int:
     ap = argparse.ArgumentParser(description="Headless loopback harness for the echo agent.")
     ap.add_argument("-n", "--iterations", type=int, default=5)
@@ -222,11 +289,25 @@ async def main() -> int:
     agent_track: asyncio.Future = asyncio.get_running_loop().create_future()
     receiver = Receiver()
     messages: List[Tuple[float, Dict]] = []
+    t0 = time.perf_counter()
+    timeline: List[Tuple[float, str]] = []
+    mic_subscribed: asyncio.Future = asyncio.get_running_loop().create_future()
+    agent_hearing: asyncio.Future = asyncio.get_running_loop().create_future()   # raw: the agent reports frames in
+
+    def mark(what: str) -> None:
+        timeline.append((time.perf_counter(), what))
+
+    @room.on("local_track_subscribed")
+    def _on_local_sub(_track):
+        mark("agent subscribed to our mic (local_track_subscribed)")
+        if not mic_subscribed.done():
+            mic_subscribed.set_result(time.perf_counter())
 
     @room.on("track_subscribed")
     def _on_track(track: rtc.Track, _pub, participant: rtc.RemoteParticipant):
         if track.kind == rtc.TrackKind.KIND_AUDIO and not agent_track.done():
             print(f"agent track from {participant.identity}")
+            mark("we subscribed to the agent's track (track_subscribed)")
             receiver.task = asyncio.ensure_future(receiver.run(track))
             agent_track.set_result(track)
 
@@ -237,19 +318,27 @@ async def main() -> int:
         except (UnicodeDecodeError, ValueError):
             return
         messages.append((time.perf_counter(), msg))
+        if msg.get("type") == "raw_stats" and msg.get("frames_in") and not any("agent receiving" in w for _, w in timeline):
+            mark(f"agent receiving our mic (raw_stats #{msg.get('seq')}: {msg['frames_in']} frames in)")
+            if not agent_hearing.done():
+                agent_hearing.set_result(time.perf_counter())
         if msg.get("type") == "agent_mode" and not agent_mode.done():
+            mark("agent_mode received")
             agent_mode.set_result(msg)
         elif msg.get("type") == "alive" and msg.get("echo") and not agent_mode.done():
             agent_mode.set_result({"echo": msg["echo"], "from": "heartbeat"})
 
     await room.connect(creds["url"], creds["token"])
+    mark("connected")
     source = rtc.AudioSource(RATE, 1, queue_size_ms=200)
     track = rtc.LocalAudioTrack.create_audio_track("loopback-mic", source)
     opts = rtc.TrackPublishOptions()
     opts.source = rtc.TrackSource.SOURCE_MICROPHONE
     await room.local_participant.publish_track(track, opts)
+    mark("our mic published")
     sender = Sender(source)
     sender.task = asyncio.ensure_future(sender.run())
+    mark("sender started (silence)")
     code = 0
     try:
         try:
@@ -263,31 +352,79 @@ async def main() -> int:
         if args.expect and mode != args.expect:
             print(f"FAIL: expected {args.expect}, the agent runs {mode}")
             return 1
-        await asyncio.sleep(1.0)   # let the stream settle
+        # Start only once both directions are CONFIRMED, never after a fixed sleep: the agent has subscribed to our
+        # mic (local_track_subscribed), we have its track (above), and in raw mode the agent's own raw_stats say our
+        # frames are arriving. agent_mode can come before the agent's subscription, so it proves nothing on its own.
+        try:
+            await asyncio.wait_for(asyncio.shield(mic_subscribed), AGENT_WAIT_S)
+            if mode == "raw":
+                await asyncio.wait_for(asyncio.shield(agent_hearing), AGENT_WAIT_S)
+        except asyncio.TimeoutError:
+            print(f"FAIL: the agent did not {'subscribe to' if not mic_subscribed.done() else 'report frames from'} "
+                  f"our mic within {AGENT_WAIT_S:.0f} s")
+            return 1
+        mark("both directions confirmed: sending starts")
         if mode == "raw":
             sent = read_wav(args.wav) if args.wav else sine_sweep()
             label = args.wav or f"{SWEEP_S:.0f} s sweep {SWEEP_F0:.0f}->{SWEEP_F1:.0f} Hz"
             print(f"input: {label}")
+            print("timeline (s from connect start):")
+            for t, what in timeline:
+                print(f"  {t - t0:7.3f}  {what}")
+            if not mic_subscribed.done():
+                print("  (the agent has NOT subscribed to our mic yet)")
             rtts, sims = [], []
+            failures = 0
             for i in range(1, args.iterations + 1):
+                mark_msgs = len(messages)
+                ours_before = rtc_stats.inbound_audio(rtc_stats.reports(await room.get_rtc_stats()))
+                stalls_before, frames_before = sender.stalls, sender.frames
+                sdk_q_before = source.queued_duration
                 first, _last = sender.play(sent)
                 t_sent = await first
                 await asyncio.sleep(len(sent) / RATE + RAW_WINDOW_S)
+                ours = rtc_stats.inbound_delta(ours_before,
+                                               rtc_stats.inbound_audio(rtc_stats.reports(await room.get_rtc_stats())))
                 window = receiver.since(t_sent - 0.05, time.perf_counter())
                 arrivals = [t for t, _ in window]
                 worst = max((b - a for a, b in zip(arrivals, arrivals[1:])), default=0.0)
-                got = f"{len(window)} frames received, longest gap {worst * 1000:.0f} ms"
+                loud = sum(1 for _, x in window if dbfs(x) > LOUD_DBFS)
+                got = (f"{len(window)} frames received ({loud} loud; {len(sent) // FRAME} sweep frames sent), "
+                       f"longest gap {worst * 1000:.0f} ms")
+                agent = [m for _, m in messages[mark_msgs:] if m.get("type") == "raw_stats"]
+                if len(agent) >= 2:
+                    a0, a1 = agent[0], agent[-1]
+                    ad = rtc_stats.inbound_delta(a0.get("inbound"), a1.get("inbound"))
+                    agent_line = (f"agent: {a1['frames_in'] - a0['frames_in']} in / {a1['frames_out'] - a0['frames_out']}"
+                                  f" pushed / {a1['loud_in'] - a0['loud_in']} loud in, capture wait max "
+                                  f"{max(m['capture_wait_max_ms'] for m in agent):.0f} ms, sdk queued "
+                                  f"{min(m['sdk_queued_ms'] for m in agent):.0f}..{max(m['sdk_queued_ms'] for m in agent):.0f}"
+                                  f" ms | agent inbound: {fmt_inbound(ad)}")
+                else:
+                    agent_line = f"agent: {len(agent)} raw_stats messages in this iteration (an older agent?)"
+                segs = segment_lags(sent, window, t_sent)
+                seg_rtts = [r for r, _ in segs if r == r]
+                seg_line = ("slices: rtt " + " ".join(f"{r:.0f}" if r == r else "-" for r, _ in segs)
+                            + f" ms | spread {max(seg_rtts) - min(seg_rtts):.0f} ms" if seg_rtts else "slices: none")
+                seg_line += " | sim " + " ".join(f"{x:.2f}" for _, x in segs)
                 res = correlate(sent, window, t_sent)
+                diag = (f"      sent {sender.frames - frames_before} frames, {sender.stalls - stalls_before} sender stalls, "
+                        f"our sdk queued {sdk_q_before * 1000:.0f}->{source.queued_duration * 1000:.0f} ms (model "
+                        f"{sender.queue.depth() * 1000:.0f} ms)\n      {agent_line}\n      ours inbound: "
+                        f"{fmt_inbound(ours)}\n      {seg_line}")
                 if res is None or res["similarity"] < 0.2:
                     print(f"  #{i}: nothing recognisable came back"
-                          + (f" (best similarity {res['similarity']:.2f})" if res else "") + f" | {got}")
+                          + (f" (best similarity {res['similarity']:.2f})" if res else "") + f" | {got}\n{diag}"
+                          + f"\n      cause: {failure_cause(len(sent) // FRAME, agent, loud, ours, seg_rtts)}")
                     code = 1
+                    failures += 1
                     continue
                 rtts.append(res["rtt_ms"])
                 sims.append(res["similarity"])
                 print(f"  #{i}: round trip {res['rtt_ms']:.0f} ms | similarity {res['similarity']:.3f} | "
-                      f"gain {res['gain_db']:+.1f} dB | {got}")
+                      f"gain {res['gain_db']:+.1f} dB | {got}\n{diag}")
                 await asyncio.sleep(0.5)
+            print(f"failures: {failures} of {args.iterations}")
             print(f"round trip: {summary(rtts)}")
             if sims:
                 print(f"similarity: min {min(sims):.3f} | median {statistics.median(sims):.3f}")

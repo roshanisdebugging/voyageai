@@ -12,6 +12,8 @@ heartbeat, the idle / max-length limits, LeaveGrace and (except raw) the speak g
 Messages to the page (on top of the normal transcript / reply_audio / reply_audio_done / session_end / alive):
   voice_control  {"type": "agent_mode", "echo": mode, "sample_rate", "speak_guard", "fixed_text"}   once, at start
                  {"type": "alive", "echo": mode}                                                     the heartbeat
+                 {"type": "raw_stats", ...}   raw only, every RAW_STATS_S: frames in / pushed, capture_frame waits,
+                                              the SDK's queued_duration and the agent's inbound NetEq counters
   reply          {"type": "vad", "state": speech_started | speech_ended | dropped | ignored | transcribing | idle}
                  {"type": "echo_reply", "id", "mode", "text"}     what is about to be said (nothing to act on)
                  {"type": "echo_timing", "id", ...}               per utterance, from the end of speech (EchoTimings)
@@ -30,6 +32,7 @@ from livekit.agents import AutoSubscribe, JobContext
 
 logger = logging.getLogger("cruiser-agent")
 REPLY_TOPIC = "reply"
+RAW_STATS_S = 1.0   # raw mode: how often the loopback's counters go to the room (instrumentation, test_loopback.py)
 
 
 def frame_dbfs(frame: rtc.AudioFrame) -> float:
@@ -43,19 +46,50 @@ def frame_dbfs(frame: rtc.AudioFrame) -> float:
 
 
 async def raw_loopback(track: rtc.Track, source: rtc.AudioSource, stats, activity: Callable[[], None],
-                       activity_dbfs: float) -> None:
+                       activity_dbfs: float, report: Optional[Callable[[Dict], None]] = None,
+                       room: Optional[rtc.Room] = None) -> None:
     """ECHO_MODE=raw: every mic frame goes straight back out on the agent's track, unchanged. The mic is read at
     source.sample_rate (agent.RAW_SAMPLE_RATE = 48000, the rate WebRTC decodes Opus at: no resampling); a frame at
-    another rate or channel count stops the loopback with an error in the log (never resampled)."""
+    another rate or channel count stops the loopback with an error in the log (never resampled).
+
+    With `report`: every RAW_STATS_S, {"type": "raw_stats", frames_in, frames_out (capture_frame returned),
+    loud_in (frames above -50 dBFS), max_gap_ms (between mic frames), capture_wait_max_ms (longest capture_frame
+    await), sdk_queued_ms (AudioSource.queued_duration: an estimate, see the TODO in agent.Speaker), inbound (the
+    agent's own receive counters from `room`, cumulative)} for test_loopback.py. Counters only, never audio."""
+    import rtc_stats
     stream = rtc.AudioStream(track, sample_rate=source.sample_rate, num_channels=1)
     frames = 0
+    counts = {"frames_out": 0, "loud_in": 0, "max_gap": 0.0, "capture_wait_max": 0.0}
     report_at = time.perf_counter() + 2.0
     max_gap = 0.0
     last = time.perf_counter()
+
+    async def reporter() -> None:
+        seq = 0
+        while True:
+            await asyncio.sleep(RAW_STATS_S)
+            seq += 1
+            inbound = None
+            if room is not None and room.isconnected():
+                inbound = rtc_stats.inbound_audio(rtc_stats.reports(await room.get_rtc_stats()))
+            report({"type": "raw_stats", "seq": seq, "frames_in": frames, "frames_out": counts["frames_out"],
+                    "loud_in": counts["loud_in"], "max_gap_ms": round(counts["max_gap"] * 1000, 1),
+                    "capture_wait_max_ms": round(counts["capture_wait_max"] * 1000, 1),
+                    "sdk_queued_ms": round(source.queued_duration * 1000, 1), "inbound": inbound})
+            counts["max_gap"] = counts["capture_wait_max"] = 0.0
+
+    def reporter_ended(t: asyncio.Task) -> None:
+        if not t.cancelled() and t.exception() is not None:
+            logger.error("raw loopback: the raw_stats reporter failed: %r", t.exception())
+
+    reporter_task = asyncio.ensure_future(reporter()) if report else None
+    if reporter_task:
+        reporter_task.add_done_callback(reporter_ended)
     try:
         async for event in stream:
             frame = event.frame
             now = time.perf_counter()
+            counts["max_gap"] = max(counts["max_gap"], now - last)
             max_gap, last = max(max_gap, now - last), now
             if now >= report_at:   # every 2 s: how much audio waits on the agent's track (= added latency)
                 logger.info("raw loopback: %d frames, agent track queue %.0f ms, longest gap between mic frames "
@@ -70,16 +104,25 @@ async def raw_loopback(track: rtc.Track, source: rtc.AudioSource, stats, activit
                                        f"does not match the agent track {source.sample_rate} Hz / 1 ch")
             frames += 1
             stats.audio_s += frame.samples_per_channel / frame.sample_rate
-            if frames % 10 == 0 and frame_dbfs(frame) > activity_dbfs:   # no VAD in raw mode: the idle timer
+            level = frame_dbfs(frame)
+            if level > -50.0:
+                counts["loud_in"] += 1
+            if frames % 10 == 0 and level > activity_dbfs:   # no VAD in raw mode: the idle timer
                 activity()
+            t0 = time.perf_counter()
             await source.capture_frame(frame)
+            counts["capture_wait_max"] = max(counts["capture_wait_max"], time.perf_counter() - t0)
+            counts["frames_out"] += 1
     except asyncio.CancelledError:
         raise
     except Exception:
         logger.exception("raw loopback failed after %d frames", frames)
         raise
     finally:
-        logger.info("raw loopback: mic track ended after %d frames (%.1f s)", frames, stats.audio_s)
+        if reporter_task:
+            reporter_task.cancel()
+        logger.info("raw loopback: mic track ended after %d frames (%.1f s), %d pushed to the agent track",
+                    frames, stats.audio_s, counts["frames_out"])
         await stream.aclose()
 
 
@@ -310,7 +353,8 @@ async def run(ctx: JobContext, mode: str, a) -> None:
         started.add(track.sid)
         if raw:
             logger.info("raw loopback: listening to a mic track")
-            spawn(raw_loopback(track, source, stats, limits.touch, a.RAW_ACTIVITY_DBFS))
+            spawn(raw_loopback(track, source, stats, limits.touch, a.RAW_ACTIVITY_DBFS,
+                               report=lambda m: spawn(publish("voice_control", json.dumps(m))), room=ctx.room))
             return
         logger.info("echo %s: listening to a mic track (speak guard %s)", mode, "on" if a.SPEAK_GUARD else "off")
         spawn(a.run_vad(a.mic_frames(track), ctx.proc.userdata["vad"], stats, saver, on_utterance,
