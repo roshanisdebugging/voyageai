@@ -582,4 +582,8 @@ async def main():
 
 
 if __name__ == "__main__":
+    if agent.ECHO_MODE is not None:   # read from the shell or backend/.env when agent was imported
+        print(f"SKIPPED: VOICE_ECHO_MODE=1 (ECHO_MODE={agent.ECHO_MODE}) turns the brain off, and these checks run "
+              "the brain path. Run with VOICE_ECHO_MODE=0 to test it.")
+        sys.exit(0)
     sys.exit(1 if asyncio.run(main()) else 0)
