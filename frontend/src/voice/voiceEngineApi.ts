@@ -4,6 +4,7 @@
  */
 import { getApiBaseUrl, getDefaultFetchOptions } from '../config/apiConfig';
 import { readServerAnswer, type ServerAnswer } from './voiceEngine';
+import { liveKitVoice } from './livekit/liveKitVoice';
 
 export async function askVoiceEngine(): Promise<ServerAnswer> {
   try {
@@ -14,6 +15,8 @@ export async function askVoiceEngine(): Promise<ServerAnswer> {
     } catch {
       body = null;
     }
+    // Echo mode (VOICE_ECHO_MODE=1 on the backend): the badge shows before the first tap.
+    if (body && typeof body === 'object') liveKitVoice.noteEcho((body as { echo?: unknown }).echo, 'engine');
     return readServerAnswer(res.status, body);
   } catch {
     return 'failed';   // network: normal

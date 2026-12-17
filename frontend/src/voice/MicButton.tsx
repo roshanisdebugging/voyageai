@@ -234,6 +234,12 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
       if (msg.type === 'transcript') {
         // The turn continues: the reply (step 1b) follows. The reply timer keeps running.
       } else if (msg.type === 'reply') {
+        // Echo mode (the transport test): no itinerary, ui_actions or Confirm card on the LiveKit path. The echo agent
+        // sends none; anything that still arrives is logged and dropped, never acted on.
+        if (LIVE && liveKitVoice.getState().echo) {
+          console.warn('[voice] echo mode: a reply message was ignored', { turnId: msg.turn_id, action: msg.action });
+          return;
+        }
         clearReplyTimer();
         const turnId = msg.turn_id;
         // Why a turn failed (LLM / tool / Sarvam): the reason is in the console, not just "error".
@@ -271,6 +277,7 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
             if (phaseRef.current === 'speaking') setPhaseBoth('idle');
           });
       } else if (msg.type === 'confirm_result') {
+        if (LIVE && liveKitVoice.getState().echo) return;   // echo mode: no confirmations
         // Answer to the Confirm / Cancel buttons.
         const kind = confirmKindRef.current;
         confirmKindRef.current = null;
@@ -436,8 +443,9 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
     : 'Start voice input';
   // The pill next to the mic: what it is doing now, or the last mic / connection problem while idle.
   // A live session's pill shows for the whole session ("Mic on · ..."), then why it ended for a few seconds.
+  // A notice (a device change, playback blocked, why it ended) shows over the session's phase for its few seconds.
   const status: MicStatus | null = LIVE
-    ? liveStatusFor(live.phase) ?? (live.notice ? { tone: live.notice.tone, text: live.notice.text } : null)
+    ? (live.notice ? { tone: live.notice.tone, text: live.notice.text } : null) ?? liveStatusFor(live.phase)
     : micStatusFor(phase, remaining) ?? (micError ? { tone: 'error', text: micError } : null)
       ?? (fallbackNote ? { tone: 'info', text: fallbackNote } : null);
   const look: Phase = LIVE ? LIVE_LOOK[live.phase] : phase;
@@ -519,6 +527,18 @@ const MicButtonInner: React.FC<{ raised: boolean; inlineTarget: HTMLElement | nu
           {note}
           {noteAttribution && <GoogleMapsAttribution className="block mt-0.5" />}
         </p>
+      )}
+      {LIVE && live.echo && (
+        // Echo mode: never confused with the real assistant. Shown from the first sign of it (the engine answer, the
+        // token or the agent), in and out of a session.
+        <div
+          data-echo-badge
+          role="status"
+          className={`fixed z-[var(--z-floating)] px-2.5 py-1 rounded-md bg-red-600 text-white text-[11px] font-extrabold tracking-wider uppercase shadow-lg ring-2 ring-white/80 pointer-events-none ${inline ? 'left-1/2 -translate-x-1/2' : 'right-4'}`}
+          style={inline ? { top: 'calc(env(safe-area-inset-top, 0px) + 8px)' } : { bottom: `calc(${micBottom} + 64px)` }}
+        >
+          Echo mode · {live.echo}
+        </div>
       )}
       {LIVE && live.heard && (
         // What the always-on mic picked up, for about 3 s.

@@ -21,6 +21,11 @@ MIC_OPTION=livekit AND the user is allowed AND LiveKit is configured (LIVEKIT_UR
 AGENT_INTERNAL_SECRET); else {"engine": "normal"} (the push-to-talk mic over /ws/voice). It never says which
 condition failed. Same login and rate-limit style (ENGINE_PER_MINUTE a minute per user; Redis down -> 503, the page
 then uses normal).
+
+Echo mode (VOICE_ECHO_MODE=1, livekit_voice/echo_config.py; the agent must run with it too): the token route skips the
+LIVEKIT_VOICE_ALLOWED_USERS allowlist, the trip lookup and ownership check, and the Redis rate limiter; login and the
+MIC_OPTION kill switch stay. Its answer adds "echo": the mode. /api/voice/engine says "livekit" without the allowlist
+and without AGENT_INTERNAL_SECRET (echo mode never calls the backend's brain), and adds "echo" too.
 """
 
 import json
@@ -34,10 +39,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from database import get_db
+from livekit_voice import echo_config
 from models import AuthUser
 from ownership import find_owned_trip
 
-# Must match @server.rtc_session(agent_name=...) in livekit_voice/agent.py.
+# Must match @server.rtc_session(agent_name=...) in livekit_voice/agent.py. Tokens dispatch to echo_config.agent_name()
+# (LIVEKIT_AGENT_NAME, default this one).
 AGENT_NAME = "cruiser-agent"
 TOKENS_PER_MINUTE = 10
 ENGINE_PER_MINUTE = 30
@@ -60,7 +67,13 @@ def livekit_configured() -> bool:
                ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "AGENT_INTERNAL_SECRET"))
 
 
+def livekit_keys_set() -> bool:
+    return all((os.getenv(name) or "").strip() for name in ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"))
+
+
 def engine_for(user_id: str) -> str:
+    if echo_config.echo_mode() is not None:   # echo mode: no allowlist, no agent secret (no brain calls)
+        return "livekit" if (mic_option() == "livekit" and livekit_keys_set()) else "normal"
     return "livekit" if (mic_option() == "livekit" and user_id in allowed_users() and livekit_configured()) else "normal"
 
 
@@ -92,13 +105,17 @@ def build_token_router(get_current_user: Callable[..., AuthUser]) -> APIRouter:
             raise HTTPException(status_code=429, detail="Too many requests. Try again in a minute.")
         if limited:
             raise HTTPException(status_code=503, detail="Voice isn't available right now")
-        return {"engine": engine_for(user.id)}
+        echo = echo_config.echo_mode()
+        return {"engine": engine_for(user.id), **({"echo": echo} if echo else {})}
 
     @router.post("/api/voice/token")
     def voice_token(body: Optional[TokenIn] = Body(default=None),
                     user: AuthUser = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
         if mic_option() != "livekit":       # the kill switch: MIC_OPTION=normal (or unset) -> no LiveKit for anyone
             raise HTTPException(status_code=403, detail="This voice mode isn't enabled for your account")
+        echo = echo_config.echo_mode()      # VOICE_ECHO_MODE=1: no allowlist, no rate limit, no trip
+        if echo:
+            return _token_for(user.id, None, echo)
         if user.id not in allowed_users():   # fail closed: unset / empty list -> nobody
             raise HTTPException(status_code=403, detail="This voice mode isn't enabled for your account")
         limited = _token_rate_limited(user.id)
@@ -118,11 +135,18 @@ def build_token_router(get_current_user: Callable[..., AuthUser]) -> APIRouter:
             if not trip:  # someone else's or unknown: the same answer, so it never tells which
                 raise HTTPException(status_code=404, detail="Trip not found")
             trip_id = trip.id  # normalized ID (the app sends it with or without "trip_")
+        return _token_for(user.id, trip_id, None)
 
+    def _token_for(user_id: str, trip_id: Optional[str], echo: Optional[str]) -> dict:
+        url = os.getenv("LIVEKIT_URL")
+        key = os.getenv("LIVEKIT_API_KEY")
+        secret = os.getenv("LIVEKIT_API_SECRET")
+        if not (url and key and secret):
+            raise HTTPException(status_code=503, detail="Voice isn't available right now")
         room = "voice-" + secrets.token_hex(6)  # a new room every call
         token = (
             AccessToken(key, secret)
-            .with_identity(user.id)  # identity = the session user, never a request param
+            .with_identity(user_id)  # identity = the session user, never a request param
             .with_grants(
                 VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True,
                             can_update_own_metadata=False)
@@ -131,10 +155,10 @@ def build_token_router(get_current_user: Callable[..., AuthUser]) -> APIRouter:
             # user and trip in its metadata (server-signed; the agent reads ctx.job.metadata).
             .with_room_config(
                 RoomConfiguration(agents=[RoomAgentDispatch(
-                    agent_name=AGENT_NAME, metadata=json.dumps({"user_id": user.id, "trip_id": trip_id}))])
+                    agent_name=echo_config.agent_name(), metadata=json.dumps({"user_id": user_id, "trip_id": trip_id}))])
             )
             .to_jwt()
         )
-        return {"url": url, "token": token, "room": room, "trip_id": trip_id}
+        return {"url": url, "token": token, "room": room, "trip_id": trip_id, **({"echo": echo} if echo else {})}
 
     return router
