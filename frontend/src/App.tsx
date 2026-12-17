@@ -56,6 +56,8 @@ const PlaceDetailsPage = React.lazy(() => import('./components/places/PlaceDetai
 const MapLab = import.meta.env.DEV ? React.lazy(() => import('./dev/MapLab')) : null;
 // DEV ONLY: LiveKit audio-path test (/dev/livekit-test). Not linked, and dropped from production builds.
 const LiveKitTest = import.meta.env.DEV ? React.lazy(() => import('./voice/livekit/LiveKitTestPage')) : null;
+// DEV ONLY: the earlier LiveKit page (trip picker, brain replies), kept while the trip path is rebuilt.
+const LiveKitBrainTest = import.meta.env.DEV ? React.lazy(() => import('./voice/livekit/LiveKitBrainTestPage')) : null;
 const MapView = React.lazy(() =>
   import('./components/map/MapView').then((mod) => ({ default: mod.MapView }))
 );
@@ -350,6 +352,9 @@ export default function App() {
                     )}
                     {LiveKitTest && (
                       <Route path="/dev/livekit-test" element={<React.Suspense fallback={null}><LiveKitTest /></React.Suspense>} />
+                    )}
+                    {LiveKitBrainTest && (
+                      <Route path="/dev/livekit-brain-test" element={<React.Suspense fallback={null}><LiveKitBrainTest /></React.Suspense>} />
                     )}
                     {/* Public Auth Route */}
                     <Route path="/login" element={<LoginScreen />} />

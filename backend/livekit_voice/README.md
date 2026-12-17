@@ -330,6 +330,19 @@ first / total ms / error, outcome) and `voice_session {json}` at the end (minute
 seconds incl. barge-in checks, TTS calls / chars / audio seconds, brain turns and errors, acks, lines, barge-in counts,
 health counts, cap refusals, reconnect waits). OpenAI token counts are not recorded (the backend doesn't read them).
 
+## Echo mode: test the audio path only
+
+`VOICE_ECHO_MODE=1` takes the brain off the voice path (no trips, no itineraries); `ECHO_MODE=raw|fixed|transcript`
+chooses what the agent sends back. Raw needs only the three `LIVEKIT_*` variables:
+
+```sh
+VOICE_ECHO_MODE=1 ECHO_MODE=raw .venv/Scripts/python agent.py dev   # agent
+.venv/Scripts/python dev_token.py                                    # token + /dev/livekit-test link
+.venv/Scripts/python test_loopback.py --expect raw -n 10            # headless round trip (no browser)
+```
+
+Run order, the test page, the acceptance numbers and the manual device matrix: [docs/ECHO_TESTING.md](../../docs/ECHO_TESTING.md).
+
 ## Not done yet
 
 A relevance gate for the always-on mic (anything said nearby becomes a turn; big actions still need a Confirm);
