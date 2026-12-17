@@ -32,7 +32,7 @@ from typing import AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tup
 
 from dotenv import load_dotenv
 from livekit import rtc
-from livekit.agents import AgentServer, AutoSubscribe, JobContext, JobProcess, cli
+from livekit.agents import AgentServer, AutoSubscribe, JobContext, JobExecutorType, JobProcess, cli
 from livekit.agents.vad import VADEventType
 from livekit.plugins import silero
 
@@ -210,7 +210,30 @@ ECHO_CONTROL_TYPES = ("echo_speak_test",)   # page -> agent on voice_control, ec
 # -----------------------------------------------------------------------------
 
 logger = logging.getLogger("cruiser-agent")
-server = AgentServer()
+
+
+def worker_pool_settings() -> Tuple[int, JobExecutorType]:
+    """How many job runners to keep warm (each has run prewarm, so the Silero model is already loaded when a session
+    arrives) and whether a job runs in its own process or as a thread of the worker.
+    The SDK's defaults were the stall: `dev` keeps 0 warm runners (prewarm ran only when a session arrived, ~3.7 s on
+    this laptop), `start` keeps one per CPU (16 here: 16 Silero loads in one process, 640 ms event-loop blocks at
+    start), and on Windows every job is a thread of the worker, so a session's work competes with the worker's own
+    LiveKit pings for one GIL. A bad value raises here, at start."""
+    raw_n = os.getenv("LIVEKIT_IDLE_RUNNERS", "1").strip()
+    if not raw_n.isdigit():
+        raise ValueError(f"LIVEKIT_IDLE_RUNNERS must be a whole number >= 0, got {raw_n!r}")
+    raw_x = os.getenv("LIVEKIT_JOB_EXECUTOR", "process").strip().lower()
+    if raw_x not in ("process", "thread"):
+        raise ValueError(f"LIVEKIT_JOB_EXECUTOR must be process or thread, got {raw_x!r}")
+    return int(raw_n), JobExecutorType(raw_x)
+
+
+IDLE_RUNNERS, JOB_EXECUTOR = worker_pool_settings()
+# A process runner on this laptop took 6.96 s to start (spawn + importing this file; prewarm itself 0.24 s) against
+# the SDK's 10 s default, after which it kills the runner and starts another. 30 s keeps a slow start a slow start.
+INIT_RUNNER_TIMEOUT_S = 30.0
+server = AgentServer(num_idle_processes=IDLE_RUNNERS, job_executor_type=JOB_EXECUTOR,
+                     initialize_process_timeout=INIT_RUNNER_TIMEOUT_S)
 
 
 def load_vad() -> silero.VAD:
@@ -240,9 +263,13 @@ def privacy_line() -> str:
 
 
 def prewarm(proc: JobProcess) -> None:
-    # Runs once per worker process, before any session: load the model a single time. Raw echo mode has no VAD.
+    # Runs once per job runner (LIVEKIT_IDLE_RUNNERS are kept warm), before any session: load the model a single
+    # time. Raw echo mode has no VAD.
+    t0 = time.perf_counter()
     if ECHO_MODE != "raw":
         proc.userdata["vad"] = load_vad()
+    logger.info("prewarm done in %.2f s (pid %d, %s runner)", time.perf_counter() - t0, os.getpid(),
+                JOB_EXECUTOR.value)
 
 
 server.setup_fnc = prewarm
@@ -2435,6 +2462,8 @@ async def entrypoint(ctx: JobContext):
 
 if __name__ == "__main__":
     print(privacy_line(), flush=True)   # at worker start, before LiveKit sets up its logging
+    print(f"job runners: {IDLE_RUNNERS} kept warm, {JOB_EXECUTOR.value} each (LIVEKIT_IDLE_RUNNERS, "
+          f"LIVEKIT_JOB_EXECUTOR)", flush=True)
     if ECHO_MODE is not None:
         print(echo_disabled_line(ECHO_MODE), flush=True)
         if ECHO_MODE == "raw":
