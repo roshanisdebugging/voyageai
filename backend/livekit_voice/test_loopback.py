@@ -23,6 +23,12 @@ browser's capture / playout or the sound device: a browser on wired headphones a
     .venv/Scripts/python test_loopback.py                          # raw mode agent, 5 sweeps
     .venv/Scripts/python test_loopback.py -n 10 --wav clip.wav     # fixed / transcript agent, 10 utterances
     .venv/Scripts/python test_loopback.py --expect raw             # exit 1 if the agent runs another mode
+    .venv/Scripts/python test_loopback.py --probe                  # the network alone: no audio, no agent
+
+--probe joins a room with no agent and no audio and reports the network path only: the selected ICE candidate pair
+(host / srflx / prflx / relay; a TURN relay is named with its url), its STUN round-trip times sampled every second,
+the LiveKit Cloud regions ranked for this machine (/settings/regions) and which of them the SFU's media address
+belongs to (DNS match, reverse DNS), plus an ICMP ping to that address as a cross-check.
 
 Exit code 1 when an iteration got nothing back, or the agent never said its mode. Thresholds from the brief are
 printed (met / MISSED) but never change the exit code: the numbers are what matter, not passing.
@@ -30,7 +36,11 @@ Needs only LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET (shell or backend/
 """
 import argparse
 import asyncio
+import ipaddress
 import json
+import socket
+import subprocess
+import urllib.request
 import statistics
 import sys
 import time
@@ -274,13 +284,134 @@ def fmt_inbound(d: Optional[Dict]) -> str:
             f"squeezed -{d['removed_for_acceleration']} samples, jitter buffer {jb} ms")
 
 
+PROBE_S = 20.0
+
+
+def _is_private(addr: str) -> bool:
+    try:
+        return ipaddress.ip_address(addr).is_private
+    except ValueError:
+        return False
+
+
+def _cand(c: Dict) -> str:
+    """A candidate for printing: type and protocol; our own addresses are never printed, only public / private."""
+    where = "private address" if _is_private(c.get("address", "")) else "public address"
+    relay = f", TURN {c['url']} over {c['relay_protocol']}" if c.get("type") == "relay" else ""
+    return f"{c.get('type')} / {c.get('protocol')} ({where}{relay})"
+
+
+def _regions(url: str, token: str) -> List[Dict]:
+    base = url.replace("wss://", "https://").replace("ws://", "http://").rstrip("/")
+    req = urllib.request.Request(base + "/settings/regions", headers={"Authorization": "Bearer " + token})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read()).get("regions", [])
+
+
+def _ping_ms(addr: str, count: int = 10) -> str:
+    """ICMP round trip to addr with the OS ping (Windows or POSIX flags). A blocked ping is reported, not guessed."""
+    flag = "-n" if sys.platform.startswith("win") else "-c"
+    out = subprocess.run(["ping", flag, str(count), addr], capture_output=True, text=True, timeout=60).stdout
+    times = [float(x) for x in __import__("re").findall(r"time[=<]([0-9.]+) ?ms", out)]
+    if not times:
+        return f"no ICMP replies ({count} sent; the SFU may drop ping)"
+    return (f"min {min(times):.0f} | median {statistics.median(times):.0f} | max {max(times):.0f} ms "
+            f"({len(times)}/{count} replies)")
+
+
+async def probe(seconds: float) -> int:
+    """The network path to LiveKit alone (see the module doc). Exit 1 if no candidate pair was selected."""
+    creds = dev_token.mint(dispatch_agent=False)
+    print(f"probe: room {creds['room']}, no agent, no audio, {seconds:.0f} s of samples")
+    room = rtc.Room()
+    t = time.perf_counter()
+    await room.connect(creds["url"], creds["token"])
+    print(f"connect (signal + ICE + DTLS): {(time.perf_counter() - t) * 1000:.0f} ms")
+    samples: Dict[str, List[float]] = {}
+    last: Dict[str, Dict] = {}
+    try:
+        end = time.perf_counter() + seconds
+        while time.perf_counter() < end:
+            await asyncio.sleep(1.0)
+            st = await room.get_rtc_stats()
+            for side in ("publisher", "subscriber"):
+                pair = rtc_stats.selected_pair(getattr(st, f"{side}_stats"))
+                if pair is None:
+                    continue
+                last[side] = pair
+                if pair["current_rtt_ms"] > 0:
+                    samples.setdefault(side, []).append(pair["current_rtt_ms"])
+    finally:
+        await room.disconnect()
+    if not last:
+        print("FAIL: no selected ICE candidate pair in the stats")
+        return 1
+    remote_ips = set()
+    for side, pair in last.items():
+        rtts = samples.get(side, [])
+        rtt = (f"min {min(rtts):.0f} | median {statistics.median(rtts):.0f} | max {max(rtts):.0f} ms "
+               f"({len(rtts)} samples)") if rtts else "no RTT samples"
+        avg = f"{pair['avg_rtt_ms']:.0f} ms over {pair['stun_responses']} STUN checks" if pair["avg_rtt_ms"] else "-"
+        print(f"{side} peer connection ({pair['ice_state']}, pair {pair['state']}, "
+              f"{pair['pair_changes']} pair change(s)):")
+        print(f"  local  {_cand(pair['local'])}")
+        print(f"  remote {_cand(pair['remote'])} [{pair['remote'].get('address')}]:{pair['remote'].get('port')}")
+        print(f"  ICE round trip (current, sampled 1/s): {rtt}; running average {avg}")
+        print(f"  relayed through TURN: {'YES' if 'relay' in (pair['local']['type'], pair['remote']['type']) else 'no'}")
+        if pair["remote"].get("address"):
+            remote_ips.add(pair["remote"]["address"])
+    regions = _regions(creds["url"], creds["token"])
+    print("LiveKit Cloud regions ranked for this machine (/settings/regions, distance from here):")
+    resolved: Dict[str, set] = {}
+    for r in regions:
+        host = r["url"].split("://", 1)[-1].split("/")[0]
+        try:
+            resolved[r["region"]] = {a[4][0] for a in socket.getaddrinfo(host, 443)}
+        except socket.gaierror as err:
+            resolved[r["region"]] = set()
+            print(f"  ({host}: DNS failed: {err})")
+        print(f"  {r['region']:<14} {int(r.get('distance', 0)) / 1000:>7.0f} km")
+    for r in regions[:3]:   # ICMP to each nearest region's signal host: which one the SFU's ping matches
+        host = r["url"].split("://", 1)[-1].split("/")[0]
+        print(f"  ping {r['region']:<14} {_ping_ms(host, 5)}")
+    for ip in sorted(remote_ips):
+        same = [name for name, ips in resolved.items() if ip in ips]
+
+        def shared_bits(a: str, b: str) -> int:   # leading bits two addresses have in common (same family only)
+            x, y = ipaddress.ip_address(a), ipaddress.ip_address(b)
+            if x.version != y.version:
+                return -1
+            width = 32 if x.version == 4 else 128
+            return width - (int(x) ^ int(y)).bit_length()
+
+        closeness = sorted(((max((shared_bits(ip, a) for a in ips), default=-1), name) for name, ips in resolved.items()),
+                           reverse=True)
+        print(f"  shared address prefix with each region's DNS: "
+              + ", ".join(f"{name} /{bits}" for bits, name in closeness if bits >= 0))
+        tied = len(closeness) > 1 and closeness[0][0] == closeness[1][0]
+        net = [closeness[0][1]] if closeness and closeness[0][0] > 0 and not tied else []
+        try:
+            rdns = socket.gethostbyaddr(ip)[0]
+        except (socket.herror, socket.gaierror):
+            rdns = "none"
+        verdict = (f"region {same[0]} (DNS match)" if same else f"region {net[0]} (longest shared address prefix with its DNS: likely, not proof)" if net
+                   else "not determinable from DNS")
+        print(f"SFU media address {ip}: {verdict}; reverse DNS {rdns}")
+        print(f"  ICMP ping: {_ping_ms(ip)}")
+    return 0
+
+
 async def main() -> int:
     ap = argparse.ArgumentParser(description="Headless loopback harness for the echo agent.")
     ap.add_argument("-n", "--iterations", type=int, default=5)
     ap.add_argument("--wav", help="a real spoken WAV (required for fixed / transcript)")
     ap.add_argument("--expect", choices=("raw", "fixed", "transcript"), help="exit 1 if the agent runs another mode")
+    ap.add_argument("--probe", action="store_true", help="the network path only: ICE pair, RTT, SFU region; no audio")
+    ap.add_argument("--probe-seconds", type=float, default=PROBE_S)
     args = ap.parse_args()
     dev_token.load_env()
+    if args.probe:
+        return await probe(args.probe_seconds)
     creds = dev_token.mint()
     print(f"room {creds['room']} as {creds['identity']}")
 
