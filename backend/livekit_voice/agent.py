@@ -1637,6 +1637,10 @@ class Speaker:
         try:
             chunks = stream.chunks().__aiter__()
             while not self.closed:
+                # TODO(normal path, not fixed here): livekit rtc 1.2.1's AudioSource.queued_duration is a Python-side
+                # estimate that never floors at 0, so after one stall it under-reports for the rest of the session.
+                # The gap count here, the ack lead (ACK_LEAD_S) and the "ack's last frames" waits all trust it.
+                # test_loopback.py's Sender keeps its own QueueModel for this reason.
                 queued, waited_from = getattr(self.source, "queued_duration", 0.0), time.perf_counter()
                 pauses = self.pauses
                 try:
