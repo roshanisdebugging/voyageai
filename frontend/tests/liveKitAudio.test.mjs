@@ -23,7 +23,10 @@ check('toggles from the URL', s.capture.echoCancellation && !s.capture.noiseSupp
 s = settingsFromQuery('?ec=maybe&preset=loud');
 check('unknown values are ignored', s.capture.echoCancellation === DEFAULT_SETTINGS.capture.echoCancellation
   && s.publish.preset === DEFAULT_SETTINGS.publish.preset, J(s));
-check('defaults are not mutated', DEFAULT_SETTINGS.capture.noiseSuppression === true && DEFAULT_SETTINGS.publish.dtx === true);
+check('default capture: ec on, ns and agc off', J(DEFAULT_SETTINGS.capture) === J({ echoCancellation: true, noiseSuppression: false, autoGainControl: false }), J(DEFAULT_SETTINGS.capture));
+s = settingsFromQuery('?ns=1&agc=1');
+check('ns and agc can still be turned on by URL', s.capture.noiseSuppression && s.capture.autoGainControl && s.capture.echoCancellation, J(s));
+check('defaults are not mutated', DEFAULT_SETTINGS.capture.noiseSuppression === false && DEFAULT_SETTINGS.publish.dtx === true);
 
 // 2. capture options
 let o = captureOptions({ echoCancellation: true, noiseSuppression: false, autoGainControl: false }, null);

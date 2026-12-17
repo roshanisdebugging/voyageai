@@ -4,6 +4,7 @@
  * Capture (getUserMedia constraints), settable at runtime from the test page or by URL parameter, because the right
  * answer differs per scenario: on a speaker echoCancellation MUST be on; on headphones noiseSuppression and
  * autoGainControl often HURT speech-to-text. channelCount is always 1.
+ * Default for the app's mic: echoCancellation on, noiseSuppression and autoGainControl off.
  *   ?ec=0|1  ?ns=0|1  ?agc=0|1
  * Publish (Opus): dtx (silence suppression; can clip speech onsets), red (redundant audio, helps on lossy links),
  * and the bitrate preset. They apply when the mic is published, so a change takes effect on the next session.
@@ -25,7 +26,7 @@ export interface AudioSettings {
 }
 
 export const DEFAULT_SETTINGS: AudioSettings = {
-  capture: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  capture: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
   publish: { dtx: true, red: true, preset: 'speech' },
   inputDeviceId: null,
   outputDeviceId: null,

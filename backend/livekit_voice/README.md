@@ -179,8 +179,8 @@ failed (the text reply stands, the session carries on).
 **Speak guard (until barge-in, step 7).** The mic stays on. Speech that *starts* while the agent's audio is
 playing, or within `SPEAK_GUARD_TAIL_S` (0.5 s) after it played out, is ignored and logged
 (`speech ignored (agent speaking)`), so the agent can't answer its own voice. `SPEAK_GUARD=0` turns it off.
-The browser's echo cancellation (on by default in livekit-client, with noise suppression, auto gain and voice
-isolation) removes most of the agent's voice from the mic, since Chrome uses the tab's WebRTC playback as its
+The browser's echo cancellation (on by default; the app turns noise suppression and auto gain off,
+`frontend/src/voice/livekit/audioSettings.ts`) removes most of the agent's voice from the mic, since Chrome uses the tab's WebRTC playback as its
 reference; the guard covers what leaks through on a loud speaker. The cost: you can't interrupt Cruiser yet,
 and a reply started within 0.5 s of it finishing is ignored. If it still answers itself on loud speakers,
 raise `SPEAK_GUARD_TAIL_S`.
