@@ -202,5 +202,27 @@ check('push-to-talk pill unchanged', S.micStatusFor('recording', 24)?.text === '
   check('a new session: disarmed again', !w.gone(900_000, false));
 }
 
+
+// 9. Echo mode (backend/livekit_voice/echo_session.py)
+{
+  let e = mapAgentMessage('voice_control', { type: 'agent_mode', echo: 'transcript', sample_rate: 48000 });
+  check('agent_mode -> echo mode', e.length === 1 && e[0].kind === 'agent_mode' && e[0].echo === 'transcript', J(e));
+  e = mapAgentMessage('voice_control', { type: 'agent_mode', echo: null });
+  check('agent_mode without echo -> null', e[0]?.echo === null, J(e));
+  check('agent_mode on the wrong topic is ignored', mapAgentMessage('reply', { type: 'agent_mode', echo: 'raw' }).length === 0);
+  e = mapAgentMessage('voice_control', { type: 'alive', echo: 'raw' });
+  check('alive carries the echo mode', e[0]?.kind === 'alive' && e[0].echo === 'raw', J(e));
+  e = mapAgentMessage('voice_control', { type: 'alive' });
+  check('alive without echo has no echo key', e[0]?.kind === 'alive' && !('echo' in e[0]), J(e));
+  e = mapAgentMessage('reply', { type: 'echo_reply', id: 'utt-003', mode: 'transcript', text: 'hello there' });
+  check('echo_reply -> replied (speaks)', e[0]?.kind === 'replied' && e[0].ids[0] === 'utt-003' && e[0].speaks && e[0].text === 'hello there', J(e));
+  e = mapAgentMessage('reply', { type: 'echo_reply', id: 'utt-004', text: '  ' });
+  check('empty echo_reply does not speak', e[0]?.kind === 'replied' && !e[0].speaks, J(e));
+  check('echo_reply without id is ignored', mapAgentMessage('reply', { type: 'echo_reply', text: 'x' }).length === 0);
+  check('echo_timing spoken: nothing (audio_done ends it)', mapAgentMessage('reply', { type: 'echo_timing', id: 'u', outcome: 'spoken' }).length === 0);
+  e = mapAgentMessage('reply', { type: 'echo_timing', id: 'utt-005', outcome: 'empty_transcript' });
+  check('echo_timing not spoken -> turn_end + audio_end', e.length === 2 && e[0].kind === 'turn_end' && e[1].kind === 'audio_end' && e[1].id === 'utt-005', J(e));
+  check('echo_timing on the wrong topic is ignored', mapAgentMessage('transcript', { type: 'echo_timing', id: 'u', outcome: 'stt_error' }).length === 0);
+}
 console.log(`\n${total - failed}/${total} passed`);
 process.exit(failed ? 1 : 0);

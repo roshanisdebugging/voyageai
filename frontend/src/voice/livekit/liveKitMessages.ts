@@ -13,7 +13,13 @@
  *   topic "voice_control"  {type: "confirm_result", pending_id, ok, reply_text, ui_actions, request_id}
  *                          {type: "session_end", reason: "idle" | "max_length" | "rate_limited" | "demo_limit"
  *                                                     | "stt_down" | "backend_down" | "llm_down" | "stt_limit"}
- *                          {type: "alive"}   (every 5 s: the agent is running; see AgentWatch)
+ *                          {type: "alive", echo?}   (every 5 s: the agent is running; see AgentWatch)
+ *
+ * Echo mode (VOICE_ECHO_MODE=1, backend/livekit_voice/echo_session.py): no reply_meta / ui_actions / confirmations.
+ *   topic "reply"          {type: "echo_reply", id, mode, text}   what the agent is about to say back (nothing to act on)
+ *                          {type: "echo_timing", id, outcome, stt_ms, tts_first_ms, first_frame_ms, gaps, ...}
+ *                          {type: "vad", state, id?}              (the test page's readout only)
+ *   topic "voice_control"  {type: "agent_mode", echo, sample_rate, speak_guard, fixed_text}   once, at start
  *
  * Step 9 failures: the agent says a pre-made line itself (STT / backend / LLM failing) and ends the session with one
  * of the reasons above when a stage stays down. TTS failing is handled here: the reply's text is shown instead
@@ -30,7 +36,8 @@ export type LiveEvent =
   | { kind: 'audio_end'; id: string }                  // played out, or TTS failed
   | { kind: 'turn_end'; id: string }                   // no reply comes for it (skipped / brain error)
   | { kind: 'session_end'; reason: string }
-  | { kind: 'alive' };                                 // the agent's heartbeat (not user activity)
+  | { kind: 'agent_mode'; echo: string | null }        // echo mode: which one the agent runs
+  | { kind: 'alive'; echo?: string };                  // the agent's heartbeat (not user activity); echo: its mode
 
 const TOPICS = new Set(['transcript', 'reply', 'voice_control']);
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -129,8 +136,24 @@ export function mapAgentMessage(topic: string | undefined, raw: unknown): LiveEv
     }
     case 'session_end':
       return topic === 'voice_control' ? [{ kind: 'session_end', reason: str(m.reason, 40) }] : [];
-    case 'alive':
-      return topic === 'voice_control' ? [{ kind: 'alive' }] : [];
+    case 'alive': {
+      if (topic !== 'voice_control') return [];
+      const echo = str(m.echo, 20);
+      return [echo ? { kind: 'alive', echo } : { kind: 'alive' }];
+    }
+    case 'agent_mode':
+      return topic === 'voice_control' ? [{ kind: 'agent_mode', echo: str(m.echo, 20) || null }] : [];
+    case 'echo_reply': {
+      // Echo mode: the reply the page would otherwise get from reply_meta, minus anything to act on.
+      if (topic !== 'reply' || !id) return [];
+      const text = str(m.text, 2000);
+      return [{ kind: 'replied', ids: [id], speaks: !!text.trim(), text }];
+    }
+    case 'echo_timing': {
+      // A turn that will never play (empty transcript, STT error, cap): stop waiting for it.
+      if (topic !== 'reply' || !id || m.outcome === 'spoken' || m.outcome === undefined) return [];
+      return [{ kind: 'turn_end', id }, { kind: 'audio_end', id }];
+    }
     default:
       return [];
   }
