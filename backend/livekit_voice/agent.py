@@ -22,6 +22,7 @@ import asyncio
 import json
 import logging
 import os
+import sys
 import time
 import wave
 from collections import deque
@@ -35,16 +36,44 @@ from livekit.agents import AgentServer, AutoSubscribe, JobContext, JobProcess, c
 from livekit.agents.vad import VADEventType
 from livekit.plugins import silero
 
-import acks
-import brain_client
-import tts_live
-import stt_compare
-from stt_compare import describe, describe_counts, transcribe_both
+import echo_config
 
 HERE = Path(__file__).parent
 # Same keys file as the backend (LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET).
-# A variable already set in the shell wins over .env.
+# A variable already set in the shell wins over .env. Loaded before the imports below so echo mode is known before
+# deciding what to import (it used to be loaded right after them; the modules below read their settings per call).
 load_dotenv(HERE.parent / ".env")
+
+# ---- Echo mode (VOICE_ECHO_MODE=1, echo_config.py) --------------------------------------------------------------
+# None = off (today's behaviour). "raw" / "fixed" / "transcript": the voice transport alone, no brain. A bad ECHO_MODE
+# raises here, at start.
+ECHO_MODE = echo_config.echo_mode()
+ECHO_FIXED_TEXT = echo_config.fixed_text()
+# Echo mode: the brain (brain_client -> /internal/voice/turn) is never imported. BrainTurns stays in this file but is
+# never constructed, so nothing reaches brain_client (if something did, it would fail loudly on None).
+if ECHO_MODE is None:
+    import brain_client
+else:
+    brain_client = None  # type: ignore[assignment]
+# Raw mode: no STT, no TTS, no Sarvam, no Redis client: those modules are not imported at all, so raw mode needs only
+# the three LiveKit variables.
+if ECHO_MODE != "raw":
+    import acks
+    import tts_live
+    import stt_compare
+    from stt_compare import describe, describe_counts, transcribe_both
+else:
+    acks = tts_live = stt_compare = None  # type: ignore[assignment]
+    describe = describe_counts = transcribe_both = None  # type: ignore[assignment]
+# What echo mode turns off whatever its own variable says. Their old values are kept for the startup line.
+ECHO_FORCED_OFF: Dict[str, str] = {}
+if ECHO_MODE is not None:
+    for _name, _off in (("STT_COMPARE", "0"), ("VOICE_DEBUG_STORE", "false"), ("BARGE_IN", "0"), ("ACK_AFTER_S", "0")):
+        ECHO_FORCED_OFF[_name] = os.getenv(_name, "")
+        os.environ[_name] = _off   # read again below (BARGE_IN, ACK_AFTER_S) and per call (STT_COMPARE)
+    if ECHO_MODE == "raw":
+        ECHO_FORCED_OFF["SPEAK_GUARD"] = os.getenv("SPEAK_GUARD", "")
+        os.environ["SPEAK_GUARD"] = "0"   # the guard would suppress the loopback itself
 
 # ---- Tunable settings -------------------------------------------------------
 ACTIVATION_THRESHOLD = 0.6  # silero activation_threshold (deactivation = plugin default, 0.6 - 0.15)
@@ -172,6 +201,12 @@ BARGE_IN_ECHO_MATCH = parse_echo_match(os.getenv("BARGE_IN_ECHO_MATCH", "off"))
 BARGE_IN_ECHO_WINDOW_S = 1.5
 BARGE_IN_ECHO_RECHECK_S = 1.0
 BARGE_IN_ECHO_MAX_CHECKS = 4
+# Echo mode, raw: the mic is read at 48000 Hz, the rate WebRTC decodes Opus at (no resampling), and the agent's track
+# is created at the same rate, so the loopback is never pitch / speed shifted. A first frame at another rate is an
+# error (logged and the loopback stops), never resampled quietly.
+RAW_SAMPLE_RATE = 48000
+RAW_ACTIVITY_DBFS = -45.0   # raw mode has no VAD: a mic frame louder than this counts as speech for the idle timer
+ECHO_CONTROL_TYPES = ("echo_speak_test",)   # page -> agent on voice_control, echo mode only
 # -----------------------------------------------------------------------------
 
 logger = logging.getLogger("cruiser-agent")
@@ -189,7 +224,8 @@ def load_vad() -> silero.VAD:
 
 
 def debug_store_on() -> bool:
-    """The backend's voice debug store rule (voice/debug_store.enabled): VOICE_DEBUG_STORE=true and a database URL."""
+    """The backend's voice debug store rule (voice/debug_store.enabled): VOICE_DEBUG_STORE=true and a database URL.
+    Echo mode sets VOICE_DEBUG_STORE=false in this process (and never calls the backend, which owns the store)."""
     return ((os.getenv("VOICE_DEBUG_STORE") or "").strip().lower() == "true"
             and bool((os.getenv("VOICE_DEBUG_DATABASE_URL") or "").strip()))
 
@@ -204,8 +240,9 @@ def privacy_line() -> str:
 
 
 def prewarm(proc: JobProcess) -> None:
-    # Runs once per worker process, before any session: load the model a single time.
-    proc.userdata["vad"] = load_vad()
+    # Runs once per worker process, before any session: load the model a single time. Raw echo mode has no VAD.
+    if ECHO_MODE != "raw":
+        proc.userdata["vad"] = load_vad()
 
 
 server.setup_fnc = prewarm
@@ -396,13 +433,19 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
                   ignore: Optional[Callable[[], bool]] = None,
                   activity: Optional[Callable[[], None]] = None,
                   barge: Optional["BargeIn"] = None,
-                  gate: Optional["BrainTurns"] = None) -> None:
+                  gate: Optional["BrainTurns"] = None,
+                  on_vad: Optional[Callable[[str], None]] = None) -> None:
     """Push mic frames through one VAD stream and act on its events.
     ignore(): True while the agent is speaking (Speaker.guarded); speech that starts then is ignored entirely.
     activity(): called when the user's (not ignored) speech starts and ends (the idle timer).
     barge (BARGE_IN=1, used instead of ignore): speech that starts while the agent speaks is a candidate; barge
-    decides (pause / commit / resume) as it goes, and at its end whether it is kept (committed) or ignored."""
+    decides (pause / commit / resume) as it goes, and at its end whether it is kept (committed) or ignored.
+    on_vad(state) (echo mode's page readout; None = nothing): "speech_started", "speech_ended", "dropped", "ignored"."""
     stream = vad.stream()
+
+    def vad_state(state: str) -> None:
+        if on_vad is not None:
+            on_vad(state)
 
     async def pump() -> None:
         async for frame in frames:
@@ -440,6 +483,7 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
             if ev.type == VADEventType.START_OF_SPEECH and ignore is not None and ignore():
                 ignoring = True
                 logger.info("t=%.2fs speech ignored (agent speaking)", ev.timestamp)
+                vad_state("ignored")
 
             elif ev.type == VADEventType.END_OF_SPEECH and ignoring:
                 ignoring = False
@@ -459,6 +503,7 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
                 candidate = barge is not None and barge.start(ev.timestamp)
                 logger.info("t=%.2fs speech started%s", ev.timestamp, " (agent speaking: barge-in candidate)"
                             if candidate else "")
+                vad_state("speech_started")
 
             elif ev.type == VADEventType.INFERENCE_DONE and ev.speaking and in_speech:
                 buf.extend(f.data.tobytes() for f in ev.frames)
@@ -491,9 +536,11 @@ async def run_vad(frames: AsyncIterator[rtc.AudioFrame], vad: silero.VAD,
                 if ev.speech_duration < (gate.min_utterance() if gate else MIN_UTTERANCE_S):
                     stats.dropped += 1
                     logger.info("t=%.2fs dropped (too short, %.2f s)", ev.timestamp, ev.speech_duration)
+                    vad_state("dropped")
                 else:
                     if short and gate:
                         gate.mark_short()       # read by reserve() inside on_utterance
+                    vad_state("speech_ended")
                     await close_piece(ev.speech_duration - offset, ev.timestamp)
                 buf = []
 
@@ -549,6 +596,8 @@ def parse_page_message(data: bytes) -> Optional[Dict]:
     if kind in ("confirm", "cancel", "draft_done"):
         return {"type": kind, "pending_id": _short_str(msg.get("pending_id"), 40),
                 "request_id": _short_str(msg.get("request_id"), 40)}
+    if kind in ECHO_CONTROL_TYPES and ECHO_MODE is not None:   # the test page's "Speak test line"
+        return {"type": kind}
     return None
 
 
@@ -1073,12 +1122,14 @@ class Speaker:
     GAP_SLACK_S = 0.02   # a wait for the next chunk longer than the audio still queued (+ this) is a gap
 
     def __init__(self, source, publish: Publish, stats: SessionStats,
-                 synth: Callable[[str, Optional[str]], "tts_live.Speech"] = tts_live.synthesize,
+                 synth: Optional[Callable[[str, Optional[str]], "tts_live.Speech"]] = None,
                  guard: bool = SPEAK_GUARD, tail_s: float = SPEAK_GUARD_TAIL_S,
                  streaming: Optional[bool] = None, open_stream: Optional[Callable] = None,
                  on_interrupted: Optional[Callable[[str, int, Optional[int], Optional[int]], None]] = None,
                  on_item_done: Optional[Callable[[str, Dict], None]] = None):
-        self.source, self.publish, self.stats, self.synth = source, publish, stats, synth
+        # synth default: tts_live.synthesize, looked up here (raw echo mode never imports tts_live nor makes a Speaker)
+        self.source, self.publish, self.stats = source, publish, stats
+        self.synth = synth or tts_live.synthesize
         # Step 9: (rid, {tts counts / timings / codes}) when a queued item ends (played, cut, dropped, failed).
         self.on_item_done = on_item_done
         # Step 7 stage 3: (rid, played_ms, total_ms or None, received_ms or None) for each reply cut or dropped by
@@ -1243,8 +1294,12 @@ class Speaker:
                     first_ms = total_ms = speech.tts_ms
                     error = speech.error
                 self.stats.tts_audio_s += audio_s
+                now = self._now or {}
+                first_frame = now.get("first_frame_s")   # "speech ended" -> first frame pushed to the track
                 info.update(tts_audio_s=round(audio_s, 2), tts_first_ms=first_ms, tts_total_ms=total_ms,
-                            tts_error=error, interrupted=bool(sub is not None and sub.cancelled()) or None)
+                            tts_error=error, interrupted=bool(sub is not None and sub.cancelled()) or None,
+                            first_frame_ms=int(first_frame * 1000) if first_frame is not None else None,
+                            gaps=now.get("gaps"))
             if self.on_item_done is not None:
                 self.on_item_done(rid, {k: v for k, v in info.items() if v is not None})
         except Exception as err:
@@ -1537,6 +1592,8 @@ class Speaker:
                     first = False
                     after = time.perf_counter() - ended
                     self.stats.first_audio_after_s.append(after)
+                    if self._now is not None:
+                        self._now["first_frame_s"], self._now["gaps"] = after, 0   # REST: all audio at once
                     logger.info("%s tts %.2f s (%.2f s of audio) | speech ended -> first audio %.2f s", rid,
                                 speech.tts_ms / 1000, len(speech.pcm) / 2 / speech.sample_rate, after)
             if not self.closed:
@@ -1586,9 +1643,15 @@ class Speaker:
                     chunk = await chunks.__anext__()
                 except StopAsyncIteration:
                     break
+                waited = time.perf_counter() - waited_from
                 if (after is not None and pauses == self.pauses and not self.paused
-                        and time.perf_counter() - waited_from > queued + self.GAP_SLACK_S):
-                    gaps += 1   # the track ran dry before this chunk came
+                        and waited > queued + self.GAP_SLACK_S):
+                    gaps += 1   # the track ran dry before this chunk came: an audible underrun
+                    if self._now is not None:
+                        self._now["gaps"] = gaps
+                    logger.warning("%s playout gap %d: waited %.0f ms for the next TTS chunk with only %.0f ms queued "
+                                   "on the track (queue now %.0f ms)", rid, gaps, waited * 1000, queued * 1000,
+                                   getattr(self.source, "queued_duration", 0.0) * 1000)
                 data = rest + chunk
                 full = len(data) - len(data) % step
                 rest = data[full:]
@@ -1599,6 +1662,8 @@ class Speaker:
                     if after is None:
                         after = time.perf_counter() - ended
                         self.stats.first_audio_after_s.append(after)
+                        if self._now is not None:
+                            self._now["first_frame_s"], self._now["gaps"] = after, 0
             if rest and not self.closed:
                 for frame in pcm_frames(rest, rate):   # the last frame, padded with silence
                     await self._push(frame)
@@ -1615,7 +1680,7 @@ class Speaker:
                         " (REST fallback)" if stream.fallback else "",
                         f", broken: {stream.error}" if stream.broken else "", after or 0.0)
             self._end_sent()
-            await self._send({"type": "reply_audio_done", "id": rid, "tts_total_ms": stream.total_ms,
+            await self._send({"type": "reply_audio_done", "id": rid, "tts_total_ms": stream.total_ms, "gaps": gaps,
                               **({"tts_error": stream.error} if stream.broken else {})}, rid)
         finally:
             self.playing = False
@@ -2037,9 +2102,10 @@ async def mic_frames(track: rtc.Track) -> AsyncIterator[rtc.AudioFrame]:
 
 
 async def heartbeat(send: Callable[[str], Awaitable[None]], running: Callable[[], bool],
-                    every: float = HEARTBEAT_S) -> None:
-    """{"type": "alive"} every `every` s while running() (the page's dead-agent check). A failed send is skipped."""
-    message = json.dumps({"type": "alive"})
+                    every: float = HEARTBEAT_S, extra: Optional[Dict] = None) -> None:
+    """{"type": "alive"} every `every` s while running() (the page's dead-agent check). A failed send is skipped.
+    extra: more fields in each one (echo mode: {"echo": mode}, so a page that joined late still shows the badge)."""
+    message = json.dumps({"type": "alive", **(extra or {})})
     while running():
         try:
             await send(message)
@@ -2076,8 +2142,28 @@ def session_record(stats: SessionStats, minutes: float, end_reason: Optional[str
     }
 
 
-@server.rtc_session(agent_name="cruiser-agent")
+def echo_disabled_line(mode: str) -> str:
+    """The one startup line: what echo mode turned off (with the value it overrode) and what stays on."""
+    def was(name: str) -> str:
+        value = ECHO_FORCED_OFF.get(name, "")
+        return f" (was {value})" if value else ""
+    off = ["brain / itinerary / tools (brain_client not imported, /internal/voice/turn never called)",
+           "backend warm-up", f"barge-in{was('BARGE_IN')}", f"stt compare{was('STT_COMPARE')}",
+           f"acks{was('ACK_AFTER_S')}", "health failure lines", f"voice debug store{was('VOICE_DEBUG_STORE')}",
+           "tts REST fallback"]
+    if mode == "raw":
+        off += ["VAD", "STT", "TTS", f"speak guard{was('SPEAK_GUARD')}"]
+    kept = (f"stt cap {STT_PER_MIN}/min, turn log, heartbeat, idle {IDLE_TIMEOUT_S:.0f} s, max {MAX_SESSION_S:.0f} s"
+            + ("" if mode == "raw" else f", speak guard {'on' if SPEAK_GUARD else 'OFF (SPEAK_GUARD=0)'}"))
+    return f"ECHO MODE {mode}: disabled {', '.join(off)} | kept: {kept}"
+
+
+@server.rtc_session(agent_name=echo_config.agent_name())
 async def entrypoint(ctx: JobContext):
+    if ECHO_MODE is not None:   # VOICE_ECHO_MODE=1: the transport alone; everything below is bypassed, not removed
+        import echo_session   # its own module; it uses this module's classes (passed in, never re-imported)
+        await echo_session.run(ctx, ECHO_MODE, sys.modules[__name__])
+        return
     vad: silero.VAD = ctx.proc.userdata["vad"]  # loaded once in prewarm
     room_name = ctx.room.name
     stats = SessionStats()
@@ -2345,4 +2431,9 @@ async def entrypoint(ctx: JobContext):
 
 if __name__ == "__main__":
     print(privacy_line(), flush=True)   # at worker start, before LiveKit sets up its logging
+    if ECHO_MODE is not None:
+        print(echo_disabled_line(ECHO_MODE), flush=True)
+        if ECHO_MODE == "raw":
+            print(f"ECHO MODE raw: mic read at {RAW_SAMPLE_RATE} Hz, agent track {RAW_SAMPLE_RATE} Hz. HEADPHONES "
+                  "REQUIRED: on a laptop speaker the loopback feeds back.", flush=True)
     cli.run_app(server)
