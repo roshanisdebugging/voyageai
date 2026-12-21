@@ -69,6 +69,20 @@ no itinerary, no navigation, no confirm card.
 It measures this process → LiveKit → agent → LiveKit → this process. It does **not** include the browser's capture,
 playout or the sound device; a real browser adds those on top.
 
+### Speech-to-text alone: REST against Sarvam Realtime
+
+`stt_stream_probe.py` sends the agent's own recordings both ways, one right after the other in the same run. Both see
+the same network, so the difference between them holds on a bad line too. The agent does not use this file.
+
+```sh
+.venv/Scripts/python stt_stream_probe.py --label hotspot --rounds 3        # about 1 min and Rs 0.55 a round
+.venv/Scripts/python stt_stream_probe.py --pool --report recordings/stage1/hotspot-*.jsonl
+```
+
+It needs a clip list, `recordings/stage1_clips.txt` (gitignored, like the recordings): one `<wav> <tag>` per line, with
+the tag `one-word` for one-word turns. Every time is from the end of the turn (the clip's last sample, after the VAD's
+silence) to the transcript.
+
 ## What you should see and hear
 
 ### Headphones on (wired)
