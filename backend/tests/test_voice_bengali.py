@@ -55,6 +55,7 @@ database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'bn.db')}", c
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import places  # noqa: E402
 import booking_flow as BF  # noqa: E402
@@ -65,7 +66,7 @@ from trip_purpose import classify_purpose  # noqa: E402
 from voice import agent, booking_voice as BV, draft as D, languages as L, pipeline, stt, tts  # noqa: E402
 from voice.confirm_words import is_positive_confirmation  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 
 results = []

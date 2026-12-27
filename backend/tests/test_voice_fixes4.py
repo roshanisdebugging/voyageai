@@ -40,6 +40,7 @@ database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=dat
 
 from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import places  # noqa: E402
 import weather_service  # noqa: E402
@@ -50,7 +51,7 @@ from trip_lifecycle import today_ist  # noqa: E402
 from voice import agent, lang, pipeline  # noqa: E402
 from voice.tools import lookups  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)

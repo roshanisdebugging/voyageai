@@ -42,6 +42,9 @@ database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'nearby.db')}
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402,F401  (registers all models)
+from routers.places import build_places_router  # noqa: E402
+import deps  # noqa: E402
+from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import places  # noqa: E402
 from models_trip import TripModel  # noqa: E402
@@ -285,14 +288,18 @@ check("seven matching results followed by labeled alternatives", all(p["name"].s
 check("ranking leaves the raw cache alone", not any("checkMenu" in p for p in FakeTextSearch.answer))
 park = {"category": "Park", "name": "Park"}
 check("mixed map keeps the park in place", rank_food_slots([ten[0], park, ten[-1]], "NON_VEGETARIAN")[1] is park)
+get_nearby_places = next(r.endpoint for r in build_places_router(deps.get_current_user).routes
+                         if r.name == "get_nearby_places")   # the REST handler
+
+
 async def compare_food_surfaces():
     user = SimpleNamespace(id=USER)
     with database.SessionLocal() as db, mock.patch.object(gms, "search_nearby_places", return_value=FakeTextSearch.answer):
-        ws = await main.process_ws_action("places:nearby", {"lat": ME[0], "lng": ME[1], "tripId": TRIP_ID},
+        ws = await ws_app.process_ws_action("places:nearby", {"lat": ME[0], "lng": ME[1], "tripId": TRIP_ID},
                                           db, None, session=(user, None, None))
-        rest = await main.get_nearby_places(lat=ME[0], lng=ME[1], category="food", trip_id=TRIP_ID,
+        rest = await get_nearby_places(lat=ME[0], lng=ME[1], category="food", trip_id=TRIP_ID,
                                             current_user=user, db=db)
-        local = await main.get_nearby_places(lat=ME[0], lng=ME[1], category="food", current_user=user, db=db)
+        local = await get_nearby_places(lat=ME[0], lng=ME[1], category="food", current_user=user, db=db)
         check("Food page and sheet give the same trip ranking", ws == rest and rest[0]["name"].startswith("Pure Veg"))
         check("same location without the trip uses the profile", local[0]["name"].startswith("Chicken House"))
 

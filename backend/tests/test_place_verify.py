@@ -44,6 +44,7 @@ database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'verify.db')}
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import place_verify as PV  # noqa: E402
 import place_lookup as PCI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -54,7 +55,7 @@ from schemas_itinerary import GeneratedItinerarySchema  # noqa: E402
 from services.google_maps_service import GoogleQuotaError  # noqa: E402
 from trip_lifecycle import today_ist  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)

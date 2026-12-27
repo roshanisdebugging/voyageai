@@ -36,6 +36,7 @@ database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'voice6.db')}
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import itinerary_service as svc  # noqa: E402
 import weather_service  # noqa: E402
@@ -47,7 +48,7 @@ from trip_lifecycle import MAX_BUDGET_INR, MIN_BUDGET_INR, today_ist  # noqa: E4
 from voice import agent, draft as D, pending as P  # noqa: E402
 from voice.tools import smart  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 
 results = []

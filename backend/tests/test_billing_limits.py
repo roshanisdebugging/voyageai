@@ -8,11 +8,13 @@ from tests.fake_billing_setup import (NOW, activate, check, client, database, de
                                       status, subscribe)
 
 import demo
+import deps
 import services.google_maps_service as maps
 import tour_guide_service
 from billing import limits
 from fastapi import HTTPException
 from models_trip import TripModel
+from routers import ws_app
 from trip_lifecycle import today_ist
 
 os.environ["LIMITS_ENABLED"] = "true"
@@ -46,9 +48,9 @@ async def _no_limit():
     return True
 
 
-for limiter in (main.ai_trip_limiter, main.places_limiter, main.general_limiter):
+for limiter in (deps.ai_trip_limiter, deps.places_limiter, deps.general_limiter):
     main.app.dependency_overrides[limiter] = _no_limit
-main.check_ws_rate_limit = lambda *args: _no_limit()   # the connection's general limit
+ws_app.check_ws_rate_limit = lambda *args: _no_limit()   # the connection's general limit
 real_rate_check = limits._check_chat_rate
 limits._check_chat_rate = lambda user_id: None
 

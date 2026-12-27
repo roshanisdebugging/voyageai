@@ -42,6 +42,7 @@ database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'booking.db')
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import booking_flow as BF  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -50,14 +51,14 @@ from redis_client import redis_conn  # noqa: E402
 from trip_lifecycle import today_ist  # noqa: E402
 from voice import agent, booking_voice as V, pending as P  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 
 
 async def _no_ws_limit(*a, **k):   # this script sends a few hundred frames a minute; the limiter is tested elsewhere
     return None
 
 
-main.check_ws_rate_limit = _no_ws_limit
+ws_app.check_ws_rate_limit = _no_ws_limit
 database.Base.metadata.create_all(bind=database.engine)
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)

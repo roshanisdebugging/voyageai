@@ -76,13 +76,14 @@ database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=dat
 
 from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from voice import agent, debug_store, error_log, pipeline  # noqa: E402
 from voice.tools import lookups  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)

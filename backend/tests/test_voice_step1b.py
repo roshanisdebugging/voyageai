@@ -65,6 +65,7 @@ database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=dat
 
 from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import tts_service  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
@@ -77,7 +78,7 @@ def echo_agent(text, language, **kw):
     """Step 1b behaviour: echo what was heard. Step 2 (the real agent) is tested in test_voice_step2."""
     return AgentResult(f"Aapne kaha: {text}", action="reply")
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)

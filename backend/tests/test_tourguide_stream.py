@@ -35,12 +35,13 @@ database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'app.db')}", 
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import tour_guide_service as tg  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)
@@ -329,7 +330,8 @@ check("emergency: EMERGENCY prompt kept, OpenAI still first",
 # ---------------------------------------------------------------- 10. auth + rate limit on the stream route
 r = client.post("/api/tour-guide/chat/stream", json={"message": "Hawa Mahal"})
 check("stream route needs login (401)", r.status_code == 401, r.status_code)
-route = next(rt for rt in main.app.routes if getattr(rt, "path", "") == "/api/tour-guide/chat/stream")
+route = next(rt for mounted in main.app.routes for rt in getattr(getattr(mounted, "original_router", None), "routes", [])
+             if rt.path == "/api/tour-guide/chat/stream")
 check("stream route passes the chat message gate",
       "_gate_chat_message" in route.endpoint.__code__.co_names, None)
 

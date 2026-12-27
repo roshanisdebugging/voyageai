@@ -17,6 +17,7 @@ def check(name, cond, detail=""):
 
 import ai_provider  # noqa: E402
 import main  # noqa: E402
+import deps  # noqa: E402
 import models_itinerary as MI  # noqa: E402
 import models_trip  # noqa: E402
 from tests import open_places_fixtures as FX  # noqa: E402
@@ -28,7 +29,7 @@ async def _no_limit():
     return True
 
 
-for limiter in (main.ai_trip_limiter, main.places_limiter, main.general_limiter):
+for limiter in (deps.ai_trip_limiter, deps.places_limiter, deps.general_limiter):
     main.app.dependency_overrides[limiter] = _no_limit
 
 START = FX.thursday_start()

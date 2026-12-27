@@ -39,7 +39,9 @@ database.engine = create_engine(f"sqlite:///{os.path.join(tempfile.mkdtemp(prefi
                                 connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+import auth  # noqa: E402
 import main  # noqa: E402  (runs init_db: tables and plan catalogue)
+from routers import ws_app  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import payment_models as pm  # noqa: E402
@@ -47,7 +49,7 @@ from billing import razorpay_api, routes  # noqa: E402
 from models import AuthUser  # noqa: E402
 from models_db import AuthUserModel  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 client = TestClient(main.app)
 failures = []
 
@@ -106,8 +108,8 @@ def _session_user(db, token):
     return user, None, None
 
 
-real_get_session_user = main.auth.get_session_user   # for tests of the real lookup
-main.auth.get_session_user = _session_user
+real_get_session_user = auth.get_session_user   # for tests of the real lookup
+auth.get_session_user = _session_user
 
 with database.SessionLocal() as _db:
     for plan in _db.query(pm.SubscriptionPlan).filter(pm.SubscriptionPlan.billing_interval != "NONE"):

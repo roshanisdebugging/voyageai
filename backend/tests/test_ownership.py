@@ -32,13 +32,14 @@ database.engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_sam
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import trip_lifecycle  # noqa: E402
 trip_lifecycle.PLANNER_AVAILABLE = True   # these checks are about creating trips
 from fastapi.testclient import TestClient  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from task_queue import TASK_QUEUE_KEY  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)
@@ -110,8 +111,8 @@ with client.websocket_connect("/ws/app") as ws_a, client.websocket_connect("/ws/
     f = call(ws_a, "trips:get_stays", {"trip_id": trip_id}, tok_a)
     check("user A can read own trip stays (WS)", f["status"] == 200)
 
-    owner_conns = [c for c, u in main.connection_registry.connection_users.items() if u]
-    users = set(main.connection_registry.connection_users.values())
+    owner_conns = [c for c, u in ws_app.connection_registry.connection_users.items() if u]
+    users = set(ws_app.connection_registry.connection_users.values())
     check("registry knows which user owns each socket", len(owner_conns) == 2 and len(users) == 2)
 
 # REST paths
@@ -137,7 +138,7 @@ for raw in redis_conn.lrange(TASK_QUEUE_KEY, 0, -1):
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)
 for key in redis_conn.scan_iter("session_cache:*"):
-    if redis_conn.get(key) in {u for u in main.connection_registry.connection_users.values()}:
+    if redis_conn.get(key) in {u for u in ws_app.connection_registry.connection_users.values()}:
         redis_conn.delete(key)
 print(f"removed {removed} queued test jobs")
 

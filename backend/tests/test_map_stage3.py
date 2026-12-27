@@ -37,6 +37,7 @@ database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'map3.db')}",
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import places  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -46,7 +47,7 @@ from services import routes_service as rs  # noqa: E402
 from voice import agent  # noqa: E402
 from voice.tools import lookups  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)

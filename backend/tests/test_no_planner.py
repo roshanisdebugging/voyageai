@@ -11,6 +11,7 @@ from tests.fake_billing_setup import check as _check, client, database, finish, 
 
 import itinerary_service as svc
 import main
+import deps  # noqa: E402
 import trip_actions
 import trip_lifecycle
 from billing import limits
@@ -32,7 +33,7 @@ async def _no_limit():
 os.environ["LIMITS_ENABLED"] = "true"
 os.environ.pop("DEMO_MODE", None)
 search = FX.install()
-for limiter in (main.ai_trip_limiter, main.places_limiter, main.general_limiter):
+for limiter in (deps.ai_trip_limiter, deps.places_limiter, deps.general_limiter):
     main.app.dependency_overrides[limiter] = _no_limit
 QUEUED = []
 trip_lifecycle.enqueue_itinerary_generation = lambda trip_id: QUEUED.append(trip_id) or True

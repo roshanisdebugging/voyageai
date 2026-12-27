@@ -47,8 +47,8 @@ def statements(call):
 def ws_itinerary(trip_id):
     async def run():
         with database.SessionLocal() as db:
-            import main
-            return await main.process_ws_action("trips:get_itinerary", {"trip_id": trip_id}, db, None,
+            from routers import ws_app
+            return await ws_app.process_ws_action("trips:get_itinerary", {"trip_id": trip_id}, db, None,
                                                 session=(_users["tess"], None, None))
     return asyncio.run(run())
 

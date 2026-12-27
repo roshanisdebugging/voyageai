@@ -8,7 +8,7 @@ them; and for every trip the Travel Style line came from the account's saved pre
 
 This test runs the REAL path with a fake voice model and a fake Google (no real AI or Google call):
   VOICE: run_agent turns -> the open_review prefill -> the REAL frontend sanitizePrefill + wizard state + payload builder
-         (node frontend/tests/wizardBridge.mjs) -> the WS dispatch main.process_ws_action("trips:create")
+         (node frontend/tests/wizardBridge.mjs) -> the WS dispatch ws_app.process_ws_action("trips:create")
   FORM:  the wizard's state -> the REAL payload builder (wizardBridge.mjs form) -> POST /api/trips (the REST fallback)
 and checks that the trips row holds purpose_type=event, purpose_text and base_area_json. A leisure trip through the same
 path is the control: no text, no area.
@@ -49,7 +49,9 @@ import database  # noqa: E402
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'e2e.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+import auth  # noqa: E402
 import main  # noqa: E402
+from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import places  # noqa: E402
 import trip_lifecycle  # noqa: E402
@@ -60,7 +62,7 @@ from redis_client import redis_conn  # noqa: E402
 from trip_lifecycle import budget_level_for, today_ist  # noqa: E402
 from voice import agent, draft as D, pending as P  # noqa: E402
 
-main.SessionLocal = database.SessionLocal
+ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
 
 results = []
@@ -160,7 +162,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
           {"purposeType", "purposeText", "baseArea"} <= set(payload) and payload["purposeType"] == "event", sorted(payload))
     payload["clientRequestId"] = f"req_{uuid.uuid4().hex[:8]}"
     with database.SessionLocal() as db:
-        created = asyncio.run(main.process_ws_action("trips:create", payload, db, None, session=SESSION))
+        created = asyncio.run(ws_app.process_ws_action("trips:create", payload, db, None, session=SESSION))
     check("WS trips:create response carries the fields", created["purposeType"] == "event" and created["baseArea"]["name"]
           == "Electronic City")
     budget = assert_event_trip("voice", created["id"], "hackathon")
@@ -185,7 +187,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     check("REAL frontend: the form payload keeps the three fields",
           {"purposeType", "purposeText", "baseArea"} <= set(form_payload), sorted(form_payload))
     form_payload["clientRequestId"] = f"req_{uuid.uuid4().hex[:8]}"
-    with mock.patch.object(main.auth, "get_session_user", lambda db, token: SESSION), TestClient(main.app) as client:
+    with mock.patch.object(auth, "get_session_user", lambda db, token: SESSION), TestClient(main.app) as client:
         res = client.post("/api/trips", json=form_payload, headers={"Authorization": "Bearer test-token-not-real"})
     check("POST /api/trips -> 201 with the fields", res.status_code == 201 and res.json().get("purposeType") == "event",
           f"{res.status_code} {res.text[:200]}")
@@ -196,7 +198,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     leisure = bridge("form", dict(state, purposeType="leisure", purposeText="", baseArea=None))
     leisure["clientRequestId"] = f"req_{uuid.uuid4().hex[:8]}"
     with database.SessionLocal() as db:
-        lt = asyncio.run(main.process_ws_action("trips:create", leisure, db, None, session=SESSION))
+        lt = asyncio.run(ws_app.process_ws_action("trips:create", leisure, db, None, session=SESSION))
     check("leisure row: purpose_type leisure, no text, no area", row(lt["id"])[:3] == ("leisure", None, None), row(lt["id"]))
 
 with database.SessionLocal() as db:
