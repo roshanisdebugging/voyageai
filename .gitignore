@@ -48,7 +48,6 @@ AGENTS.md
 AGENTS.override.md
 /.agents/
 /.codex/
-/CLAUDE.md
 /setup-voyageai-codex.sh
 
 # Voice test recordings, local only
@@ -89,6 +88,9 @@ Thumbs.db
 *.key
 *.p12
 credentials*.json
+
+# Unfixed security weaknesses: local only, never commit
+SECURITY_NOTES.md
 
 # Local AI tool config
 .claudeignore
