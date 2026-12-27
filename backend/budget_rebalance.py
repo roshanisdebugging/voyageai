@@ -352,7 +352,7 @@ def validate_candidates(raw: Any, rows: Dict[str, ActivityRow], trip, direction:
     # Google unavailable / limit reached / too slow = kept and marked unchecked.
     found: Dict[int, Tuple[Optional[Dict[str, Any]], str]] = {}
     if verify and pool is None:
-        import plan_card_itinerary as PCI
+        import place_lookup as PCI
         from place_verify import VERIFY_RADIUS_KM
         dest = trip.destination if isinstance(trip.destination, dict) else {}
         city = str(dest.get("city") or dest.get("name") or trip.title or "")

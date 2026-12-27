@@ -2,6 +2,7 @@
 
     POST /internal/voice/turn     one transcript -> the same brain turn as /ws/voice (no TTS)
     POST /internal/voice/control  the Confirm card's confirm / cancel, and draft_done (as /ws/voice's messages)
+    POST /internal/voice/debug_failure  test-only (VOICE_DEBUG_STORE): an STT / TTS failure, for voice_errors.md
     POST /internal/voice/end      the call ended: clear its memory / pending items (as /ws/voice on close)
 
 Never public:
@@ -12,7 +13,7 @@ Never public:
 The secret lets its holder act as any user (user_id comes from the agent), so it lives only in backend/.env.
 
 The brain is reused, not copied: voice.pipeline.decide_reply (voice/agent.py run_agent, its tools, Redis memory
-and pending items), and voice.ws's own trip-ownership check, location / screen-place checks, rate limits and
+and pending items), and voice/http_guards.py's trip-ownership check, location / screen-place checks, rate limits and
 demo-minutes check.
 
 Trust: user_id and conversation_id come from the agent (the server-signed dispatch and the room name). Everything
@@ -22,6 +23,7 @@ the trip is ownership-checked against user_id on every turn and every confirm (n
 """
 
 import asyncio
+import base64
 import hmac
 import logging
 import os
@@ -29,23 +31,25 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Optional, Tuple
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from voice import lang_packs, languages as voice_languages
 from livekit_voice import beta_gate, roman_bn, turn_hints
+from voice import debug_store, error_log
 from voice import messages as m
 from voice import pipeline
 from voice.tools import save_day
-from voice.ws import (_check_rate_limits, _demo_voice_message, _parse_location, _parse_origin_location,
-                      _resolve_trip, _screen_place)
+from voice.http_guards import (_check_rate_limits, _demo_voice_message, _parse_location, _parse_origin_location,
+                               _resolve_trip, _screen_place, install_voice_logging)
 
-logger = logging.getLogger("voice")  # has a handler (mount_voice); app loggers' INFO lines don't show
+logger = logging.getLogger("voice")  # has a handler (install_voice_logging, below); app loggers' INFO lines don't show
 # Step 9: tracebacks on the "voice" logger keep their frames but never the exception's message (it can quote the
-# user's words). Logs only; the "voice" logger is shared, so /ws/voice's tracebacks get the same treatment.
+# user's words). Logs only; every voice module shares the "voice" logger.
 from voice import log_privacy  # noqa: E402
 
+install_voice_logging()
 log_privacy.install()
 router = APIRouter(include_in_schema=False)
 
@@ -110,6 +114,9 @@ def _start_prefetch(trip_id: Optional[str], user_id: str) -> Tuple[Future, Futur
     return trip_out, ctx_out
 
 
+DEBUG_AUDIO_MAX_B64 = 26_000_000   # audio_ms's limit (10 minutes of PCM) in base64
+
+
 class TurnIn(BaseModel):
     user_id: str = Field(min_length=1, max_length=80)          # the LiveKit identity our token route set
     conversation_id: str = Field(min_length=1, max_length=100)  # the room name: memory lasts one call
@@ -124,6 +131,11 @@ class TurnIn(BaseModel):
     location: Optional[dict] = None
     screen_place: Optional[dict] = None
     voice_language: Optional[str] = Field(default=None, max_length=16)
+    # Test-only (voice/debug_store.py): sent by the agent only while VOICE_DEBUG_STORE=true, ignored here otherwise.
+    debug_audio_b64: Optional[str] = Field(default=None, max_length=DEBUG_AUDIO_MAX_B64)   # 16 kHz 16-bit mono PCM
+    debug_stt_ms: int = Field(default=0, ge=0, le=600_000)
+    debug_stt_model: Optional[str] = Field(default=None, max_length=60)
+    debug_before_ms: int = Field(default=0, ge=0, le=600_000)     # speech ended -> this call
     short_answer: bool = False   # a very short sound, sent only because a yes / no question was open (turn_hints.py)
 
 
@@ -146,6 +158,19 @@ class InterruptedIn(BaseModel):
     received_ms: Optional[int] = Field(default=None, ge=0, le=600_000)   # audio that had arrived by then
 
 
+class DebugFailureIn(BaseModel):
+    """Test-only: a failure only the agent sees (speech to text, or the spoken reply)."""
+    user_id: str = Field(min_length=1, max_length=80)
+    conversation_id: str = Field(min_length=1, max_length=100)
+    utterance_id: str = Field(min_length=1, max_length=40)
+    stage: str = Field(pattern="^(stt|tts)$")
+    detail: str = Field(max_length=200)              # a code ("http_429 ..."), never words
+    stt_model: Optional[str] = Field(default=None, max_length=60)
+    audio_b64: Optional[str] = Field(default=None, max_length=DEBUG_AUDIO_MAX_B64)
+    audio_ms: int = Field(default=0, ge=0, le=600_000)
+    total_ms: int = Field(default=0, ge=0, le=600_000)
+
+
 class EndIn(BaseModel):
     user_id: str = Field(min_length=1, max_length=80)
     conversation_id: str = Field(min_length=1, max_length=100)
@@ -159,6 +184,21 @@ def _require_agent(request: Request, secret: Optional[str]) -> None:
         raise HTTPException(status_code=404, detail="Not Found")   # came through nginx / ngrok: not the agent
     if not secret or not hmac.compare_digest(secret.encode(), expected.encode()):
         raise HTTPException(status_code=403, detail="forbidden")
+
+
+def _debug_save(audio_b64: Optional[str], ctx: pipeline.TurnContext, result: pipeline.TurnResult, total_ms: int) -> None:
+    """Test-only, after the answer went out: the recording + row (voice/debug_store.py) and, for a failed turn,
+    logs/voice_errors.md. Off (VOICE_DEBUG_STORE unset / false): nothing. Never raises."""
+    if not debug_store.test_mode():
+        return
+    try:
+        pcm = base64.b64decode(audio_b64 or "", validate=True)
+    except ValueError:
+        pcm = b""
+    if not pcm and debug_store.enabled():
+        logger.warning("[VOICE DEBUG STORE] turn=%s came without audio (is VOICE_DEBUG_STORE on for the agent too?)",
+                       ctx.turn_id)
+    pipeline.after_turn(pcm, ctx, result, total_ms)
 
 
 def _brain_language(code: Optional[str]) -> Optional[str]:
@@ -178,7 +218,8 @@ def _takes_short_answer(body: TurnIn) -> bool:
 
 
 @router.post("/internal/voice/turn")
-async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[str] = Header(default=None)) -> dict:
+async def voice_turn(body: TurnIn, request: Request, background: BackgroundTasks,
+                     x_agent_secret: Optional[str] = Header(default=None)) -> dict:
     _require_agent(request, x_agent_secret)
     entered = time.perf_counter()
     hints = save_day.enabled()     # off: no short answers, no language lock, the response as before
@@ -220,7 +261,8 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
         heard, held = await run_in_threadpool(turn_hints.lock_language, rc, body.user_id, body.conversation_id,
                                               body.language, body.text, body.audio_ms)
     result = pipeline.TurnResult(turn_id=ctx.turn_id, ok=True, text=body.text,
-                                 language=_brain_language(heard), duration_ms=body.audio_ms)
+                                 language=_brain_language(heard), duration_ms=body.audio_ms,
+                                 stt_ms=body.debug_stt_ms, stt_provider="sarvam", stt_model=body.debug_stt_model)
     started = time.perf_counter()
     ask_again = False
     from voice.agent import SESSION_LANGUAGE
@@ -245,7 +287,11 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
     except Exception as err:
         from voice.agent import crash_error_info
         logger.exception("[VOICE] livekit turn=%s utt=%s crashed", ctx.turn_id, body.utterance_id)
-        return {"ok": False, "error": m.ErrorCode.TURN_CRASHED, "detail": crash_error_info(err)["detail"],
+        detail = crash_error_info(err)["detail"]
+        result.action, result.agent_error_code, result.agent_error_detail = "error", m.ErrorCode.TURN_CRASHED, detail
+        background.add_task(_debug_save, body.debug_audio_b64, ctx, result,
+                            body.debug_before_ms + int((time.perf_counter() - entered) * 1000))
+        return {"ok": False, "error": m.ErrorCode.TURN_CRASHED, "detail": detail,
                 "message": m.ERROR_MESSAGES.get(m.ErrorCode.TURN_CRASHED, "Voice error.")}
     brain_ms = int((time.perf_counter() - started) * 1000)
     if result.reply_text:
@@ -293,7 +339,33 @@ async def voice_turn(body: TurnIn, request: Request, x_agent_secret: Optional[st
                                                         body.conversation_id, trip)
         if heard and chosen is None:
             out["session_language"] = heard
+    result.tts_ms = None     # the agent speaks the reply later: no TTS time here
+    background.add_task(_debug_save, body.debug_audio_b64, ctx, result,
+                        body.debug_before_ms + int((time.perf_counter() - entered) * 1000))
     return out
+
+
+@router.post("/internal/voice/debug_failure")
+def voice_debug_failure(body: DebugFailureIn, request: Request, x_agent_secret: Optional[str] = Header(default=None)) -> dict:
+    """Test-only (VOICE_DEBUG_STORE=true; else nothing is written). stt: a failed row with its recording, and
+    logs/voice_errors.md. tts: voice_errors.md only (the turn's row was already saved when the brain answered)."""
+    _require_agent(request, x_agent_secret)
+    if not debug_store.test_mode():
+        return {"ok": True, "saved": False}
+    ctx = pipeline.TurnContext(turn_id=pipeline.new_turn_id(), user_id=body.user_id, session_id=body.conversation_id,
+                               conversation_id=body.conversation_id)
+    if body.stage == "stt":
+        _debug_save(body.audio_b64, ctx, pipeline.TurnResult(
+            turn_id=ctx.turn_id, ok=False, duration_ms=body.audio_ms, stt_provider="sarvam", stt_model=body.stt_model,
+            error_code=m.ErrorCode.STT_FAILED, error_detail=body.detail), body.total_ms)
+        return {"ok": True, "saved": True}
+    try:
+        error_log.append(ctx, pipeline.TurnResult(turn_id=ctx.turn_id, ok=True, action="reply", tts_error=body.detail),
+                         body.total_ms)
+    except Exception as err:   # the error log must never break a call
+        logger.warning("[VOICE] error log write failed for utt=%s: %s", body.utterance_id, type(err).__name__)
+        return {"ok": True, "saved": False}
+    return {"ok": True, "saved": True}
 
 
 @router.post("/internal/voice/control")

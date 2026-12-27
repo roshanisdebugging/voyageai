@@ -79,6 +79,11 @@ def reply_interrupted(payload: Dict) -> Dict:
     return _post("/internal/voice/reply_interrupted", payload, END_TIMEOUT_S)
 
 
+def debug_failure(payload: Dict) -> Dict:
+    """Test-only (VOICE_DEBUG_STORE=true): a speech-to-text / TTS failure, for the backend's voice debug store."""
+    return _post("/internal/voice/debug_failure", payload, END_TIMEOUT_S)
+
+
 def end_session(user_id: str, conversation_id: str) -> None:
     _post("/internal/voice/end", {"user_id": user_id, "conversation_id": conversation_id}, END_TIMEOUT_S)
 

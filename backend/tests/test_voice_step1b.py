@@ -1,5 +1,5 @@
 """
-Voice step 1b checks (spoken reply): app DB = SQLite, Redis = local, STT and Sarvam simulated.
+Voice step 1b checks (spoken reply): app DB = SQLite, Redis = local, Sarvam simulated; turns go through /internal/voice/turn.
 Run from backend/: python -m tests.test_voice_step1b
 The debug-store checks need a LOCAL Postgres admin URL (same rule as test_voice_step1); else skipped.
 """
@@ -34,6 +34,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 os.chdir(BACKEND_DIR)
 SCRATCH = tempfile.mkdtemp(prefix="voyageai_test_")
+os.environ["VOICE_ERROR_LOG_PATH"] = os.path.join(SCRATCH, "voice_errors.md")   # never backend/logs/
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -62,13 +63,13 @@ import database
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'voice1b.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
 import tts_service  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from voice import debug_store, pipeline  # noqa: E402
 from voice import tts as voice_tts  # noqa: E402
-from voice.stt import STTResult  # noqa: E402
 from voice.agent import AgentResult  # noqa: E402
 
 
@@ -89,9 +90,6 @@ def check(name, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail != "" else ""), flush=True)
 
 
-ORIGIN = {"origin": "http://localhost:5173"}
-
-
 def pcm(seconds, freq=440.0):
     n = int(16000 * seconds)
     return b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * freq * i / 16000))) for i in range(n))
@@ -105,15 +103,6 @@ def fake_wav_b64():
 
 
 WAV_B64 = fake_wav_b64()
-
-
-class FakeSTT:
-    provider, model = "openai", "gpt-transcribe"
-    text, language = "mujhe jaipur jaana hai", "hi"
-
-    def transcribe(self, audio):
-        return STTResult(text=FakeSTT.text, language=FakeSTT.language, duration_ms=len(audio) * 1000 // 32000,
-                         latency_ms=111, provider="openai", model=self.model)
 
 
 class FakeSarvam:
@@ -140,45 +129,12 @@ check("lang en -> en-IN", voice_tts.sarvam_language("en") == "en-IN")
 check("lang ta / None -> hi-IN", voice_tts.sarvam_language("ta") == "hi-IN" and voice_tts.sarvam_language(None) == "hi-IN")
 check("empty transcript reply text", pipeline.EMPTY_TRANSCRIPT_REPLY == "Mujhe kuch sunai nahi diya, phir se boliye.")
 
-# ---------------- over the socket
+# ---------------- through the LiveKit route
 client = TestClient(main.app)
 client.__enter__()
 r = client.post("/api/auth/register", json={"name": "Voice Reply", "email": "voice1b@example.com", "password": "secret123"})
-token = r.json()["token"]
+user_id = r.json()["authUser"]["id"]
 client.cookies.clear()
-
-
-def recv_until(ws, kinds):
-    while True:
-        msg = ws.receive_json()
-        if msg.get("type") in kinds:
-            return msg
-
-
-def connect():
-    ws = client.websocket_connect("/ws/voice", headers=ORIGIN)
-    ws.__enter__()
-    ws.send_json({"type": "auth", "token": token})
-    assert ws.receive_json()["type"] == "ready"
-    return ws
-
-
-def turn(ws, audio):
-    """Returns the frames of one turn, in order, up to and including 'reply' (+ a trailing error if any)."""
-    ws.send_json({"type": "start", "conversation_id": "c1b", "screen": "/"})
-    recv_until(ws, {"recording"})
-    for i in range(0, len(audio), 3200):
-        ws.send_bytes(audio[i:i + 3200])
-    ws.send_json({"type": "stop"})
-    frames = []
-    while True:
-        f = ws.receive_json()
-        frames.append(f)
-        if f["type"] == "reply":
-            break
-        if f["type"] == "error" and f.get("code") != "tts_failed":
-            return frames
-    return frames
 
 
 def audio_text_keys():
@@ -186,62 +142,41 @@ def audio_text_keys():
 
 
 keys_before = audio_text_keys()
-with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.object(tts_service.requests, "post", FakeSarvam()), \
+with mock.patch.object(tts_service.requests, "post", FakeSarvam()), \
         mock.patch.object(pipeline, "run_agent", echo_agent):
-    ws = connect()
-
-    frames = turn(ws, pcm(1.5))
-    kinds = [f["type"] for f in frames]
-    check("transcript first, then reply", kinds[:2] == ["transcript", "reply"], kinds)
-    rep = frames[1] if len(frames) > 1 else {}
-    check("reply message shape", set(rep) == {"type", "turn_id", "reply_text", "reply_audio_base64", "mime", "tts_ms", "ui_actions", "action", "llm_ms", "tool_ms", "note", "pending_confirmation"}
-          and rep["turn_id"] == frames[0]["turn_id"] and rep["mime"] == "audio/wav" and isinstance(rep["tts_ms"], int), rep.keys())
+    out = H.turn(client, user_id, "c1b", "mujhe jaipur jaana hai")
+    rep = out["reply"]
+    check("reply message shape (no audio fields: the agent speaks it)", set(rep) == {"reply_text", "ui_actions", "action", "llm_ms",
+          "tool_ms", "note", "pending_confirmation"}, rep.keys())
     check("reply text is the echo", rep.get("reply_text") == "Aapne kaha: mujhe jaipur jaana hai", rep.get("reply_text"))
-    check("reply audio is Sarvam's WAV", rep.get("reply_audio_base64") == WAV_B64)
+    check("the agent is told to speak hi-IN", out["tts_language"] == "hi-IN", out["tts_language"])
+    check("the brain route makes no TTS call itself", FakeSarvam.calls == [])
+    with mock.patch.object(pipeline, "run_agent", lambda *a, **k: AgentResult("I want to show you the best places in Jaipur.", action="reply")):
+        out = H.turn(client, user_id, "c1b", "I want to go to Jaipur", language="en-IN")
+    check("English reply -> en-IN", out["tts_language"] == "en-IN", out["tts_language"])
+    rep = H.reply(client, user_id, "c1b", " ")
+    check("empty transcript -> 'nothing heard' reply", rep["reply_text"] == "Mujhe kuch sunai nahi diya, phir se boliye.")
+
+    # the shared Sarvam call, as the agent makes it (livekit_voice/tts_live.py: use_cache=False)
+    say = lambda text="Aapne kaha": voice_tts.synthesize_reply(text, "hi")  # noqa: E731
+    audio, mime, ms, err = say()
+    check("audio is Sarvam's WAV", (audio, mime, err) == (WAV_B64, "audio/wav", None) and isinstance(ms, int))
     sent = FakeSarvam.calls[-1]
     check("Sarvam asked for hi-IN, speaker ritu, bulbul:v3", sent["language_code"] == "hi-IN" and sent["speaker"] == "ritu"
           and sent["model"] == "bulbul:v3", {k: sent[k] for k in ("language_code", "speaker", "model")})
-
-    FakeSTT.text, FakeSTT.language = "I want to go to Jaipur", "en"
-    frames = turn(ws, pcm(1.0))
-    check("English speech -> en-IN reply", FakeSarvam.calls[-1]["language_code"] == "en-IN")
-
-    FakeSTT.text, FakeSTT.language = "", None
-    frames = turn(ws, pcm(1.0))
-    check("empty transcript -> 'nothing heard' reply",
-          frames[-1]["type"] == "reply" and frames[-1]["reply_text"] == "Mujhe kuch sunai nahi diya, phir se boliye.")
-
-    # TTS failure: reply with null audio + tts_failed; socket stays usable
-    FakeSTT.text, FakeSTT.language = "mujhe jaipur jaana hai", "hi"
     FakeSarvam.fail = True
-    frames = turn(ws, pcm(1.0))
-    nxt = ws.receive_json()
-    check("TTS failure: reply with null audio", frames[-1]["type"] == "reply" and frames[-1]["reply_audio_base64"] is None
-          and frames[-1]["reply_text"].startswith("Aapne kaha"))
-    check("TTS failure: then error tts_failed 'Couldn't play the reply.'",
-          nxt.get("type") == "error" and nxt.get("code") == "tts_failed" and nxt.get("message") == "Couldn't play the reply.", nxt)
+    audio, _, _, err = say()
+    check("TTS failure: no audio, a reason, no exception", audio is None and err, err)
     FakeSarvam.fail = False
-    frames = turn(ws, pcm(1.0))
-    check("after a TTS failure the next turn works", [f["type"] for f in frames][:2] == ["transcript", "reply"]
-          and frames[1]["reply_audio_base64"] == WAV_B64)
-
-    # Disabled: reply text, no audio, no error
+    check("after a TTS failure the next call works", say()[0] == WAV_B64)
     os.environ["VOICE_TTS_ENABLED"] = "false"
     n_calls = len(FakeSarvam.calls)
-    frames = turn(ws, pcm(1.0))
-    ws.send_json({"type": "bogus"})
-    after = ws.receive_json()
-    check("VOICE_TTS_ENABLED=false: reply without audio, no Sarvam call, no tts_failed",
-          frames[-1]["type"] == "reply" and frames[-1]["reply_audio_base64"] is None and len(FakeSarvam.calls) == n_calls
-          and after.get("code") == "bad_message", after)
+    check("VOICE_TTS_ENABLED=false: no audio, no Sarvam call", say()[0] is None and len(FakeSarvam.calls) == n_calls)
     os.environ.pop("VOICE_TTS_ENABLED")
-
-    # VOICE_TTS_SPEAKER
     os.environ["VOICE_TTS_SPEAKER"] = "priya"
-    turn(ws, pcm(1.0))
+    say()
     check("VOICE_TTS_SPEAKER is used", FakeSarvam.calls[-1]["speaker"] == "priya")
     os.environ.pop("VOICE_TTS_SPEAKER")
-    ws.__exit__(None, None, None)
 
     keys_after = audio_text_keys()
     check("voice replies write no audio:text:* keys to Redis", keys_after == keys_before, len(keys_after - keys_before))
@@ -254,7 +189,7 @@ with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.objec
     for k in new_keys:
         redis_conn.delete(k)
 
-    # ---------------- debug store: reply_text + tts_time_ms, never the reply audio
+    # ---------------- debug store: reply_text, never the reply audio
     if admin:
         with admin.connect() as c:
             c.execute(text(f"DROP DATABASE IF EXISTS {CI_DB}"))
@@ -271,16 +206,12 @@ with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.objec
         os.environ["VOICE_DEBUG_AUDIO_DIR"] = os.path.join(SCRATCH, "audio")
         debug_store._engine = None
         check("debug store starts on an old table (ALTER adds columns)", debug_store.init())
-        ws = connect()
-        turn(ws, pcm(1.0))
-        time.sleep(0.6)
-        ws.__exit__(None, None, None)
-        time.sleep(0.8)
+        H.turn(client, user_id, "c1b_store", "mujhe jaipur jaana hai", pcm=pcm(1.0))
         with eng.connect() as c:
             row = c.execute(text("SELECT reply_text, tts_time_ms FROM voice_speeches")).mappings().first()
             cols = [r[0] for r in c.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='voice_speeches'"))]
-        check("row has reply_text and tts_time_ms", row and row["reply_text"] == "Aapne kaha: mujhe jaipur jaana hai"
-              and row["tts_time_ms"] is not None, dict(row) if row else None)
+        check("row has reply_text; tts_time_ms empty (the agent speaks later), not a made-up 0", row and row["reply_text"] == "Aapne kaha: mujhe jaipur jaana hai"
+              and row["tts_time_ms"] is None, dict(row) if row else None)
         check("no column holds reply audio", not any("audio" in c and c != "audio_path" and c != "audio_duration_ms" for c in cols), cols)
         eng.dispose()
         debug_store._engine and debug_store._engine.dispose()

@@ -36,6 +36,8 @@ database.engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_sam
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
+import trip_lifecycle  # noqa: E402
+trip_lifecycle.PLANNER_AVAILABLE = True   # these checks are about creating trips
 import open_places  # noqa: E402
 
 open_places.enabled = lambda: False   # no Google here; the hours pool has its own tests
@@ -44,10 +46,6 @@ from redis_client import redis_conn  # noqa: E402
 from task_queue import TASK_QUEUE_KEY  # noqa: E402
 
 main.SessionLocal = database.SessionLocal
-import itinerary_service  # noqa: E402
-# Never read the developer's local itinerary cache: a real (OpenAI) itinerary cached by a live run would
-# replace the mock one this test expects.
-itinerary_service.get_cached_itinerary = lambda key: None
 database.Base.metadata.create_all(bind=database.engine)
 for key in redis_conn.scan_iter("rl:*"):
     redis_conn.delete(key)
@@ -68,6 +66,31 @@ def register(name, email):
     r = client.post("/api/auth/register", json={"name": name, "email": email, "password": "secret123"})
     assert r.status_code == 200, r.text
     return r.json()["token"]
+
+
+def save_jaipur_plan(trip_id):
+    import budget_guard
+    from models_itinerary import ItineraryActivityModel, ItineraryDayModel, ItineraryModel
+    from models_package import TripTransportModel
+    from models_trip import TripModel
+    from itinerary_service import calculate_day_date
+    data = json.loads((BACKEND_DIR / "tests" / "fixtures" / "jaipur_plan.json").read_text(encoding="utf-8"))
+    with database.SessionLocal() as s:
+        t = s.query(TripModel).filter(TripModel.id == trip_id).one()
+        s.add(ItineraryModel(id=f"itin_{trip_id}", trip_id=trip_id, version=1, status="READY", provider_name="MOCK",
+                             created_at="t", updated_at="t"))
+        for d in data["days"]:
+            day_id = f"day_{trip_id}_{d['day_number']}"
+            s.add(ItineraryDayModel(id=day_id, itinerary_id=f"itin_{trip_id}", day_number=d["day_number"], title=d["title"],
+                                    date=calculate_day_date(t.start_date, d["day_number"]), summary=d["summary"]))
+            s.flush()
+            for n, a in enumerate(d["activities"]):
+                s.add(ItineraryActivityModel(id=f"act_{trip_id}_{d['day_number']}_{n}", day_id=day_id, **a))
+        for n, tr in enumerate(data["transports"]):
+            s.add(TripTransportModel(id=f"trn_{trip_id}_{n}", trip_id=trip_id, **tr))
+        t.budget = {**t.budget, "reserve": budget_guard.reserve_parts_for_trip(t, t.budget["targetAmount"])}
+        t.itinerary_status = "READY"
+        s.commit()
 
 
 tok_a = register("Asha Tester", "asha@example.com")
@@ -123,15 +146,8 @@ with client.websocket_connect("/ws/app") as ws_a, client.websocket_connect("/ws/
     check("REST GET returns origin + budget", (body.get("origin") or {}).get("name") == "New Delhi"
           and body.get("budget", {}).get("targetAmount") == 45000, body.get("origin"))
 
-    # ---------- itinerary generation (mock) incl. transport suggestions
-    from itinerary_service import process_async_itinerary_generation
-    status = process_async_itinerary_generation(trip_id, database.SessionLocal)
-    check("itinerary generation returns READY", status == "READY", status)
-    f = call(ws_a, "trips:get_transports", {"trip_id": trip_id}, tok_a)
-    transports = f.get("data") or []
-    rec = [t for t in transports if t.get("status") == "RECOMMENDED"]
-    check("transport suggestion saved from origin", len(rec) >= 1 and rec[0].get("transportType") == "TRAIN", transports)
-    check("suggested fare covers the whole group (800 x 4)", rec and rec[0].get("estimatedFare") == 3200, rec)
+    # ---------- a saved itinerary for the checks below (the plan the mock planner used to make for this trip)
+    save_jaipur_plan(trip_id)
 
     # ---------- mark activity done
     f = call(ws_a, "trips:get_itinerary", {"trip_id": trip_id}, tok_a)

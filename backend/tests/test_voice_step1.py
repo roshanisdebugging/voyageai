@@ -1,5 +1,5 @@
 """
-Voice step 1 backend checks: app DB = SQLite, Redis = local, STT = simulated (no OpenAI calls),
+Voice step 1 backend checks: app DB = SQLite, Redis = local, through the LiveKit routes (/internal/voice/*; no AI calls),
 debug store = a throwaway LOCAL Postgres DB (voice_test_ci, dropped at the end).
 Run from backend/: python -m tests.test_voice_step1
 The debug-store checks need a LOCAL Postgres admin URL: VOICE_TEST_PG_ADMIN_URL, or else the
@@ -10,7 +10,7 @@ import math
 import os
 import struct
 import sys
-import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 from unittest import mock
 
@@ -30,6 +30,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 os.chdir(BACKEND_DIR)
 SCRATCH = tempfile.mkdtemp(prefix="voyageai_test_")
+os.environ["VOICE_ERROR_LOG_PATH"] = os.path.join(SCRATCH, "voice_errors.md")   # never backend/logs/
 scratch = SCRATCH
 
 from sqlalchemy import create_engine, text
@@ -67,11 +68,12 @@ if os.path.exists(db_path):
 database.engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from voice import debug_store, pipeline  # noqa: E402
-from voice.stt import STTResult, STTError  # noqa: E402
+from voice.agent import AgentResult  # noqa: E402
 
 main.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
@@ -94,19 +96,12 @@ def pcm(seconds, freq=440.0):
     return b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * freq * i / 16000))) for i in range(n))
 
 
-class FakeSTT:
-    provider, model = "openai", "gpt-transcribe"
-    delay = 0.0
-    fail = False
-    calls = 0
+def fake_agent(text, language, **kw):
+    time.sleep(fake_agent.delay)
+    return AgentResult("Theek hai.", action="reply")
 
-    def transcribe(self, audio):
-        FakeSTT.calls += 1
-        time.sleep(FakeSTT.delay)
-        if FakeSTT.fail:
-            raise STTError("OpenAI HTTP 500")
-        return STTResult(text="mujhe jaipur jaana hai", language="hi", duration_ms=len(audio) * 1000 // 32000,
-                         latency_ms=123, provider="openai", model=self.model)
+
+fake_agent.delay = 0.0
 
 
 client = TestClient(main.app)
@@ -118,118 +113,36 @@ token2, user2 = r2.json()["token"], r2.json()["user"]["id"]
 client.cookies.clear()
 
 
-def recv_until(ws, kinds):
-    while True:
-        msg = ws.receive_json()
-        if msg.get("type") in kinds:
-            return msg
-
-
-def connect(tok=token, origin=ORIGIN):
-    ws = client.websocket_connect("/ws/voice", headers=origin)
-    ws.__enter__()
-    ws.send_json({"type": "auth", "token": tok})
-    return ws
-
-
-def turn(ws, audio, chunk=3200):
-    ws.send_json({"type": "start", "conversation_id": "conv1", "screen": "/trip"})
-    started = recv_until(ws, {"recording", "error"})
-    if started["type"] == "error":
-        return started
-    for i in range(0, len(audio), chunk):
-        ws.send_bytes(audio[i:i + chunk])
-    ws.send_json({"type": "stop"})
-    msg = recv_until(ws, {"transcript", "error"})
-    if msg["type"] == "transcript":
-        recv_until(ws, {"reply"})  # the turn ends with the reply (steps 1b/2); the next start would be "busy" before it
-    return msg
-
-
-with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()):
-    # ---- login
-    with client.websocket_connect("/ws/voice", headers=ORIGIN) as ws:
-        ws.send_json({"type": "auth", "token": "not-a-real-token"})
-        msg = ws.receive_json()
-        check("bad token refused", msg.get("code") == "unauthorized", msg)
-    with client.websocket_connect("/ws/voice", headers=ORIGIN) as ws:
-        ws.send_json({"type": "start"})
-        msg = ws.receive_json()
-        check("no login: first message must be auth", msg.get("code") == "unauthorized", msg)
-    try:
-        with client.websocket_connect("/ws/voice", headers={"origin": "https://evil.example"}) as ws:
-            ws.receive_json()
-        check("foreign origin refused", False)
-    except Exception as err:
-        check("foreign origin refused", "4403" in repr(err) or "Disconnect" in type(err).__name__, type(err).__name__)
-
-    # cookie login path
+with mock.patch.object(pipeline, "run_agent", fake_agent):
+    # ---- login: the token route is what the browser calls; the voice routes take only the agent's secret
+    os.environ["MIC_OPTION"] = "livekit"
+    os.environ["LIVEKIT_VOICE_ALLOWED_USERS"] = user_id
+    os.environ.update(LIVEKIT_URL="wss://fake.invalid", LIVEKIT_API_KEY="k", LIVEKIT_API_SECRET="s" * 32)
+    r = client.post("/api/voice/token", json={}, headers={"Authorization": "Bearer not-a-real-token"})
+    check("bad token refused", r.status_code == 401, r.status_code)
+    r = client.post("/api/voice/token", json={})
+    check("no login: refused", r.status_code == 401, r.status_code)
     client.cookies.set("voyageai_session", token)
-    with client.websocket_connect("/ws/voice", headers=ORIGIN) as ws:
-        check("login by cookie", ws.receive_json().get("type") == "ready")
+    r = client.post("/api/voice/token", json={})
+    check("login by cookie", r.status_code == 200 and r.json().get("token"), r.status_code)
     client.cookies.clear()
+    r = client.post("/api/voice/token", json={}, headers={"Authorization": f"Bearer {token}"})
+    check("login by token header", r.status_code == 200 and r.json().get("token"), r.status_code)
 
-    ws = connect()
-    check("login by auth message", ws.receive_json().get("type") == "ready")
-
-    # ---- a normal turn
-    msg = turn(ws, pcm(2.0))
-    check("transcript returned", msg.get("type") == "transcript" and msg["text"] == "mujhe jaipur jaana hai", msg)
-    check("transcript fields", msg.get("language") == "hi" and msg.get("duration_ms") == 2000 and msg.get("latency_ms") == 123
-          and msg.get("truncated") is False and msg.get("turn_id", "").startswith("turn_"), msg)
-
-    # ---- too short
-    msg = turn(ws, pcm(0.2))
-    check("under 0.3 s -> too_short", msg.get("code") == "too_short", msg)
-
-    # ---- stop without start
-    ws.send_json({"type": "stop"})
-    msg = recv_until(ws, {"error"})
-    check("stop without start -> not_recording", msg.get("code") == "not_recording", msg)
-
-    # ---- 40 s is cut at 30 s, the app's late stop is ignored
-    calls_before = FakeSTT.calls
-    ws.send_json({"type": "start"})
-    recv_until(ws, {"recording"})
-    audio = pcm(40.0)
-    for i in range(0, len(audio), 3200):
-        ws.send_bytes(audio[i:i + 3200])
-    msg = recv_until(ws, {"transcript", "error"})
-    check("40 s recording cut at 30 s", msg.get("type") == "transcript" and msg["duration_ms"] == 30000 and msg["truncated"] is True, msg)
-    ws.send_json({"type": "stop"})
-    ws.send_json({"type": "bogus"})
-    msg = recv_until(ws, {"error", "transcript"})
-    check("late stop after the cut is ignored", msg.get("code") == "bad_message", msg)
-    check("cut recording transcribed once", FakeSTT.calls - calls_before == 1, FakeSTT.calls - calls_before)
-
-    # ---- busy while transcribing, and /ws/app keeps working meanwhile
-    FakeSTT.delay = 2.0
-    ws.send_json({"type": "start"})
-    recv_until(ws, {"recording"})
-    ws.send_bytes(pcm(1.0))
-    ws.send_json({"type": "stop"})
-    time.sleep(0.2)
-    ws.send_json({"type": "start"})
-    msg = recv_until(ws, {"error", "recording"})
-    check("start while transcribing -> busy", msg.get("code") == "busy", msg)
-    with client.websocket_connect("/ws/app", headers=ORIGIN) as app_ws:
-        t0 = time.perf_counter()
-        app_ws.send_json({"id": "a1", "action": "trips:list", "payload": {"token": token}})
-        while app_ws.receive_json().get("id") != "a1":
-            pass
-        took = time.perf_counter() - t0
-    check("/ws/app answers during a voice turn", took < 1.0, f"{took:.2f}s")
-    msg = recv_until(ws, {"transcript", "error"})
-    check("slow turn still completes", msg.get("type") == "transcript")
-    recv_until(ws, {"reply"})
-    FakeSTT.delay = 0.0
-
-    # ---- OpenAI failure
-    FakeSTT.fail = True
-    msg = turn(ws, pcm(1.0))
-    check("OpenAI failure -> stt_failed with a user message", msg.get("code") == "stt_failed" and "try again" in msg.get("message", "").lower(), msg)
-    FakeSTT.fail = False
-    ws.__exit__(None, None, None)
+    # ---- /ws/app keeps working while a voice turn runs
+    fake_agent.delay = 2.0
+    with ThreadPoolExecutor(1) as pool:
+        slow = pool.submit(H.turn, client, user_id, "conv1", "mujhe jaipur jaana hai")
+        time.sleep(0.3)
+        with client.websocket_connect("/ws/app", headers=ORIGIN) as app_ws:
+            t0 = time.perf_counter()
+            app_ws.send_json({"id": "a1", "action": "trips:list", "payload": {"token": token}})
+            while app_ws.receive_json().get("id") != "a1":
+                pass
+            took = time.perf_counter() - t0
+        check("/ws/app answers during a voice turn", took < 1.0 and not slow.done(), f"{took:.2f}s")
+        check("slow turn still completes", slow.result().get("ok") is True)
+    fake_agent.delay = 0.0
 
     # ---- nothing stored when the debug store is off
     audio_dir = os.path.join(scratch, "voice_audio_ci")
@@ -242,13 +155,8 @@ with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()):
     # ---- rate limit: 15 a minute
     for key in redis_conn.scan_iter("rl:*"):
         redis_conn.delete(key)
-    ws = connect(token2)
-    ws.receive_json()
-    codes = []
-    for _ in range(16):
-        codes.append(turn(ws, pcm(0.1)).get("code"))
-    check("16th recording in a minute -> rate_limited", codes[:15] == ["too_short"] * 15 and codes[15] == "rate_limited", codes[-3:])
-    ws.__exit__(None, None, None)
+    codes = [H.turn(client, user2, "conv2", "haan").get("error") for _ in range(16)]
+    check("16th turn in a minute -> rate_limited", codes[:15] == [None] * 15 and codes[15] == "rate_limited", codes[-3:])
     for key in redis_conn.scan_iter("rl:*"):
         redis_conn.delete(key)
 
@@ -268,17 +176,13 @@ with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()):
         debug_store._engine = None
         check("debug store on", debug_store.enabled() and debug_store.init())
 
-        ws = connect()
-        ws.receive_json()
-        a = turn(ws, pcm(1.0, 440))
-        b = turn(ws, pcm(1.5, 660))
-        FakeSTT.fail = True
-        c = turn(ws, pcm(0.8, 880))
-        FakeSTT.fail = False
-        time.sleep(0.5)  # after_turn runs right after each reply
-        ws.send_json({"type": "end_session"})
-        time.sleep(1.0)
-        ws.__exit__(None, None, None)
+        ROOM = "voice-room1"
+        H.turn(client, user_id, ROOM, "mujhe jaipur jaana hai", pcm=pcm(1.0, 440), debug_stt_ms=123,
+               debug_stt_model="saaras:v4", debug_before_ms=500)
+        H.turn(client, user_id, ROOM, "mujhe jaipur jaana hai", pcm=pcm(1.5, 660), debug_stt_ms=123,
+               debug_stt_model="saaras:v4", debug_before_ms=500)
+        H.debug_failure(client, user_id, ROOM, "stt", "http_500", pcm=pcm(0.8, 880), stt_model="saaras:v4")
+        H.end(client, user_id, ROOM)
 
         eng = create_engine(CI_URL)
         with eng.connect() as conn:
@@ -289,18 +193,14 @@ with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()):
         check("3 rows in voice_speeches", len(rows) == 3, len(rows))
         if len(rows) == 3:
             r0 = rows[0]
-            with database.SessionLocal() as db:
-                from models_db import SessionModel
-                import auth
-                real_sid = db.query(SessionModel).filter(SessionModel.token_hash == auth.hash_token(token)).first().id
-            check("ids are real: speech_id = turn_id, session_id = sessions.id, user_id", r0["speech_id"] == a["turn_id"]
-                  and r0["session_id"] == real_sid and r0["user_id"] == user_id and r0["conversation_id"] == "conv1")
+            check("ids are real: session_id = conversation_id = the room, user_id", r0["speech_id"].startswith("turn_")
+                  and r0["session_id"] == ROOM and r0["user_id"] == user_id and r0["conversation_id"] == ROOM)
             check("row has transcript and timings", r0["transcription"] == "mujhe jaipur jaana hai" and r0["stt_time_ms"] == 123
-                  and r0["total_time_ms"] is not None and r0["audio_duration_ms"] == 1000 and r0["status"] == "ok"
-                  and r0["stt_provider"] == "openai" and r0["stt_model"] == "gpt-transcribe", dict(r0))
+                  and r0["total_time_ms"] >= 500 and r0["audio_duration_ms"] == 1000 and r0["status"] == "ok"
+                  and r0["stt_provider"] == "sarvam" and r0["stt_model"] == "saaras:v4", dict(r0))
             check("turn_index 1,2,3", [r["turn_index"] for r in rows] == [1, 2, 3])
-            check("failed OpenAI call: failed row, no transcript", rows[2]["status"] == "failed" and rows[2]["transcription"] is None
-                  and "stt_failed" in (rows[2]["error"] or "") and rows[2]["stt_model"] == "gpt-transcribe", dict(rows[2]))
+            check("failed speech to text: failed row, no transcript", rows[2]["status"] == "failed" and rows[2]["transcription"] is None
+                  and "stt_failed" in (rows[2]["error"] or "") and rows[2]["stt_model"] == "saaras:v4", dict(rows[2]))
             wav_paths = [r["audio_path"] for r in rows]
             check("a WAV per recording (also the failed one)", all(os.path.exists(p) for p in wav_paths), wav_paths)
             import wave
@@ -316,16 +216,12 @@ with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()):
             else:
                 check("session_full.wav exists", False, merged)
 
-        # session also closes on socket close (no end_session message)
-        ws = connect()
-        ws.receive_json()
-        turn(ws, pcm(1.0))
-        time.sleep(0.3)
-        ws.__exit__(None, None, None)
-        time.sleep(1.0)
+        # a second call is its own session
+        H.turn(client, user_id, "voice-room2", "haan", pcm=pcm(1.0))
+        H.end(client, user_id, "voice-room2")
         with eng.connect() as conn:
-            n = conn.execute(text("SELECT speech_count FROM voice_sessions")).scalar()
-        check("socket close also updates voice_sessions", n == 4, n)
+            n = conn.execute(text("SELECT speech_count FROM voice_sessions WHERE session_id = 'voice-room2'")).scalar()
+        check("another call gets its own voice_sessions row", n == 1, n)
         eng.dispose()
 
     else:

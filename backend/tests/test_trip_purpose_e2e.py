@@ -1,21 +1,17 @@
 """
-End to end: the trip purpose and base area reach the itinerary prompt (feat/trip-purpose, the "pure tourist plan" bug).
+End to end: the trip purpose and base area reach the trip (feat/trip-purpose, the "pure tourist plan" bug).
 
 Evidence: voice read back "... event ke liye, Electronic City ke paas" and the trip was created, but the trips row had
 purpose_type NULL and the itinerary was a Luxury / Nightlife tourist plan. Cause: the frontend's sanitizePrefill
 (src/voice/uiActions.ts) dropped purposeType / purposeText / baseArea from the voice prefill, so the wizard never sent
 them; and for every trip the Travel Style line came from the account's saved preferences.
 
-This test runs the REAL path with a fake LLM and a fake Google (no real AI or Google call):
+This test runs the REAL path with a fake voice model and a fake Google (no real AI or Google call):
   VOICE: run_agent turns -> the open_review prefill -> the REAL frontend sanitizePrefill + wizard state + payload builder
          (node frontend/tests/wizardBridge.mjs) -> the WS dispatch main.process_ws_action("trips:create")
   FORM:  the wizard's state -> the REAL payload builder (wizardBridge.mjs form) -> POST /api/trips (the REST fallback)
-then the itinerary job (itinerary_service.process_async_itinerary_generation, what worker.py runs) and checks:
-  (a) the trips row holds purpose_type=event, purpose_text and base_area_json;
-  (b) the exact prompt given to the fake LLM has the event block, the base area name and no account style
-      (the account here prefers LUXURY, NIGHTLIFE);
-  (c) the cache key differs from the leisure key and no old cached (tourist) plan is used.
-A leisure trip through the same path is the control: no block, the style line and key exactly as before.
+and checks that the trips row holds purpose_type=event, purpose_text and base_area_json. A leisure trip through the same
+path is the control: no text, no area.
 App DB = SQLite, Redis = local. Run from backend/: python -m tests.test_trip_purpose_e2e
 """
 import asyncio
@@ -54,12 +50,10 @@ database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'e2e.db')}", 
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
-import ai_provider  # noqa: E402
-import itinerary_service as I  # noqa: E402
 import openai_client  # noqa: E402
-import place_verify  # noqa: E402
 import places  # noqa: E402
 import trip_lifecycle  # noqa: E402
+trip_lifecycle.PLANNER_AVAILABLE = True   # these checks are about creating trips
 from fastapi.testclient import TestClient  # noqa: E402
 from models_trip import TripModel  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
@@ -121,47 +115,6 @@ def bridge(mode, obj):
     return json.loads(out.stdout)
 
 
-# ---------------------------------------------------------------- the fake LLM and the cache
-PROMPTS, CACHE_ASKED, CACHE_SET = [], [], []
-LEISURE_KEY_SEEN = []
-TOURIST_PLAN = {"title": "Old cached tourist plan", "days": [], "transportSuggestions": []}   # must never be used
-
-
-def fake_cache_get(key):
-    CACHE_ASKED.append(key)
-    # An old plan is cached under the leisure (tourist) key; a purpose trip must never read it.
-    return TOURIST_PLAN if ":purpose_" not in key else None
-
-
-def plan_json(start_iso):
-    from datetime import date
-    s = date.fromisoformat(start_iso)
-    days = []
-    for d in range(4):
-        days.append({"dayNumber": d + 1, "date": (s + timedelta(days=d)).isoformat(), "title": f"Day {d + 1}",
-                     "summary": "Around the base area.", "activities": [
-                         {"timeSlot": "09:00 AM", "title": f"Breakfast {d}", "description": "x", "activityType": "DINING",
-                          "locationName": f"Cafe {d}, Electronic City Phase 1", "latitude": 12.84 + d / 1000, "longitude": 77.66,
-                          "estimatedCostInr": 200}]})
-    return json.dumps({"title": "Plan", "days": days, "transportSuggestions": []})
-
-
-def fake_generate(prompt, validate_output, correction_prompt):
-    PROMPTS.append(prompt)
-    schema, err = validate_output(plan_json(START))
-    assert schema is not None, err
-    return schema, "OPENAI"
-
-
-def run_job(trip_id):
-    with mock.patch.object(I, "get_cached_itinerary", fake_cache_get), \
-            mock.patch.object(I, "set_cached_itinerary", lambda key, data: CACHE_SET.append(key)), \
-            mock.patch.object(ai_provider, "ai_provider_name", lambda: "openai"), \
-            mock.patch.object(ai_provider, "generate_itinerary", fake_generate), \
-            mock.patch.object(place_verify, "should_verify", lambda who: False):
-        return I.process_async_itinerary_generation(trip_id, database.SessionLocal)
-
-
 def row(trip_id):
     with database.SessionLocal() as db:
         t = db.query(TripModel).filter(TripModel.id == trip_id).one()
@@ -175,39 +128,14 @@ def assert_event_trip(label, trip_id, want_text):
     check(f"[{label}] (a) trips row: purpose_text", ptext == want_text, ptext)
     check(f"[{label}] (a) trips row: base_area_json = Electronic City with coordinates",
           area.get("name") == "Electronic City" and area.get("id") == "ChIJec" and area.get("latitude") == 12.845, area)
-    n = len(PROMPTS)
-    status = run_job(trip_id)
-    check(f"[{label}] the job ran: READY, the fake LLM was called once", status == "READY" and len(PROMPTS) == n + 1, status)
-    prompt = PROMPTS[-1]
-    check(f"[{label}] (b) prompt: the event block", "TRIP PURPOSE (" in prompt and "- Purpose type: event" in prompt
-          and I.PURPOSE_RULES["event"] in prompt)
-    check(f"[{label}] (b) prompt: the words as quoted data", f'<traveller_words>"{want_text}"</traveller_words>' in prompt)
-    check(f"[{label}] (b) prompt: the base area name and 15 km", '- Base area: "Electronic City" (latitude 12.845, longitude 77.66)'
-          in prompt and 'within 15 km of the base area "Electronic City"' in prompt)
-    check(f"[{label}] (b) prompt: no account style (LUXURY / NIGHTLIFE) in the Travel Style line",
-          "- Travel Style: not applicable, follow the purpose rules" in prompt and "LUXURY" not in prompt
-          and "NIGHTLIFE" not in prompt)
-    check(f"[{label}] (b) prompt: account style preferences do not apply", "saved account style preferences" in prompt
-          and "do not apply to this trip" in prompt)
-    key = CACHE_ASKED[-1]
-    check(f"[{label}] (c) cache key has the purpose and the area", key.rsplit(":g", 1)[0].endswith(":purpose_event:area_ChIJec:pv3") and "luxury" not in key and "nightlife" not in key, key)
-    check(f"[{label}] (c) cache key differs from the leisure key", key != LEISURE_KEY, f"{key} vs {LEISURE_KEY}")
-    check(f"[{label}] (c) no old cached plan used (the model made it, cached under the purpose key)",
-          CACHE_SET[-1] == key and not any(k == LEISURE_KEY for k in CACHE_ASKED[-1:]))
-    with database.SessionLocal() as db:
-        from models_itinerary import ItineraryModel
-        itin = db.query(ItineraryModel).filter(ItineraryModel.trip_id == trip_id).one()
-        check(f"[{label}] (c) the saved itinerary came from the model, not the cache", itin.provider_name == "OPENAI", itin.provider_name)
-    return prompt, budget
+    return budget
 
-
-LEISURE_KEY = f"itinerary:bengaluru:4d:luxury_nightlife:{budget_level_for(12000, 4, 1, 0).lower()}:from_kolkata"
 
 with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.object(places, "search_places", fake_search), \
         mock.patch.object(trip_lifecycle, "enqueue_itinerary_generation", lambda tid: True), \
         mock.patch("media_service.media_service.resolve_cover_media", lambda d: {}):
     # ------------------------------------------------------------ VOICE
-    print("\n== VOICE: draft -> prefill -> real frontend code -> WS trips:create -> the job")
+    print("\n== VOICE: draft -> prefill -> real frontend code -> WS trips:create")
     conv = f"conv_e2e_{uuid.uuid4().hex[:6]}"
     ra("Bengaluru jaana hai", conv, {"destination": "Bengaluru"})
     ra("dates", conv, {"start_date": START, "end_date": END})
@@ -235,7 +163,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
         created = asyncio.run(main.process_ws_action("trips:create", payload, db, None, session=SESSION))
     check("WS trips:create response carries the fields", created["purposeType"] == "event" and created["baseArea"]["name"]
           == "Electronic City")
-    _, budget = assert_event_trip("voice", created["id"], "hackathon")
+    budget = assert_event_trip("voice", created["id"], "hackathon")
     print(f"   budget level for Rs 12,000, 1 adult, 4 days: {budget.get('level')} (per person per day {12000 // 4})")
     check("budget 12,000 for 1 person, 4 days -> MODERATE, not PREMIUM (from the amount, not the account)",
           budget.get("level") == "MODERATE", budget)
@@ -244,7 +172,7 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     agent.clear_memory(redis_conn, USER_ID, conv)
 
     # ------------------------------------------------------------ FORM
-    print("\n== FORM: wizard state -> real payload builder -> POST /api/trips (REST fallback) -> the job")
+    print("\n== FORM: wizard state -> real payload builder -> POST /api/trips (REST fallback)")
     BLR = dict(PLACES["bengaluru"][0], country="India", city="Bengaluru", region="Karnataka")
     KOL = dict(PLACES["kolkata"][0], country="India", city="Kolkata", region="West Bengal")
     EC = {"id": "ChIJec", "name": "Electronic City", "city": "Bengaluru", "region": "Karnataka", "country": "India",
@@ -264,20 +192,12 @@ with mock.patch.object(openai_client, "chat_tools", FakeTools()), mock.patch.obj
     assert_event_trip("form", res.json()["id"], "Hackathon at a tech park")
 
     # ------------------------------------------------------------ CONTROL: leisure through the same path
-    print("\n== CONTROL: a leisure trip, same path: planned exactly as before")
+    print("\n== CONTROL: a leisure trip, same path")
     leisure = bridge("form", dict(state, purposeType="leisure", purposeText="", baseArea=None))
     leisure["clientRequestId"] = f"req_{uuid.uuid4().hex[:8]}"
     with database.SessionLocal() as db:
         lt = asyncio.run(main.process_ws_action("trips:create", leisure, db, None, session=SESSION))
     check("leisure row: purpose_type leisure, no text, no area", row(lt["id"])[:3] == ("leisure", None, None), row(lt["id"]))
-    n = len(PROMPTS)
-    status = run_job(lt["id"])
-    check("leisure: the cache is asked with the old key + the group / budget part", CACHE_ASKED[-1].rsplit(":g", 1)[0] == LEISURE_KEY, CACHE_ASKED[-1])
-    # The stub's cached plan has no days, so the job rejects it and asks the model (existing behaviour): that gives
-    # the real leisure prompt the job builds.
-    check("leisure: READY, the model asked once", status == "READY" and len(PROMPTS) == n + 1, f"{status} {len(PROMPTS) - n}")
-    check("leisure prompt (from the job): the Travel Style line as before (account style), no purpose block",
-          "- Travel Style: LUXURY, NIGHTLIFE" in PROMPTS[-1] and "TRIP PURPOSE" not in PROMPTS[-1])
 
 with database.SessionLocal() as db:
     db.query(TripModel).filter(TripModel.user_id == USER_ID).delete()

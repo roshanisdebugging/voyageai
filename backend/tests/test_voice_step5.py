@@ -7,9 +7,7 @@ Run from backend/: python -m tests.test_voice_step5
 """
 import io
 import logging
-import math
 import os
-import struct
 import sys
 import tempfile
 import time
@@ -40,6 +38,7 @@ import database  # noqa: E402
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'voice5.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
 import openai_client  # noqa: E402
 import places  # noqa: E402
@@ -52,8 +51,7 @@ from models_package import TripExpenseModel  # noqa: E402
 from models_trip import TripModel  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from trip_lifecycle import today_ist  # noqa: E402
-from voice import agent, context as C, pending as P, pipeline, ws as voice_ws  # noqa: E402
-from voice.stt import STTResult  # noqa: E402
+from voice import agent, context as C, pending as P, http_guards, pipeline  # noqa: E402
 from voice.tools import actions as A  # noqa: E402
 
 main.SessionLocal = database.SessionLocal
@@ -237,7 +235,7 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
     r = ra("Nahargarh done", CV, [("tool", ("mark_activity_done", {"activity": "Nahargarh Fort"}))],
            trip=agent.TripInfo(title="x", start_date=None, end_date=None, id=T_B))
     check("another user's trip as the open trip -> no context, nothing done", r.action == "ask_trip" and not is_done(ACT_B["Nahargarh Fort"]))
-    check("ws: another user's trip is never resolved as the open trip", voice_ws._resolve_trip(T_B, uid_a) is None)
+    check("ws: another user's trip is never resolved as the open trip", http_guards._resolve_trip(T_B, uid_a) is None)
     r = ra("Hawa Mahal ho gaya", CV, [("tool", ("mark_activity_done", {"activity": "Hawa Mahal", "done": False}))])
     check("done=false unmarks, Undo marks again", not is_done(ACT_A["Visit Hawa Mahal"]) and toast_of(r)["undo"]["payload"]["done"] is True)
 
@@ -275,9 +273,9 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
            screen_place={"place_id": "ChIJcity", "name": "City Palace Museum", "address": "Jaipur"})
     check("save: the place page on screen", saved(uid_a).get("ChIJcity") == "City Palace Museum", r.reply_text)
     check("ws: screen place only on its own /details page, checked shape",
-          voice_ws._screen_place({"place_id": "ChIJx", "name": "X"}, "/home") is None
-          and voice_ws._screen_place({"place_id": "bad id!", "name": "X"}, "/details/bad id!") is None
-          and voice_ws._screen_place({"place_id": "ChIJx", "name": "X"}, "/details/ChIJx") == {"place_id": "ChIJx", "name": "X", "address": ""})
+          http_guards._screen_place({"place_id": "ChIJx", "name": "X"}, "/home") is None
+          and http_guards._screen_place({"place_id": "bad id!", "name": "X"}, "/details/bad id!") is None
+          and http_guards._screen_place({"place_id": "ChIJx", "name": "X"}, "/details/ChIJx") == {"place_id": "ChIJx", "name": "X", "address": ""})
     try:
         A.undo_toast("x", "trips:delete", {"trip_id": T_A})
         refused = False
@@ -440,69 +438,27 @@ check("log: action names + timings", "action=mark_done" in log and "action=expen
 check("log: no words, amounts or place names", not any(w in log for w in ("Hawa", "Amber", "Auto", "350", "1200", "Khana", "City Palace")), log)
 
 
-# ---------------- socket: the Confirm / Cancel buttons for an expense
-def pcm(seconds):
-    return b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(int(16000 * seconds)))
-
-
-class FakeSTT:
-    text = "haan"
-
-    def transcribe(self, audio):
-        return STTResult(text=FakeSTT.text, language="hi", duration_ms=1000, latency_ms=50, provider="openai", model="w")
-
-
-def recv_until(ws, kinds):
-    while True:
-        m_ = ws.receive_json()
-        if m_.get("type") in kinds:
-            return m_
-
-
-def voice_turn(ws, conv, text):
-    FakeSTT.text = text
-    ws.send_json({"type": "start", "conversation_id": conv, "screen": "/trip", "trip_id": T_A})
-    recv_until(ws, {"recording"})
-    ws.send_bytes(pcm(0.5))
-    ws.send_json({"type": "stop"})
-    recv_until(ws, {"transcript"})
-    return recv_until(ws, {"reply"})
-
-
-with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.object(openai_client, "chat_tools", fake):
-    with client.websocket_connect("/ws/voice", headers={"origin": "http://localhost:5173"}) as ws:
-        ws.send_json({"type": "auth", "token": tok_a})
-        recv_until(ws, {"ready"})
-        CW = f"conv_s5w_{uuid.uuid4().hex[:6]}"
-        before = len(expenses(T_A))
-        FakeTools.queue = [("tool", ("add_expense", {"title": "Auto", "amount": 350, "category": "transport"}))]
-        rep = voice_turn(ws, CW, "auto ka 350 add karo")
-        pc = rep.get("pending_confirmation") or {}
-        check("socket: the reply carries the expense Confirm card", pc.get("id") and pc.get("title") == "Add this expense?", pc)
-        ws.send_json({"type": "confirm", "conversation_id": CW, "pending_id": pc.get("id")})
-        cr = recv_until(ws, {"confirm_result"})
-        check("socket: Confirm button adds it once + refresh", cr["ok"] and cr["ui_actions"] == [{"type": "refresh", "what": "expenses"}]
-              and len(expenses(T_A)) == before + 1, cr)
-        ws.send_json({"type": "confirm", "conversation_id": CW, "pending_id": pc.get("id")})
-        check("socket: second Confirm does nothing", recv_until(ws, {"confirm_result"})["ok"] is False and len(expenses(T_A)) == before + 1)
-        FakeTools.queue = [("tool", ("add_expense", {"title": "Auto", "amount": 90, "category": "transport"}))]
-        pc = voice_turn(ws, CW, "auto ka 90")["pending_confirmation"]
-        with client.websocket_connect("/ws/voice", headers={"origin": "http://localhost:5173"}) as wsb:
-            wsb.send_json({"type": "auth", "token": tok_b})
-            recv_until(wsb, {"ready"})
-            FakeTools.queue = [("text", "Kya?")]
-            FakeSTT.text = "kuch bhi"
-            wsb.send_json({"type": "start", "conversation_id": CW, "screen": "/trip"})
-            recv_until(wsb, {"recording"})
-            wsb.send_bytes(pcm(0.5))
-            wsb.send_json({"type": "stop"})
-            recv_until(wsb, {"reply"})
-            wsb.send_json({"type": "confirm", "conversation_id": CW, "pending_id": pc["id"]})
-            check("socket: another user can't confirm A's expense", recv_until(wsb, {"confirm_result"})["ok"] is False
-                  and len(expenses(T_A)) == before + 1)
-        ws.send_json({"type": "cancel", "conversation_id": CW, "pending_id": pc["id"]})
-        cr = recv_until(ws, {"confirm_result"})
-        check("socket: Cancel -> nothing added", cr["ok"] and len(expenses(T_A)) == before + 1 and P.get(redis_conn, uid_a, CW) is None)
+# ---------------- LiveKit routes: the Confirm / Cancel buttons for an expense
+with mock.patch.object(openai_client, "chat_tools", fake):
+    CW = f"conv_s5w_{uuid.uuid4().hex[:6]}"
+    before = len(expenses(T_A))
+    FakeTools.queue = [("tool", ("add_expense", {"title": "Auto", "amount": 350, "category": "transport"}))]
+    rep = H.reply(client, uid_a, CW, "auto ka 350 add karo", screen="/trip", trip_id=T_A)
+    pc = rep.get("pending_confirmation") or {}
+    check("route: the reply carries the expense Confirm card", pc.get("id") and pc.get("title") == "Add this expense?", pc)
+    cr = H.control(client, uid_a, CW, "confirm", pc.get("id"))
+    check("route: Confirm button adds it once + refresh", cr["ok"] and cr["ui_actions"] == [{"type": "refresh", "what": "expenses"}]
+          and len(expenses(T_A)) == before + 1, cr)
+    check("route: second Confirm does nothing", H.control(client, uid_a, CW, "confirm", pc.get("id"))["ok"] is False
+          and len(expenses(T_A)) == before + 1)
+    FakeTools.queue = [("tool", ("add_expense", {"title": "Auto", "amount": 90, "category": "transport"}))]
+    pc = H.reply(client, uid_a, CW, "auto ka 90", screen="/trip", trip_id=T_A)["pending_confirmation"]
+    FakeTools.queue = [("text", "Kya?")]
+    H.reply(client, uid_b, CW, "kuch bhi", screen="/trip")
+    check("route: another user can't confirm A's expense", H.control(client, uid_b, CW, "confirm", pc["id"])["ok"] is False
+          and len(expenses(T_A)) == before + 1)
+    cr = H.control(client, uid_a, CW, "cancel", pc["id"])
+    check("route: Cancel -> nothing added", cr["ok"] and len(expenses(T_A)) == before + 1 and P.get(redis_conn, uid_a, CW) is None)
 client.__exit__(None, None, None)
 
 print(f"\ntimings (code only, SQLite + local Redis, LLM simulated): small action {small_ms:.0f} ms, big action (pending + confirm) {big_ms:.0f} ms")

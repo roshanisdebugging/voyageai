@@ -213,8 +213,7 @@ class Grab(logging.Handler):
         logs.append(r.getMessage())
 
 
-logging.getLogger().addHandler(Grab())
-logging.getLogger().setLevel(logging.INFO)
+logging.getLogger("voice").addHandler(Grab())   # brain_route gives "voice" its own handler: nothing reaches root
 app = FastAPI()
 app.include_router(brain_route.router)
 fake.data.clear()
@@ -248,11 +247,11 @@ with TestClient(app) as client:
                     headers={"x-agent-secret": SECRET})
     check("unknown utterance: 200, found false", r.json() == {"ok": True, "found": False}, r.text)
 
-print("== /ws/voice untouched")
+print("== voice/pipeline.py untouched")
 import subprocess  # noqa: E402
-diff = subprocess.run(["git", "diff", "--stat", "HEAD", "--", "voice/ws.py", "voice/pipeline.py"], cwd=BACKEND,
+diff = subprocess.run(["git", "diff", "--stat", "HEAD", "--", "voice/pipeline.py"], cwd=BACKEND,
                       capture_output=True, text=True).stdout.strip()
-check("voice/ws.py and voice/pipeline.py unchanged", diff == "", diff)
+check("voice/pipeline.py unchanged", diff == "", diff)
 
 os.environ.pop("AGENT_INTERNAL_SECRET", None)
 print(f"\n{PASS}/{PASS + FAIL} passed" if not FAIL else f"\n{FAIL} FAILED, {PASS} passed")

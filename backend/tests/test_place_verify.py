@@ -1,11 +1,11 @@
 """
 Place verification checks (backend/place_verify.py). Google is always simulated (a fake search_fn); the app DB is
-a throwaway SQLite file; the AI is a fixed Kochi itinerary. Run from backend/: python -m tests.test_place_verify
+a throwaway SQLite file; the plan is a fixed Kochi itinerary. Run from backend/: python -m tests.test_place_verify
 
 all found; some not found; a ~140 km outlier flagged "far" (the Kairali / Palakkad case); a day with fewer than 2
 found stops skips the check; TRANSIT and generic items skipped; the 20-call cap; quota error / exception / time
-limit leave the trip READY with unverified activities and nothing deleted; only place_id + coordinates stored;
-a plan-card trip never runs this step; the API returns the optional fields and an old row still serialises.
+limit leave the activities unverified; only place_id + coordinates kept; a plan with no placeId is looked up through
+the default search; the API returns the optional fields and an old row still serialises.
 """
 import io
 import json
@@ -44,9 +44,8 @@ database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'verify.db')}
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
 import main  # noqa: E402
-import itinerary_service  # noqa: E402
 import place_verify as PV  # noqa: E402
-import plan_card_itinerary as PCI  # noqa: E402
+import place_lookup as PCI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from models_itinerary import ItineraryActivityModel, ItineraryDayModel, ItineraryModel  # noqa: E402
 from models_trip import TripModel  # noqa: E402
@@ -226,7 +225,16 @@ took = time.perf_counter() - t0
 check("time limit: the step returns on time and the slow look-ups stay unverified", took < 0.9 and out_t == {}
       and "stopped=time_limit" in log_t, (round(took, 2), log_t))
 
-# ---------------- the worker pipeline (SQLite)
+# ---------------- no placeId on any activity, no search passed in: place_verify does its own look-ups
+g = FakeGoogle()
+s = schema()
+check("nothing in the plan carries a placeId", all(a.placeId is None for d in s.days for a in d.activities))
+with mock.patch.object(PCI, "_default_search", g), redirect_stdout(io.StringIO()):
+    out_d = PV.verify_itinerary(s, TRIP)
+check("no placeId: every named venue is looked up through the default Google search, same statuses",
+      len(g.queries) == 8 and {k: r["status"] for k, r in out_d.items()} == st, (len(g.queries), out_d))
+
+# ---------------- the API (SQLite): a saved plan with the checked fields
 NOW = datetime.now(timezone.utc).isoformat()
 client = TestClient(main.app)
 client.__enter__()
@@ -248,94 +256,31 @@ def make_trip(days=3, snap=None):
     return tid
 
 
-def generate(tid, google, verify=None):
-    patches = [mock.patch.object(itinerary_service, "get_cached_itinerary", lambda k: None),
-               mock.patch.object(itinerary_service, "set_cached_itinerary", lambda *a, **k: None),
-               mock.patch.object(itinerary_service.ai_provider_service, "generate_itinerary_json", lambda i, p: json.dumps(PLAN)),
-               mock.patch.object(PCI, "_default_search", google),
-               mock.patch.object(PV, "should_verify", lambda provider: True)]   # the fixed plan stands in for real AI
-    if verify is not None:
-        patches.append(mock.patch.object(PV, "verify_itinerary", verify))
-    buf = io.StringIO()
-    for p in patches:
-        p.start()
-    try:
-        with redirect_stdout(buf):
-            status = itinerary_service.process_async_itinerary_generation(tid, database.SessionLocal)
-    finally:
-        for p in reversed(patches):
-            p.stop()
-    return status, buf.getvalue()
-
-
-def rows(tid):
+def save_plan(tid):
+    """PLAN saved with what place_verify returned for it (the itinerary job used to do this)."""
+    _, checked, _ = run()
     with database.SessionLocal() as db:
-        it = db.query(ItineraryModel).filter(ItineraryModel.trip_id == tid).first()
-        days = db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == it.id).order_by(ItineraryDayModel.day_number).all()
-        out = []
-        for d in days:
-            acts = db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == d.id).all()
-            out += [(d.day_number, a) for a in sorted(acts, key=lambda a: itinerary_service.parse_time_to_minutes(a.time_slot))]
-        return out
-
-
-def trip_status(tid):
-    with database.SessionLocal() as db:
-        return db.query(TripModel).filter(TripModel.id == tid).first().itinerary_status
+        db.add(ItineraryModel(id=f"itin_{tid}", trip_id=tid, version=1, status="READY", provider_name="TEST", created_at=NOW, updated_at=NOW))
+        for di, d in enumerate(PLAN["days"]):
+            db.add(ItineraryDayModel(id=f"day_{tid}_{di}", itinerary_id=f"itin_{tid}", day_number=d["dayNumber"], date=d["date"], title=d["title"], summary=d["summary"]))
+            db.flush()
+            for ai, a in enumerate(d["activities"]):
+                rec = checked.get((di, ai)) or {}
+                db.add(ItineraryActivityModel(id=f"act_{tid}_{di}_{ai}", day_id=f"day_{tid}_{di}", time_slot=a["timeSlot"], title=a["title"],
+                                              description=a["description"], activity_type=a["activityType"], location_name=a["locationName"],
+                                              latitude=rec.get("latitude") or a["latitude"], longitude=rec.get("longitude") or a["longitude"],
+                                              estimated_cost_inr=a["estimatedCostInr"], place_id=rec.get("place_id"), verify_status=rec.get("status")))
+        db.query(TripModel).filter(TripModel.id == tid).update({"itinerary_status": "READY"})
+        db.commit()
 
 
 T1 = make_trip()
-status, log = generate(T1, FakeGoogle())
-rs = rows(T1)
-by = {a.location_name: a for _, a in rs}
-check("pipeline: trip READY, every activity saved", status == "READY" and trip_status(T1) == "READY" and len(rs) == 9, (status, len(rs)))
-check("pipeline: statuses stored", [a.verify_status for _, a in rs] == ["verified", "verified", "verified", "verified", "far", "verified",
-      None, "verified", "not_found"], [a.verify_status for _, a in rs])
-k = by["Kairali Ayurvedic Healing Village, Palakkad Road"]
-check("pipeline: the Kairali stop is 'far' with Google's place_id and coordinates", k.verify_status == "far" and k.place_id.startswith("ChIJ_")
-      and (k.latitude, k.longitude) == (11.02, 76.93))
-f = by["Fort Kochi Beach"]
-check("pipeline: a verified stop gets Google's coordinates", (f.latitude, f.longitude) == (9.9650, 76.2410) and f.place_id)
-z = by["Zzyzx Imaginary Museum"]
-check("pipeline: not found keeps the model's coordinates, no place_id", (z.latitude, z.longitude) == (9.99, 76.28) and z.place_id is None)
-air = by["Cochin International Airport"]
-check("pipeline: TRANSIT untouched (no status, model's coordinates)", air.verify_status is None and air.place_id is None
-      and (air.latitude, air.longitude) == (10.152, 76.401))
-check("pipeline: titles, descriptions, times and costs never change", [(a.title, a.description, a.time_slot, a.estimated_cost_inr) for _, a in rs] == [
-    (x["title"], x["description"], x["timeSlot"], x["estimatedCostInr"]) for d in PLAN["days"]
-    for x in sorted(d["activities"], key=lambda x: itinerary_service.parse_time_to_minutes(x["timeSlot"]))])
-check("pipeline: no Google content stored (name / address / rating / photos)", all(
-    "GOOGLE" not in str(v) and "The Ayurvedic Healing Village" not in str(v)
-    for _, a in rs for v in (a.title, a.description, a.location_name)))
+save_plan(T1)
 cols = {c["name"] for c in inspect(database.engine).get_columns("itinerary_activities")}
 check("model: only place_id and verify_status added for this (no rating / photo / name columns)",
       {"place_id", "verify_status"} <= cols and not any(w in c for c in cols for w in ("rating", "photo", "google")), sorted(cols))
-check("pipeline: one [PLACE VERIFY] line", log.count("[PLACE VERIFY]") == 1 and f"trip={T1} activities=9 verified=6 not_found=1 far=1" in log, log)
-
-T2 = make_trip()
-status, log = generate(T2, FakeGoogle(error=GoogleQuotaError("quota")))
-rs2 = rows(T2)
-check("quota: trip READY, all 9 activities saved, none verified, model's coordinates kept", status == "READY" and len(rs2) == 9
-      and all(a.verify_status is None and a.place_id is None for _, a in rs2)
-      and {a.location_name: (a.latitude, a.longitude) for _, a in rs2}["Fort Kochi Beach"] == (9.9658, 76.2421), status)
-T3 = make_trip()
-status, log = generate(T3, FakeGoogle(), verify=mock.Mock(side_effect=RuntimeError("verify broke")))
-rs3 = rows(T3)
-check("an exception from the whole step: trip READY, nothing deleted, unverified, one log line with the class only",
-      status == "READY" and len(rs3) == 9 and all(a.verify_status is None for _, a in rs3)
-      and "[PLACE VERIFY] trip=" in log and "error=RuntimeError" in log and "verify broke" not in log, log[-300:])
-
 # a MOCK itinerary (AI_PROVIDER=mock) is never sent to Google
 check("mock AI output is never verified", PV.should_verify("MOCK") is False and PV.should_verify("OPENAI") and PV.should_verify("CACHED"))
-
-# plan-card trip: never this step
-T4 = make_trip(snap={"planCard": {"id": "kashi-vishwanath"}})
-spy = mock.Mock(return_value={})
-import pilgrimage  # noqa: E402
-with mock.patch.object(pilgrimage, "get_card", lambda cid: SimpleNamespace(id=cid)), \
-        mock.patch("plan_card_itinerary.generate", lambda trip, db, card: "READY"):
-    status, _ = generate(T4, FakeGoogle(), verify=spy)
-check("plan-card trip: built by plan_card_itinerary, place_verify never called", status == "READY" and not spy.called)
 
 # ---------------- API: optional fields; an old row (NULL) still serialises
 g1 = client.get(f"/api/trips/{T1}/itinerary", headers=H)

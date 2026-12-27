@@ -1,0 +1,156 @@
+{
+ "days": [
+  {
+   "day_number": 1,
+   "title": "Day 1: Historic Sights & Local Culture in Jaipur",
+   "summary": "Full day exploring primary landmarks, heritage spots, and regional food in Jaipur.",
+   "activities": [
+    {
+     "time_slot": "09:30 AM",
+     "title": "Day 1 Jaipur Landmark & Heritage Tour",
+     "description": "Morning guided exploration of prominent cultural and historical highlights in Jaipur (Zone 1).",
+     "activity_type": "SIGHTSEEING",
+     "location_name": "Jaipur Zone 1 Heritage Square",
+     "latitude": 26.927400000000002,
+     "longitude": 75.7993,
+     "estimated_cost_inr": 400,
+     "booking_required": false,
+     "is_confirmed": false,
+     "is_done": false
+    },
+    {
+     "time_slot": "01:00 PM",
+     "title": "Day 1 Regional Lunch Experience in Jaipur",
+     "description": "Sample authentic culinary specialties and local dining delicacies in Jaipur.",
+     "activity_type": "DINING",
+     "location_name": "Jaipur Zone 1 Bistro",
+     "latitude": 26.9294,
+     "longitude": 75.8023,
+     "estimated_cost_inr": 550,
+     "booking_required": false,
+     "is_confirmed": false,
+     "is_done": false
+    },
+    {
+     "time_slot": "05:30 PM",
+     "title": "Day 1 Evening Promenade & Sunset View in Jaipur",
+     "description": "Relaxing evening walk and scenic views at Jaipur's popular gathering spot.",
+     "activity_type": "RELAXATION",
+     "location_name": "Jaipur Zone 1 Riverfront Promenade",
+     "latitude": 26.9324,
+     "longitude": 75.80630000000001,
+     "estimated_cost_inr": 200,
+     "booking_required": false,
+     "is_confirmed": false,
+     "is_done": false
+    }
+   ]
+  },
+  {
+   "day_number": 2,
+   "title": "Day 2: Historic Sights & Local Culture in Jaipur",
+   "summary": "Full day exploring primary landmarks, heritage spots, and regional food in Jaipur.",
+   "activities": [
+    {
+     "time_slot": "09:30 AM",
+     "title": "Day 2 Jaipur Landmark & Heritage Tour",
+     "description": "Morning guided exploration of prominent cultural and historical highlights in Jaipur (Zone 2).",
+     "activity_type": "SIGHTSEEING",
+     "location_name": "Jaipur Zone 2 Heritage Square",
+     "latitude": 26.942400000000003,
+     "longitude": 75.8113,
+     "estimated_cost_inr": 450,
+     "booking_required": false,
+     "is_confirmed": false,
+     "is_done": false
+    },
+    {
+     "time_slot": "01:00 PM",
+     "title": "Day 2 Regional Lunch Experience in Jaipur",
+     "description": "Sample authentic culinary specialties and local dining delicacies in Jaipur.",
+     "activity_type": "DINING",
+     "location_name": "Jaipur Zone 2 Bistro",
+     "latitude": 26.9444,
+     "longitude": 75.8143,
+     "estimated_cost_inr": 550,
+     "booking_required": false,
+     "is_confirmed": false,
+     "is_done": false
+    },
+    {
+     "time_slot": "05:30 PM",
+     "title": "Day 2 Evening Promenade & Sunset View in Jaipur",
+     "description": "Relaxing evening walk and scenic views at Jaipur's popular gathering spot.",
+     "activity_type": "RELAXATION",
+     "location_name": "Jaipur Zone 2 Riverfront Promenade",
+     "latitude": 26.947400000000002,
+     "longitude": 75.81830000000001,
+     "estimated_cost_inr": 200,
+     "booking_required": false,
+     "is_confirmed": false,
+     "is_done": false
+    }
+   ]
+  },
+  {
+   "day_number": 3,
+   "title": "Day 3: Historic Sights & Local Culture in Jaipur",
+   "summary": "Full day exploring primary landmarks, heritage spots, and regional food in Jaipur.",
+   "activities": [
+    {
+     "time_slot": "09:30 AM",
+     "title": "Day 3 Jaipur Landmark & Heritage Tour",
+     "description": "Morning guided exploration of prominent cultural and historical highlights in Jaipur (Zone 3).",
+     "activity_type": "SIGHTSEEING",
+     "location_name": "Jaipur Zone 3 Heritage Square",
+     "latitude": 26.957400000000003,
+     "longitude": 75.8233,
+     "estimated_cost_inr": 500,
+     "booking_required": false,
+     "is_confirmed": false,
+     "is_done": false
+    },
+    {
+     "time_slot": "01:00 PM",
+     "title": "Day 3 Regional Lunch Experience in Jaipur",
+     "description": "Sample authentic culinary specialties and local dining delicacies in Jaipur.",
+     "activity_type": "DINING",
+     "location_name": "Jaipur Zone 3 Bistro",
+     "latitude": 26.959400000000002,
+     "longitude": 75.8263,
+     "estimated_cost_inr": 550,
+     "booking_required": false,
+     "is_confirmed": false,
+     "is_done": false
+    },
+    {
+     "time_slot": "05:30 PM",
+     "title": "Day 3 Evening Promenade & Sunset View in Jaipur",
+     "description": "Relaxing evening walk and scenic views at Jaipur's popular gathering spot.",
+     "activity_type": "RELAXATION",
+     "location_name": "Jaipur Zone 3 Riverfront Promenade",
+     "latitude": 26.962400000000002,
+     "longitude": 75.83030000000001,
+     "estimated_cost_inr": 200,
+     "booking_required": false,
+     "is_confirmed": false,
+     "is_done": false
+    }
+   ]
+  }
+ ],
+ "transports": [
+  {
+   "transport_type": "TRAIN",
+   "provider_name": "MOCK train New Delhi → Jaipur",
+   "pickup_location": "New Delhi Railway Station",
+   "dropoff_location": "Jaipur Railway Station",
+   "pickup_time": "2027-01-10",
+   "estimated_fare": 3200,
+   "status": "RECOMMENDED",
+   "booking_reference": "MOCK · MOCK suggestion (AI_PROVIDER=mock)",
+   "created_at": "2026-12-27T18:05:54.144585Z",
+   "updated_at": "2026-12-27T18:05:54.144585Z"
+  }
+ ]
+}

@@ -7,9 +7,7 @@ Run from backend/: python -m tests.test_voice_step4
 import io
 import json
 import logging
-import math
 import os
-import struct
 import sys
 import tempfile
 import time
@@ -40,6 +38,7 @@ import database  # noqa: E402
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'voice4.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
 import openai_client  # noqa: E402
 import places  # noqa: E402
@@ -49,7 +48,6 @@ from redis_client import redis_conn  # noqa: E402
 from trip_lifecycle import today_ist  # noqa: E402
 from voice import agent, draft as D, pending as P, pipeline  # noqa: E402
 from tests.purpose_helper import PURPOSE_QUESTIONS, past_purpose  # noqa: E402  (feat/trip-purpose)
-from voice.stt import STTResult  # noqa: E402
 
 main.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
@@ -235,7 +233,7 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
     check("log: no words, names or dates", "Zebrapur" not in log and "Goa" not in log and d(30) not in log and all(f"{(TODAY + timedelta(days=30)).day} {(TODAY + timedelta(days=30)).strftime(fmt)}" not in log
                                                    for fmt in ("%b", "%B")), log)   # "3 Jan" / "3 January", not a bare "3 "
 
-# ---------------- socket: Confirm button (same action), second confirm, cancel, another user's, socket close clears
+# ---------------- LiveKit routes: Confirm button (same action), second confirm, cancel, another user's, ending the call clears
 client = TestClient(main.app)
 client.__enter__()
 toks = {}
@@ -245,96 +243,55 @@ for name, email in (("A", "s4a@example.com"), ("B", "s4b@example.com")):
 client.cookies.clear()
 
 
-def pcm(seconds):
-    return b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(int(16000 * seconds)))
-
-
-class FakeSTT:
-    text = "haan"
-
-    def transcribe(self, audio):
-        return STTResult(text=FakeSTT.text, language="hi", duration_ms=1000, latency_ms=50, provider="openai", model="w")
-
-
-def recv_until(ws, kinds):
-    while True:
-        m_ = ws.receive_json()
-        if m_.get("type") in kinds:
-            return m_
-
-
-def voice_turn(ws, conv, text):
-    FakeSTT.text = text
-    ws.send_json({"type": "start", "conversation_id": conv, "screen": "/trips/new#review"})
-    recv_until(ws, {"recording"})
-    ws.send_bytes(pcm(0.5))
-    ws.send_json({"type": "stop"})
-    recv_until(ws, {"transcript"})
-    rep = recv_until(ws, {"reply"})
+def voice_turn(uid, conv, text):
+    rep = H.reply(client, uid, conv, text, screen="/trips/new#review")
     if any((rep.get("reply_text") or "").endswith(q) for q in PURPOSE_QUESTIONS):
-        return voice_turn(ws, conv, "pata nahi")   # feat/trip-purpose: the purpose question, not tested here (code, no model)
+        return voice_turn(uid, conv, "pata nahi")   # feat/trip-purpose: the purpose question, not tested here (code, no model)
     return rep
 
 
 uid_a, uid_b = toks["A"][1], toks["B"][1]
-with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.object(openai_client, "chat_tools", fake), \
+with mock.patch.object(openai_client, "chat_tools", fake), \
         mock.patch.object(places, "search_places", fake_search):
-    with client.websocket_connect("/ws/voice", headers={"origin": "http://localhost:5173"}) as ws:
-        ws.send_json({"type": "auth", "token": toks["A"][0]})
-        recv_until(ws, {"ready"})
-        CW = "conv_s4_ws"
-        FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12), "days": 3, "adults": 2,
-                                                            "children": 0, "budget_inr": 30000, "origin_city": "Delhi"}))]
-        question = voice_turn(ws, CW, "Goa jaana hai")
-        check("socket: food preference before review", "veg" in question["reply_text"] and not question.get("ui_actions"))
-        voice_turn(ws, CW, "वेज")
-        rep = voice_turn(ws, CW, "haan")
-        pcid = (rep.get("pending_confirmation") or {}).get("id")
-        check("socket: reply carries pending_confirmation + open_review", pcid and rep["ui_actions"][0]["type"] == "open_review", rep.get("pending_confirmation"))
-        check("socket: spoken diet reaches review", rep["ui_actions"][0]["prefill"]["dietaryPreferences"] == ["VEGETARIAN"])
-        ws.send_json({"type": "confirm", "conversation_id": CW, "pending_id": pcid})
-        cr = recv_until(ws, {"confirm_result"})
-        check("socket: Confirm button -> same action (submit_review)", cr["ok"] and cr["ui_actions"] == [{"type": "submit_review"}], cr)
-        ws.send_json({"type": "confirm", "conversation_id": CW, "pending_id": pcid})
-        cr2 = recv_until(ws, {"confirm_result"})
-        check("socket: second Confirm does nothing", cr2["ok"] is False and cr2["ui_actions"] == [])
-        FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12), "days": 3, "adults": 2,
-                                                            "children": 0, "diet": "MIXED", "budget_inr": 30000, "origin_city": "Delhi"}))]
-        voice_turn(ws, CW, "Goa jaana hai")
-        rep = voice_turn(ws, CW, "haan")
-        pcid = rep["pending_confirmation"]["id"]
-        ws.send_json({"type": "cancel", "conversation_id": CW, "pending_id": pcid})
-        cr = recv_until(ws, {"confirm_result"})
-        check("socket: Cancel -> nothing saved, draft gone", cr["ok"] and D.load(redis_conn, uid_a, CW) is None and trips_of(uid_a) == 0)
-        ws.send_json({"type": "confirm", "conversation_id": "conv_not_mine", "pending_id": pcid})
-        check("socket: a conversation not started on this socket is refused", recv_until(ws, {"confirm_result"})["ok"] is False)
-        FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12)}))]
-        voice_turn(ws, CW, "Goa jaana hai")
-        check("draft exists before the socket closes", D.load(redis_conn, uid_a, CW) is not None)
-    deadline = time.time() + 5
-    while D.load(redis_conn, uid_a, CW) is not None and time.time() < deadline:
-        time.sleep(0.1)
-    check("socket closed midway -> draft deleted", D.load(redis_conn, uid_a, CW) is None)
+    CW = "conv_s4_ws"
+    FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12), "days": 3, "adults": 2,
+                                                        "children": 0, "budget_inr": 30000, "origin_city": "Delhi"}))]
+    question = voice_turn(uid_a, CW, "Goa jaana hai")
+    check("route: food preference before review", "veg" in question["reply_text"] and not question.get("ui_actions"))
+    voice_turn(uid_a, CW, "वेज")
+    rep = voice_turn(uid_a, CW, "haan")
+    pcid = (rep.get("pending_confirmation") or {}).get("id")
+    check("route: reply carries pending_confirmation + open_review", pcid and rep["ui_actions"][0]["type"] == "open_review", rep.get("pending_confirmation"))
+    check("route: spoken diet reaches review", rep["ui_actions"][0]["prefill"]["dietaryPreferences"] == ["VEGETARIAN"])
+    cr = H.control(client, uid_a, CW, "confirm", pcid)
+    check("route: Confirm button -> same action (submit_review)", cr["ok"] and cr["ui_actions"] == [{"type": "submit_review"}], cr)
+    cr2 = H.control(client, uid_a, CW, "confirm", pcid)
+    check("route: second Confirm does nothing", cr2["ok"] is False and cr2["ui_actions"] == [])
+    FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12), "days": 3, "adults": 2,
+                                                        "children": 0, "diet": "MIXED", "budget_inr": 30000, "origin_city": "Delhi"}))]
+    voice_turn(uid_a, CW, "Goa jaana hai")
+    rep = voice_turn(uid_a, CW, "haan")
+    pcid = rep["pending_confirmation"]["id"]
+    cr = H.control(client, uid_a, CW, "cancel", pcid)
+    check("route: Cancel -> nothing saved, draft gone", cr["ok"] and D.load(redis_conn, uid_a, CW) is None and trips_of(uid_a) == 0)
+    check("route: a conversation that isn't this call's is refused", H.control(client, uid_a, "conv_not_mine", "confirm", pcid)["ok"] is False)
+    FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12)}))]
+    voice_turn(uid_a, CW, "Goa jaana hai")
+    check("draft exists before the call ends", D.load(redis_conn, uid_a, CW) is not None)
+    H.end(client, uid_a, CW)
+    check("call ended midway -> draft deleted", D.load(redis_conn, uid_a, CW) is None)
 
-    with client.websocket_connect("/ws/voice", headers={"origin": "http://localhost:5173"}) as ws:
-        ws.send_json({"type": "auth", "token": toks["A"][0]})
-        recv_until(ws, {"ready"})
-        FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12), "days": 3, "adults": 2,
-                                                            "children": 0, "diet": "MIXED", "budget_inr": 30000, "origin_city": "Delhi"}))]
-        voice_turn(ws, "conv_s4_shared", "Goa jaana hai")
-        a_pc = voice_turn(ws, "conv_s4_shared", "haan")["pending_confirmation"]["id"]
-        with client.websocket_connect("/ws/voice", headers={"origin": "http://localhost:5173"}) as wsb:
-            wsb.send_json({"type": "auth", "token": toks["B"][0]})
-            recv_until(wsb, {"ready"})
-            FakeTools.queue = [("text", "Kya?")]
-            voice_turn(wsb, "conv_s4_shared", "kuch bhi")      # B uses the same conversation id
-            wsb.send_json({"type": "confirm", "conversation_id": "conv_s4_shared", "pending_id": a_pc})
-            check("socket: another user can't confirm A's pending", recv_until(wsb, {"confirm_result"})["ok"] is False
-                  and P.get(redis_conn, uid_a, "conv_s4_shared") is not None)
-        ws.send_json({"type": "draft_done", "conversation_id": "conv_s4_shared"})
-        time.sleep(0.3)
-        check("draft_done (Proceed tapped) clears the draft and pending", D.load(redis_conn, uid_a, "conv_s4_shared") is None
-              and P.get(redis_conn, uid_a, "conv_s4_shared") is None)
+    FakeTools.queue = [("tool", ("update_trip_draft", {"destination": "Goa", "start_date": d(12), "days": 3, "adults": 2,
+                                                        "children": 0, "diet": "MIXED", "budget_inr": 30000, "origin_city": "Delhi"}))]
+    voice_turn(uid_a, "conv_s4_shared", "Goa jaana hai")
+    a_pc = voice_turn(uid_a, "conv_s4_shared", "haan")["pending_confirmation"]["id"]
+    FakeTools.queue = [("text", "Kya?")]
+    voice_turn(uid_b, "conv_s4_shared", "kuch bhi")      # B uses the same conversation id
+    check("route: another user can't confirm A's pending", H.control(client, uid_b, "conv_s4_shared", "confirm", a_pc)["ok"] is False
+          and P.get(redis_conn, uid_a, "conv_s4_shared") is not None)
+    H.control(client, uid_a, "conv_s4_shared", "draft_done")
+    check("draft_done (Proceed tapped) clears the draft and pending", D.load(redis_conn, uid_a, "conv_s4_shared") is None
+          and P.get(redis_conn, uid_a, "conv_s4_shared") is None)
 client.__exit__(None, None, None)
 
 for prefix in ("voice:mem", "voice:pending", "voice:draft", "voice:confirm"):

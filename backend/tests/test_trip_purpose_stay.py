@@ -1,18 +1,13 @@
 """
-Work / event trips: no invented event, venue or hotel (feat/trip-purpose). Fake LLM, fake Google, no real calls.
+Work / event trips: no invented event, venue or hotel (feat/trip-purpose). Fake Google, no real calls.
 
 Evidence: a Kolkata -> Bengaluru hackathon trip (base area Electronic City) got "Hackathon Session - NASSCOM Centre"
 (never named by the user) and "The Grand Magrath, Electronic City" (a hotel in central Bengaluru, ~16 km away).
 Checks:
-  B. purpose_plan.find_stay_hotel: ONE search "hotel near Electronic City, Bengaluru" (type lodging, 3 km circle round
+  B. place_lookup.find_stay_hotel: ONE search "hotel near Electronic City, Bengaluru" (type lodging, 3 km circle round
      the base area); only lodging within 3 km with >= 20 reviews; the best rating wins (more reviews break a tie).
-     Then the real job (process_async_itinerary_generation) with a fake LLM that names the Grand Magrath on the
-     check-in and a later stay line: both get the same real hotel's name, address, place_id, coordinates and
-     verify_status "verified"; the model's hotel name is gone. Google returns nothing / raises -> "Hotel near
-     Electronic City", no name, no place id, the trip still READY. The hotel search counts in the Google call cap.
-  A. the event line the model wrote with a venue and a time ("Hackathon Session - NASSCOM Centre", 10:00 AM) is
-     written by code: "Your hackathon, in the Electronic City area", "Venue and timings as per your hackathon.",
-     no clock time, no coordinates, no place id.
+     Then place_verify on a plan that names the Grand Magrath on the check-in and a later stay line: both get the same
+     real hotel. Google returns nothing / raises -> no hotel, no place id. The search counts in the Google call cap.
   Leisure trips are untouched even if a plan carries planSlot.
   E. place_verify: a stop ~16 km from the base area is "far" by the base-area rule; the same stop on a trip without a
      base area is NOT flagged by the day-median rule (40 km), so a "far" on that hotel can only have come from the
@@ -20,13 +15,10 @@ Checks:
 Run from backend/: python -m tests.test_trip_purpose_stay
 """
 import io
-import json
 import os
 import sys
 import tempfile
-import uuid
 from contextlib import redirect_stdout
-from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -53,13 +45,9 @@ database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=dat
 import models_db, models_trip, models_itinerary, models_package, models_place  # noqa: E401,E402,F401
 database.Base.metadata.create_all(bind=database.engine)
 
-import ai_provider  # noqa: E402
-import itinerary_service as I  # noqa: E402
 import place_verify as PV  # noqa: E402
-import plan_card_itinerary as PCI  # noqa: E402
-import purpose_plan as PP  # noqa: E402
-from models_itinerary import ItineraryActivityModel, ItineraryDayModel, ItineraryModel  # noqa: E402
-from models_trip import TripModel  # noqa: E402
+import place_lookup as PCI  # noqa: E402
+import place_lookup as PP  # noqa: E402
 from schemas_itinerary import GeneratedItinerarySchema  # noqa: E402
 
 results = []
@@ -126,23 +114,7 @@ PP.find_stay_hotel(event_trip(area=None), fake_hotels)
 check("no base area -> the destination centre: 'hotel near Bengaluru'",
       HOTEL_CALLS and HOTEL_CALLS[0][:3] == ("hotel near Bengaluru", 12.97, 77.59), HOTEL_CALLS)
 
-# ---------------------------------------------------------------- the real job
-NOW = datetime.now(timezone.utc).isoformat()
-USER = f"usr_stay_{uuid.uuid4().hex[:6]}"
-
-
-def make_trip(purpose_type="event", text="hackathon", area=EC):
-    tid = f"trip_stay_{uuid.uuid4().hex[:8]}"
-    with database.SessionLocal() as db:
-        db.add(TripModel(id=tid, user_id=USER, title="Bengaluru Tour Package", status="PLANNING", start_date="2026-12-12",
-                         end_date="2026-12-13", total_days=2, destination=DEST, travelers=[{"id": "tr_1", "type": "ADULT"}],
-                         budget={"level": "MODERATE", "targetAmount": 12000}, preferences_snapshot={"travelStyles": []},
-                         purpose_type=purpose_type, purpose_text=text, base_area_json=json.dumps(area) if area else None,
-                         created_at=NOW, updated_at=NOW, itinerary_status="GENERATING"))
-        db.commit()
-    return tid
-
-
+# ---------------------------------------------------------------- place_verify with a stay line
 def a(slot, title, loc, kind="DINING", time="09:00 AM", lat=None, lng=None, plan_slot=None, cost=0):
     out = {"timeSlot": time, "title": title, "description": "x", "activityType": kind, "locationName": loc,
            "latitude": lat, "longitude": lng, "estimatedCostInr": cost}
@@ -179,82 +151,31 @@ def fake_venue_search(query):
     return SimpleNamespace(results=rs, unavailable=False, ambiguous=False)
 
 
-def fake_generate(prompt, validate_output, correction_prompt):
-    schema, err = validate_output(json.dumps(MODEL_PLAN))
-    assert schema is not None, err
-    return schema, "OPENAI"
-
-
-def run_job(tid, hotels=fake_hotels):
-    with mock.patch.object(I, "get_cached_itinerary", lambda key: None), \
-            mock.patch.object(I, "set_cached_itinerary", lambda key, data: None), \
-            mock.patch.object(ai_provider, "ai_provider_name", lambda: "openai"), \
-            mock.patch.object(ai_provider, "generate_itinerary", fake_generate), \
-            mock.patch.object(PCI, "_default_search", fake_venue_search), \
+def verify(trip, hotels=fake_hotels):
+    s = GeneratedItinerarySchema.model_validate(MODEL_PLAN)
+    buf = io.StringIO()
+    with redirect_stdout(buf), mock.patch.object(PCI, "_default_search", fake_venue_search), \
             mock.patch.object(PP, "_google_hotels", hotels):
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            status = I.process_async_itinerary_generation(tid, database.SessionLocal)
-    return status, buf.getvalue()
+        return PV.verify_itinerary(s, trip), buf.getvalue()
 
 
-def acts(tid):
-    with database.SessionLocal() as db:
-        itin = db.query(ItineraryModel).filter(ItineraryModel.trip_id == tid).one()
-        days = db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itin.id).order_by(ItineraryDayModel.day_number).all()
-        out = []
-        for dday in days:
-            for x in db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == dday.id).all():
-                out.append(SimpleNamespace(day=dday.day_number, title=x.title, desc=x.description, loc=x.location_name,
-                                           time=x.time_slot, lat=x.latitude, lng=x.longitude, pid=x.place_id,
-                                           status=x.verify_status, cost=x.estimated_cost_inr, kind=x.activity_type))
-        return out
-
-
-print("\n== B. the real job: the model's hotel replaced by the real one, on every stay line")
+print("\n== B. place_verify: the real hotel on every stay line")
 HOTEL_CALLS.clear()
-tid = make_trip()
-status, log = run_job(tid)
-rows = acts(tid)
-stays = [r for r in rows if r.title.startswith(("Check in", "Stay"))]
-check("trip READY", status == "READY", status)
+out, log = verify(event_trip())
 check("one hotel search for the trip (two stay lines)", len(HOTEL_CALLS) == 1, HOTEL_CALLS)
-check("check-in line: the real hotel's name", any(r.title == "Check in: Lemon Tree Hotel, Electronic City" for r in stays),
-      [r.title for r in stays])
-check("the later stay line: the same hotel", any(r.title == "Stay: Lemon Tree Hotel, Electronic City" for r in stays),
-      [r.title for r in stays])
-check("both: address, place_id, coordinates, verified, no price", all(
-    r.loc.startswith("Lemon Tree Hotel, Electronic City, Hosur Road") and r.pid == "ChIJ_lemon" and r.status == "verified"
-    and r.lat == BASE[0] + 0.008 and r.cost == 0 for r in stays) and len(stays) == 2,
-      [(r.loc, r.pid, r.status, r.cost) for r in stays])
-check("the model's hotel name is gone everywhere", not any("Magrath" in (r.title + (r.loc or "")) for r in rows))
+stays = [out[(0, 1)], out[(1, 0)]]
+check("check-in and the later stay line: the same real hotel, address, place_id, coordinates, verified", all(
+    r["stay"]["name"] == "Lemon Tree Hotel, Electronic City" and r["stay"]["address"].startswith("Lemon Tree Hotel, Electronic City, Hosur Road")
+    and r["place_id"] == "ChIJ_lemon" and r["status"] == "verified" and r["latitude"] == BASE[0] + 0.008 for r in stays), stays)
 check("the hotel search counts in the Google call cap (log google_calls includes it, stay=found)",
       "stay=found" in log and "google_calls=" in log)
 check("the stay lines are never looked up as venues", not any("Magrath" in q for q in VENUE_QUERIES), VENUE_QUERIES)
 
-print("\n== A. the event line: written by code, no venue, no time")
-ev = [r for r in rows if r.title.startswith("Your ")]
-check("one event line: 'Your hackathon, in the Electronic City area'",
-      len(ev) == 1 and ev[0].title == "Your hackathon, in the Electronic City area", [r.title for r in rows])
-check("'Venue and timings as per your hackathon.', no clock time",
-      ev and ev[0].desc == "Venue and timings as per your hackathon." and ev[0].time == "As per your event", ev and ev[0].time)
-check("no coordinates, no place id, no NASSCOM", ev and ev[0].lat is None and ev[0].pid is None
-      and not any("NASSCOM" in (r.title + (r.loc or "")) for r in rows))
-check("other lines as the model wrote them (meals near the base area, the two travel legs)",
-      any(r.title == "Lunch at Food Court" for r in rows) and sum(1 for r in rows if r.kind == "TRANSIT") == 2)
-
-print("\n== B. Google returns nothing / raises: the generic line, the trip still READY")
+print("\n== B. Google returns nothing / raises: no hotel")
 for label, fn in (("nothing", lambda *a: []), ("raises", boom)):
-    tid2 = make_trip()
-    status, log = run_job(tid2, hotels=fn)
-    rows2 = acts(tid2)
-    stays2 = [r for r in rows2 if r.title.startswith(("Check in", "Stay"))]
-    check(f"[{label}] trip READY", status == "READY", status)
-    check(f"[{label}] 'Check in: Hotel near Electronic City' / 'Stay: Hotel near Electronic City', no name invented",
-          sorted(r.title for r in stays2) == ["Check in: Hotel near Electronic City", "Stay: Hotel near Electronic City"]
-          and all(r.loc == "Hotel near Electronic City" and r.pid is None and r.lat is None and r.status is None for r in stays2),
-          [(r.title, r.loc, r.pid) for r in stays2])
-    check(f"[{label}] no Magrath anywhere", not any("Magrath" in (r.title + (r.loc or "")) for r in rows2))
+    out, log = verify(event_trip(), hotels=fn)
+    check(f"[{label}] no hotel, no place id, no coordinates, no status on the stay lines", all(
+        out[p] == {"status": None, "place_id": None, "latitude": None, "longitude": None, "stay": None} for p in ((0, 1), (1, 0))), out)
     check(f"[{label}] log: stay=generic", "stay=generic" in log)
 
 print("\n== B. the call cap reached before the hotel: generic line")
@@ -265,11 +186,9 @@ check("max_calls=0 -> no hotel, stays generic", all(r.get("stay") is None for r 
       and any("stay" in r for r in out.values()))
 
 print("\n== a leisure trip is untouched (even if the plan carries planSlot)")
-lt = make_trip(purpose_type="leisure", text=None, area=None)
-status, log = run_job(lt)
-rows3 = acts(lt)
-check("leisure: the model's lines kept as they were, no hotel search", any("Magrath" in r.title for r in rows3)
-      and any(r.title == "Hackathon Session - NASSCOM Centre" for r in rows3) and "stay=" not in log)
+HOTEL_CALLS.clear()
+out, log = verify(event_trip(area=None, purpose_type="leisure", text=None))
+check("leisure: no hotel search", HOTEL_CALLS == [] and "stay=" not in log, HOTEL_CALLS)
 
 print("\n== E. why 'far' on that hotel: the base-area rule (~16 km); the day-median rule would not flag it")
 MAG = (12.9703, 77.6108)            # Magrath Road, central Bengaluru
@@ -303,10 +222,6 @@ check("with the base area: the hotel ~16 km away -> far (base-area rule)", st.ge
 st = e_run(without)
 check("without a base area: the same hotel is verified (the 40 km day-median rule does not flag ~16 km)",
       st.get((0, 0)) == "verified", st)
-
-with database.SessionLocal() as db:
-    db.query(TripModel).filter(TripModel.user_id == USER).delete()
-    db.commit()
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

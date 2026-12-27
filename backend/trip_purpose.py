@@ -1,8 +1,7 @@
 """
 Why the trip is made (purpose) and where the traveller will mostly be (base area). Optional, never blocks a trip.
 
-Shared by the voice draft (voice/draft.py), trip creation (trip_lifecycle.py), the itinerary prompt and cache key
-(itinerary_service.py, itinerary_cache_service.py) and the Google check (place_verify.py).
+Shared by the voice draft (voice/draft.py), trip creation (trip_lifecycle.py) and the Google check (place_verify.py).
 
 Purpose types: leisure, business (work), event (hackathon, conference, wedding, meeting a team ...), pilgrimage,
 other (the user's own words). CODE maps the words to a type with the word lists below, never the model.
@@ -165,7 +164,7 @@ def is_purpose_skip(raw: Any) -> bool:
 
 
 def km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    from plan_card_itinerary import _km
+    from place_lookup import _km
     return _km(lat1, lng1, lat2, lng2)
 
 

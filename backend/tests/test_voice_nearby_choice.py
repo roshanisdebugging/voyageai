@@ -32,8 +32,8 @@ import database  # noqa: E402
 import payment_models  # noqa: E402,F401  (trip creation reads the plan tables)
 import places  # noqa: E402
 import trip_lifecycle  # noqa: E402
+trip_lifecycle.PLANNER_AVAILABLE = True   # these checks are about creating trips
 import budget_guard  # noqa: E402
-import itinerary_service  # noqa: E402
 from voice import agent, draft as D, nearby_choice as NC, origin_suggest  # noqa: E402
 from voice import lang_packs  # noqa: E402
 
@@ -418,21 +418,6 @@ for code in PACKS:
     check(f"{code}: choice / city / day-part sentences present (not the English fallback)",
           q and c and p and q != agent._nearby_question("en") and c != agent._nearby_city_question("en")
           and p != D.QUESTIONS["day_part"]["en"], (q, c, p))
-
-print("\n== 14. the half-day plan line (itinerary_service)")
-AI = {"destination": {"name": "Bhopal", "latitude": 23.26, "longitude": 77.41, "country": "India"}, "totalDays": 1,
-      "startDate": "2026-12-09", "preferencesSnapshot": {"travelStyles": ["BALANCED"]}, "budget": {"level": "MODERATE", "targetAmount": 3000},
-      "adultsCount": 2, "childrenCount": 0, "origin": None, "purpose": None, "travelReserve": 0, "stayReserve": 0}
-absent = itinerary_service.construct_ai_prompt(dict(AI))
-full = itinerary_service.construct_ai_prompt({**AI, "dayPart": "FULL"})
-half = itinerary_service.construct_ai_prompt({**AI, "dayPart": "HALF"})
-LINE = "- Day part: a half-day outing, 2 to 3 activities, afternoon and evening only."
-check("FULL == absent, byte for byte", full == absent)
-check("absent has no day-part line", "Day part" not in absent and "half-day" not in absent)
-check("HALF adds exactly ONE line, nothing else changes", half.count(LINE) == 1 and half.replace("\n" + LINE, "", 1) == absent,
-      len(half) - len(absent))
-check("HALF + a focused purpose: no line (it is a leisure line)", "Day part" not in itinerary_service.construct_ai_prompt(
-    {**AI, "dayPart": "HALF", "purpose": {"type": "event", "text": "hackathon", "baseArea": None}}))
 
 print("\n== 15. dayPart through trip creation")
 check("_parse_day_part: HALF only for a one-day trip", trip_lifecycle._parse_day_part({"dayPart": "HALF"}, 1) == "HALF"

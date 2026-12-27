@@ -4,15 +4,10 @@ Dashashwamedh Ghat, Kashi Vishwanath Temple and Sarnath all showed "Location not
 Google is simulated (the shared search's result shape); nothing real is called.
 Run from backend/: python -m tests.test_pilgrimage_resolve
 """
-import contextlib
-import io
-import json
 import os
 import shutil
 import sys
 import tempfile
-import uuid
-from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,9 +33,7 @@ import models_db, models_trip, models_itinerary, models_package, models_place  #
 database.Base.metadata.create_all(bind=database.engine)
 
 import pilgrimage  # noqa: E402
-import plan_card_itinerary as PCI  # noqa: E402
-import trip_lifecycle  # noqa: E402
-from models_trip import TripModel  # noqa: E402
+import place_lookup as PCI  # noqa: E402
 
 results = []
 
@@ -139,42 +132,6 @@ for d in V.days:
     for stop in d.stops:
         place, why = PCI.resolve(stop.name, stop.city, LOGLIKE, VARANASI)
         check(f"(e) '{stop.name[:30]}' resolves (several results)", why == "ok" and place["place_id"] == expected[stop.name], (why, place))
-
-start = (date.today() + timedelta(days=12)).isoformat()
-trip = TripModel(id=f"trip_r{uuid.uuid4().hex[:8]}", user_id="usr_res", title="Varanasi Tour Package", status="PLANNING",
-                 itinerary_status="GENERATING", start_date=start, end_date=(date.fromisoformat(start) + timedelta(days=2)).isoformat(),
-                 total_days=3, destination_json=json.dumps({"name": "Varanasi", "city": "Varanasi", "latitude": VARANASI[0], "longitude": VARANASI[1]}),
-                 travelers_json="[]", created_at="t", updated_at="t",
-                 preferences_snapshot_json=json.dumps({"planCard": trip_lifecycle._plan_card_meta(V.id, {"name": "Varanasi", "city": "Varanasi"})}))
-log = io.StringIO()
-with database.SessionLocal() as db, contextlib.redirect_stdout(log):
-    db.add(trip)
-    db.commit()
-    PCI.generate(trip, db, V, search_fn=LOGLIKE, complete_fn=lambda p: (_ for _ in ()).throw(AssertionError("no AI")))
-    meta = db.query(TripModel).filter(TripModel.id == trip.id).first().preferences_snapshot["planCard"]
-line = next((ln for ln in log.getvalue().splitlines() if ln.startswith("[PILGRIMAGE] built")), "")
-check("(e) whole card built: 3 resolved, 3 from several results, 0 unresolved", "resolved=3 resolved_from_ambiguous=3 unresolved=0 reasons=none" in line, line)
-check("(e) no stop flagged on the trip", not any(v["unresolved"] for v in meta["stops"].values()))
-
-# unresolved reasons reach the log and the trip
-trip2 = TripModel(id=f"trip_r{uuid.uuid4().hex[:8]}", user_id="usr_res", title="Varanasi Tour Package", status="PLANNING",
-                  itinerary_status="GENERATING", start_date=start, end_date=(date.fromisoformat(start) + timedelta(days=2)).isoformat(),
-                  total_days=3, destination_json=json.dumps({"name": "Varanasi", "city": "Varanasi", "latitude": VARANASI[0], "longitude": VARANASI[1]}),
-                  travelers_json="[]", created_at="t", updated_at="t",
-                  preferences_snapshot_json=json.dumps({"planCard": trip_lifecycle._plan_card_meta(V.id, {"name": "Varanasi", "city": "Varanasi"})}))
-PARTIAL = google({"Kashi Vishwanath Temple": [hit("ChIJuttarkashi", "Kashi Vishwanath Temple", 30.7268, 78.4354, "Uttarkashi")],
-                  "Sarnath": [hit("ChIJhotel", "Hotel Buddha", 25.3800, 83.0200)]})
-log = io.StringIO()
-with database.SessionLocal() as db, contextlib.redirect_stdout(log):
-    db.add(trip2)
-    db.commit()
-    PCI.generate(trip2, db, V, search_fn=PARTIAL, complete_fn=lambda p: (_ for _ in ()).throw(AssertionError("no AI")))
-    meta = db.query(TripModel).filter(TripModel.id == trip2.id).first().preferences_snapshot["planCard"]
-line = next((ln for ln in log.getvalue().splitlines() if ln.startswith("[PILGRIMAGE] built")), "")
-check("reasons logged: no_results, outside_radius, no_name_match",
-      "resolved=0" in line and "unresolved=3" in line and "reasons=no_name_match:1,no_results:1,outside_radius:1" in line, line)
-check("each unresolved stop keeps its reason on the trip",
-      sorted(v["reason"] for v in meta["stops"].values()) == ["no_name_match", "no_results", "outside_radius"])
 
 database.engine.dispose()
 shutil.rmtree(SCRATCH, ignore_errors=True)

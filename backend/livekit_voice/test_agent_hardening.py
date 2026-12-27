@@ -4,6 +4,7 @@
     canary (a unique phrase through the fake STT, brain and TTS: no log record, stdout or stderr has it).
  3. context: a turn with no / partial page context still completes.
  5. the session STT cap (VOICE_STT_PER_MIN), 7. the structured logs (voice_turn / voice_session).
+ 8. VOICE_DEBUG_STORE: the recording and the STT / TTS failures go to the backend only while it is on.
  4. failures (agent rows): STT down, backend down, LLM down, other brain errors, the line language, a LiveKit
     reconnect (LeaveGrace), Speaker.line. The page rows (agent crash, TTS down, agent not running) are in
     frontend/tests/liveKitMessages.test.mjs.
@@ -12,6 +13,7 @@ Run from backend/livekit_voice with the agent venv:  .venv/Scripts/python test_a
 Fakes are the ones of test_barge_in.py (a real-time audio source, Sarvam streams, a fake brain).
 """
 import asyncio
+import base64
 import contextlib
 import io
 import json
@@ -570,6 +572,68 @@ async def t_heartbeat():
           "publish_data(message, reliable=True, topic=CONTROL_TOPIC)" in src, "wired on voice_control")
 
 
+async def t_debug_store():
+    print("8. VOICE_DEBUG_STORE: what the agent sends the backend for its test-only store")
+    keep = {k: os.environ.get(k) for k in ("VOICE_DEBUG_STORE", "VOICE_DEBUG_DATABASE_URL")}
+    payloads, reports = [], []
+
+    async def brain(payload):
+        payloads.append(payload)
+        return {"ok": True, "brain_ms": 1, "pre_ms": 1, "reply": {"reply_text": "", "ui_actions": [], "action": "reply"}}
+
+    async def publish(topic, data):
+        pass
+
+    async def stt_down(pcm, pin=None):
+        return {"sarvam": {"text": "", "language": None, "seconds": None, "error": "http_500", "echo": False}}
+
+    async def run(stt, split=False):
+        payloads.clear(), reports.clear()
+        turns = agent.BrainTurns(brain, publish, agent.SessionStats(), "usr_test", None, conversation_id="voice-test")
+        agent.transcribe_both = stt
+        ended = time.perf_counter()
+        slots = [turns.reserve(ended, True), turns.reserve(ended, False)] if split else [turns.reserve(ended, False)]
+        await asyncio.gather(*(agent.transcribe_and_send(f"utt-{i:03d}", PCM_1S, ended, turns.stats,
+                                                         agent.UtteranceSaver(None), publish, slot, turns)
+                               for i, slot in enumerate(slots, 1)))
+        turns.debug_report("utt-009", "tts", "http_429")
+        await asyncio.gather(*list(turns.tasks))
+        return turns
+    saved = agent.transcribe_both, agent.brain_client.debug_failure
+    agent.brain_client.debug_failure = reports.append
+    try:
+        for k in keep:
+            os.environ.pop(k, None)
+        await run(fake_stt("map kholo"))
+        check(len(payloads) == 1 and not [k for k in payloads[0] if k.startswith("debug_")] and not reports,
+              "off: no recording and no failure report leaves the agent", (list(payloads[0]), reports))
+        await run(stt_down)
+        check(not reports, "off: a failed STT isn't reported either")
+        os.environ.update(VOICE_DEBUG_STORE="true", VOICE_DEBUG_DATABASE_URL="postgresql://x")
+        turns = await run(fake_stt("map kholo"))
+        p = payloads[0]
+        check(base64.b64decode(p["debug_audio_b64"]) == PCM_1S and p["debug_stt_ms"] == 310 and p["debug_stt_model"]
+              and p["debug_before_ms"] >= 0, "on: the turn carries its recording and timings")
+        check(not turns.debug_pieces, "on: no recording is kept in memory after its turn")
+        turns = await run(fake_stt("map kholo"), split=True)
+        check(len(payloads) == 1 and base64.b64decode(payloads[0]["debug_audio_b64"]) == PCM_1S * 2
+              and not turns.debug_pieces, "on: a split utterance sends both pieces joined")
+        await run(stt_down)
+        stt = [r for r in reports if r["stage"] == "stt"]
+        check(not payloads and len(stt) == 1 and stt[0]["detail"] == "http_500"
+              and base64.b64decode(stt[0]["audio_b64"]) == PCM_1S, "on: a failed STT is reported with its recording")
+        tts = [r for r in reports if r["stage"] == "tts"]
+        check(len(tts) == 1 and tts[0]["detail"] == "http_429" and "audio_b64" not in tts[0], "on: a TTS failure is reported")
+        os.environ.pop("VOICE_DEBUG_DATABASE_URL")
+        await run(stt_down)
+        check(len(reports) == 2 and not any("audio_b64" in r for r in reports),
+              "on without a database: failures only (voice_errors.md), no recordings")
+    finally:
+        agent.transcribe_both, agent.brain_client.debug_failure = saved
+        for k, v in keep.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
 async def main():
     await t_privacy()
     await t_context()
@@ -577,6 +641,7 @@ async def main():
     await t_stt_cap()
     await t_logs()
     await t_heartbeat()
+    await t_debug_store()
     print("ALL PASS" if not fails else f"{fails} FAILED")
     return fails
 

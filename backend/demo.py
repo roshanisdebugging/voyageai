@@ -3,8 +3,8 @@ Demo mode for the Docker setup (docker-compose.yml at the repo root).
 
 DEMO_MODE=true (compose default):
   - startup seeds, once, the demo account (DEMO_USER_EMAIL / DEMO_USER_PASSWORD, default test@gmail.com / test123,
-    bcrypt-hashed like any account) with onboarding done and one READY sample trip (clearly made-up data, titled
-    "Sample trip"). Running it again changes nothing.
+    bcrypt-hashed like any account) with onboarding done. No sample trip while there is no planner. Running it again
+    changes nothing.
   - POST /api/auth/demo-login opens a session for that account (the app skips the login screen); the route does
     not exist (404) when DEMO_MODE is off. The credentials live only here and in the backend env, never in the
     frontend bundle.
@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -92,10 +92,9 @@ def demo_active() -> bool:
 
 # ---------------------------------------------------------------- the seed
 def seed(db) -> str:
-    """Creates the demo account and its sample trip if missing. Idempotent. Returns 'created' or 'exists'."""
+    """Creates the demo account if missing. Idempotent. Returns 'created' or 'exists'."""
     import auth
     from models_db import AuthUserModel, UserPreferencesModel, UserProfileModel
-    from models_trip import TripModel
 
     check_guard()
     email = demo_email()
@@ -117,41 +116,8 @@ def seed(db) -> str:
                                     budget_level="MODERATE", created_at=now, updated_at=now))
         db.commit()
 
-    has_trip = db.query(TripModel).filter(TripModel.user_id == user.id).first() is not None
-    if not has_trip:
-        _seed_trip(db, user.id)
+    # No sample trip: it was built by the itinerary generator, which was removed. Add one when the new planner lands.
     return "created" if created else "exists"
-
-
-def _seed_trip(db, user_id: str) -> None:
-    """One READY sample trip, 3 days, starting in 10 days. Built by the mock planner (made-up sample data), never
-    by a paid model call."""
-    import itinerary_service
-    from models_trip import TripModel
-
-    start = date.today() + timedelta(days=10)
-    now = datetime.now(timezone.utc).isoformat()
-    tid = f"trip_demo{uuid.uuid4().hex[:8]}"
-    db.add(TripModel(
-        id=tid, user_id=user_id, title="Sample trip: Goa (demo)", status="PLANNING", itinerary_status="GENERATING",
-        start_date=start.isoformat(), end_date=(start + timedelta(days=2)).isoformat(), total_days=3,
-        destination_json=json.dumps({"name": "Goa", "country": "India", "latitude": 15.2993, "longitude": 74.124}),
-        travelers_json=json.dumps([{"type": "ADULT"}, {"type": "ADULT"}]),
-        preferences_snapshot_json=json.dumps({"travelStyles": ["relaxed"]}),
-        budget_json=json.dumps({"level": "moderate", "targetAmount": 30000}), created_at=now, updated_at=now))
-    db.commit()
-    old_provider, old_cache = os.environ.get("AI_PROVIDER"), itinerary_service.get_cached_itinerary
-    os.environ["AI_PROVIDER"] = "mock"                         # made-up sample plan, no model call
-    itinerary_service.get_cached_itinerary = lambda key: None  # never a cached real plan
-    try:
-        import database
-        itinerary_service.process_async_itinerary_generation(tid, database.SessionLocal)
-    finally:
-        itinerary_service.get_cached_itinerary = old_cache
-        if old_provider is None:
-            os.environ.pop("AI_PROVIDER", None)
-        else:
-            os.environ["AI_PROVIDER"] = old_provider
 
 
 def demo_user_id(db) -> Optional[str]:

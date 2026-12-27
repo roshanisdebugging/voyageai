@@ -21,7 +21,7 @@ from models_itinerary import ItineraryActivityModel
 from models_place import CityModel, city_to_dict, get_or_create_city
 from models_trip import TripModel
 from places import validate_destination_payload
-from task_queue import enqueue_itinerary_generation, publish_trip_event
+from task_queue import enqueue_itinerary_generation
 
 MAX_TRIP_DAYS = 30
 MAX_TRAVELERS = 20
@@ -85,6 +85,20 @@ class TripServiceUnavailable(_HTTPException):
 
     def __init__(self, message: str):
         super().__init__(status_code=503, detail=message)
+
+
+# No itinerary planner exists at the moment, so create_trip_for_user refuses before anything is looked up or saved.
+# The new planner sets this to True; tests of the creation rules do the same.
+PLANNER_AVAILABLE = False
+
+
+class TripPlannerUnavailable(_HTTPException):
+    """410 with the same message and header as a trip the worker failed with "no_planner" (deps.raise_if_trip_failed).
+    An HTTPException, so the HTTP route and the WS handler both answer it as it is."""
+
+    def __init__(self):
+        from itinerary_service import FAILURE_MESSAGES
+        super().__init__(status_code=410, detail=FAILURE_MESSAGES["no_planner"], headers={"X-Trip-Failure": "no_planner"})
 
 
 PENDING_WINDOW_MIN = 30     # a GENERATING trip older than this is stuck, not pending
@@ -309,25 +323,6 @@ def _plan_card_meta(card_id, destination) -> Optional[Dict[str, Any]]:
     }
 
 
-def _build_from_card_now(db: Session, trip: TripModel, card_id: str, total_days: int) -> bool:
-    """A checked-plan trip that needs no AI day (same or fewer days than the card): build the itinerary from the
-    card right here (Google look-ups only) and queue no job. False: the worker builds it (card days + AI days),
-    or, if this build fails, the worker retries from the card."""
-    import pilgrimage
-    card = pilgrimage.get_card(card_id)
-    if card is None or pilgrimage.plan_days(card, total_days).extra_days:
-        return False
-    try:
-        from plan_card_itinerary import generate
-        generate(trip, db, card)
-    except Exception as err:
-        db.rollback()
-        print(f"[PILGRIMAGE] build at creation failed trip={trip.id} card={card.id} error={type(err).__name__}; queued", flush=True)
-        return False
-    publish_trip_event(trip.id, "READY")
-    return True
-
-
 def _itinerary_key_set() -> bool:
     """An itinerary needs OpenAI or Groq (AI_PROVIDER=mock needs neither). Names only, never the values."""
     if (os.getenv("AI_PROVIDER") or "").strip().lower() == "mock":
@@ -359,6 +354,9 @@ def create_trip_for_user(
         )
         if existing:
             return serialize_trip(existing, db)
+
+    if not PLANNER_AVAILABLE:
+        raise TripPlannerUnavailable()
 
     destination = _parse_place(trip_data.get("destination"), "Destination")
     dest_name = destination["name"].strip()
@@ -495,7 +493,5 @@ def create_trip_for_user(
     print(f"[TRIP DRAFT] trip={trip.id} origin_set={'true' if origin_city else 'false'} purpose={purpose_type or 'none'} "
           f"area_set={'true' if base_area else 'false'} source=create", flush=True)
 
-    if plan_card and _build_from_card_now(db, trip, plan_card["id"], total_days):
-        return serialize_trip(trip, db)   # no AI needed: built from the card, no itinerary job queued
     enqueue_itinerary_generation(trip.id)
     return serialize_trip(trip, db)

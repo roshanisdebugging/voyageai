@@ -344,11 +344,11 @@ with mock.patch.object(openai_client, "chat_tools", fake_tools):
 msg = messages.reply("turn_x", "ok", None, "audio/wav", 0, [], "answer", 450, 1800)
 check("reply message has llm_ms and tool_ms", msg["llm_ms"] == 450 and msg["tool_ms"] == 1800 and msg["action"] == "answer")
 
-# ---------------- ws._resolve_trip: own trip -> TripInfo with its id; someone else's -> None
-from voice import ws  # noqa: E402
-own = ws._resolve_trip(JAIPUR, USER)
+# ---------------- http_guards._resolve_trip: own trip -> TripInfo with its id; someone else's -> None
+from voice import http_guards  # noqa: E402
+own = http_guards._resolve_trip(JAIPUR, USER)
 check("_resolve_trip: own trip -> id, title and dates", own is not None and own.id == JAIPUR and own.title == "Jaipur Trip")
-check("_resolve_trip: another user's trip -> None", ws._resolve_trip(OTHER_GOA, USER) is None)
+check("_resolve_trip: another user's trip -> None", http_guards._resolve_trip(OTHER_GOA, USER) is None)
 
 for key in redis_conn.scan_iter("voice:mem:usr_s3_*"):
     redis_conn.delete(key)

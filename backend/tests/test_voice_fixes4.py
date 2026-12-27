@@ -7,9 +7,7 @@ Run from backend/: python -m tests.test_voice_fixes4
 import io
 import json
 import logging
-import math
 import os
-import struct
 import sys
 import tempfile
 import time
@@ -40,6 +38,7 @@ import database  # noqa: E402
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'voice_f4.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
 import openai_client  # noqa: E402
 import places  # noqa: E402
@@ -49,7 +48,6 @@ from models_trip import TripModel  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from trip_lifecycle import today_ist  # noqa: E402
 from voice import agent, lang, pipeline  # noqa: E402
-from voice.stt import STTResult  # noqa: E402
 from voice.tools import lookups  # noqa: E402
 
 main.SessionLocal = database.SessionLocal
@@ -239,40 +237,15 @@ with mock.patch.object(openai_client.requests, "post", lambda *a, **k: R(400, {"
 check("tool schemas: optional args accept null", agent.WEATHER_TOOL["function"]["parameters"]["properties"]["place"]["type"] == ["string", "null"]
       and agent.ANSWER_TOOL["function"]["parameters"]["properties"]["facts"]["type"] == ["boolean", "null"])
 
-# ---------------- items 5, 8, 9 through the socket: note not spoken, TTS language from text, real total time
+# ---------------- items 5, 8, 9 through the LiveKit route: note not spoken, TTS language from text, real total time
 client = TestClient(main.app)
 client.__enter__()
 r = client.post("/api/auth/register", json={"name": "Voice Four", "email": "voicef4@example.com", "password": "secret123"})
-TOK = r.json()["token"]
+UID = r.json()["authUser"]["id"]
 client.cookies.clear()
 
 
-def pcm(seconds):
-    n_ = int(16000 * seconds)
-    return b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(n_))
-
-
-class FakeSTT:
-    text, language = "Amber Fort kab jaana best hai", "en"   # Whisper tags Hinglish as "en"
-
-    def transcribe(self, audio):
-        return STTResult(text=FakeSTT.text, language=FakeSTT.language, duration_ms=1000, latency_ms=50, provider="openai", model="w")
-
-
-def recv_until(ws, kinds):
-    while True:
-        m_ = ws.receive_json()
-        if m_.get("type") in kinds:
-            return m_
-
-
-tts_calls, saved_turns = [], []
-
-
-def fake_tts(text, language):
-    tts_calls.append((text, language))
-    time.sleep(0.25)  # TTS takes time: total_time must include it
-    return None, "audio/wav", 250, "tts_disabled"
+saved_turns = []
 
 
 def fake_agent(text, stt_language, **kw):
@@ -283,30 +256,21 @@ def fake_agent(text, stt_language, **kw):
 
 buf = io.StringIO()
 logging.getLogger("voice").addHandler(logging.StreamHandler(buf))
-with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.object(pipeline, "synthesize_reply", fake_tts), \
-        mock.patch.object(pipeline, "run_agent", fake_agent), \
+with mock.patch.object(pipeline, "run_agent", fake_agent), \
+        mock.patch.object(pipeline.debug_store, "test_mode", lambda: True), \
         mock.patch.object(pipeline.debug_store, "enabled", lambda: True), \
         mock.patch.object(pipeline.debug_store, "end_session", lambda *a, **k: None), \
         mock.patch.object(pipeline.debug_store, "save_speech", lambda pcm_, ctx, res, total: saved_turns.append((res.action, total, res.stt_ms))):
-    with client.websocket_connect("/ws/voice", headers={"origin": "http://localhost:5173"}) as ws:
-        ws.send_json({"type": "auth", "token": TOK})
-        recv_until(ws, {"ready"})
-        ws.send_json({"type": "start", "conversation_id": "conv_f4_ws", "screen": "/home"})
-        recv_until(ws, {"recording"})
-        ws.send_bytes(pcm(1.0))
-        ws.send_json({"type": "stop"})
-        recv_until(ws, {"transcript"})
-        rep = recv_until(ws, {"reply"})
-        deadline = time.time() + 5
-        while not saved_turns and time.time() < deadline:
-            time.sleep(0.05)
+    # STT tags Hinglish as "en"; the agent reports 300 ms from the end of speech to this call
+    out = H.turn(client, UID, "conv_f4_ws", "Amber Fort kab jaana best hai", language="en-IN", screen="/home",
+                 pcm=b"\0\0" * 16000, debug_stt_ms=50, debug_before_ms=300)
+rep = out["reply"]
 check("reply: note sent as its own field", rep.get("note") == "Details badal sakti hain." and "Details" not in rep["reply_text"], rep)
-check("TTS speaks the reply only (not the note)", tts_calls and "Details" not in tts_calls[-1][0])
-check("TTS language from the reply text (Hinglish -> hi) even though Whisper said 'en'", tts_calls and tts_calls[-1][1] == "hi", tts_calls)
-check("test-only store: total time = stop -> reply (includes agent + TTS), not the STT time",
-      saved_turns and saved_turns[-1][1] >= 450 and saved_turns[-1][1] > saved_turns[-1][2], saved_turns)
+check("TTS language from the reply text (Hinglish -> hi) even though STT said 'en'", out["tts_language"] == "hi-IN", out["tts_language"])
+check("test-only store: total time = end of speech -> brain answer (includes the wait and the agent), not the STT time",
+      saved_turns and saved_turns[-1][1] >= 500 and saved_turns[-1][1] > saved_turns[-1][2], saved_turns)
 check("test-only store: agent_action as decided", saved_turns and saved_turns[-1][0] == "answer")
-check("log has total_ms per turn, no words", "total_ms=" in buf.getvalue() and "Amber" not in buf.getvalue())
+check("log has brain_ms per turn, no words", "brain_ms=" in buf.getvalue() and "Amber" not in buf.getvalue())
 client.__exit__(None, None, None)
 
 for key in list(redis_conn.scan_iter(f"voice:*:{USER}:*")):

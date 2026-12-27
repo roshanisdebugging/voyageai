@@ -47,6 +47,7 @@ with database.SessionLocal() as _db:
 import openai_client  # noqa: E402
 import places  # noqa: E402
 import trip_lifecycle  # noqa: E402
+trip_lifecycle.PLANNER_AVAILABLE = True   # these checks are about creating trips
 from models_place import CityModel  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from trip_lifecycle import TripValidationError, clean_place_name, today_ist  # noqa: E402

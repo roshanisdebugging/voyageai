@@ -20,6 +20,7 @@ os.environ.pop("DEMO_MODE", None)
 
 # No Redis jobs, no AI: only the checks in front of them are under test.
 import trip_lifecycle  # noqa: E402
+trip_lifecycle.PLANNER_AVAILABLE = True   # these checks are about creating trips
 
 import open_places  # noqa: E402
 

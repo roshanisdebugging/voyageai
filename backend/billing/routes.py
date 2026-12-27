@@ -1,6 +1,6 @@
 """/api/billing/* and the Razorpay webhook receiver.
 
-Mounted in main.py. get_current_user is passed in because it lives in main.py.
+Mounted in main.py. get_current_user (deps.py) is passed in.
 """
 
 import hashlib

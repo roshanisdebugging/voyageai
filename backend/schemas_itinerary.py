@@ -17,7 +17,7 @@ class ActivitySchema(BaseModel):
     planSlot: Optional[str] = None
     # PLAN.md "open places first": the model names the pool place it chose (open_places ref, e.g. "P3a9f1c2").
     placeRef: Optional[str] = None
-    # Set by our code only (itinerary_service.enforce_open), never asked of the model.
+    # Set by our code only (place_verify reads it), never asked of the model.
     placeId: Optional[str] = None
     hoursStatus: Optional[str] = None
     googleLat: Optional[float] = None

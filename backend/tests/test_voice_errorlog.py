@@ -4,15 +4,13 @@ test-only error log (logs/voice_errors.md), the debug-store columns, the reply's
 sent when set; the log file only in test mode) and one server log line per failed turn. Never the user's words,
 tool arguments or the provider's response body.
 
-OpenAI is simulated at the HTTP level; STT and TTS are simulated. The debug-store row checks need a LOCAL
+OpenAI is simulated at the HTTP level; STT / TTS failures arrive as the agent reports them (/internal/voice/debug_failure). The debug-store row checks need a LOCAL
 Postgres admin URL (VOICE_TEST_PG_ADMIN_URL, or else VOICE_DEBUG_DATABASE_URL in backend/.env); they use a
 throwaway DB voice_errlog_ci, dropped at the end. The log file goes to a temp folder, never backend/logs/.
 Run from backend/: python -m tests.test_voice_errorlog
 """
 import logging
-import math
 import os
-import struct
 import subprocess
 import sys
 import tempfile
@@ -76,12 +74,12 @@ import database  # noqa: E402
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'errlog.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
 import openai_client  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from voice import agent, debug_store, error_log, pipeline  # noqa: E402
-from voice.stt import STTResult  # noqa: E402
 from voice.tools import lookups  # noqa: E402
 
 main.SessionLocal = database.SessionLocal
@@ -381,61 +379,56 @@ with mock.patch.object(openai_client.requests, "post", FakeLLM()):
           and any(f"turn={ctx.turn_id} agent_error=rate_limited" in ln for ln in lines))
     os.environ["VOICE_DEBUG_STORE"] = "true"
 
-    # 13. over the socket: the reply carries error_code only in test mode
+    # 13. through the LiveKit route: the reply carries error_code; the store and the log are written after the answer
     client = TestClient(main.app)
     client.__enter__()
     reg = client.post("/api/auth/register", json={"name": "Err Log", "email": f"errlog_{uuid.uuid4().hex[:6]}@example.com",
                                                  "password": "secret123"}).json()
     client.cookies.clear()
-    tok, uid = reg["token"], reg["authUser"]["id"]
+    uid = reg["authUser"]["id"]
 
-    class FakeSTT:
-        def transcribe(self, audio):
-            return STTResult(text=f"{USER_WORDS} kholo", language="hi", duration_ms=1000, latency_ms=100,
-                             provider="openai", model="gpt-transcribe")
+    def http_turn():
+        return H.reply(client, uid, f"conv_el_{uuid.uuid4().hex[:6]}", f"{USER_WORDS} kholo", screen="/home", pcm=PCM)
 
-    def sine(seconds):
-        return b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(int(16000 * seconds)))
-
-    def recv_until(ws, kinds):
-        while True:
-            msg = ws.receive_json()
-            if msg.get("type") in kinds:
-                return msg
-
-    def ws_turn(ws):
-        ws.send_json({"type": "start", "conversation_id": f"conv_el_{uuid.uuid4().hex[:6]}", "screen": "/home"})
-        recv_until(ws, {"recording"})
-        ws.send_bytes(sine(1.0))
-        ws.send_json({"type": "stop"})
-        recv_until(ws, {"transcript"})
-        return recv_until(ws, {"reply"})
-
-    with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()):
-        with client.websocket_connect("/ws/voice", headers={"origin": "http://localhost:5173"}) as ws:
-            ws.send_json({"type": "auth", "token": tok})
-            recv_until(ws, {"ready"})
-            FakeLLM.queue = [("http", 500, "", None)] * 2
-            rep = ws_turn(ws)
-            check("socket, test mode: reply has error_code + error_detail", rep.get("error_code") == "llm_transient_twice"
-                  and rep.get("error_detail", "").startswith("HTTP 500")
-                  and rep["action"] == "error" and rep["reply_text"] == agent.FALLBACK_REPLY, rep.get("error_code"))
-            FakeLLM.queue = [("tool", "navigate", {"page": "map"})]
-            rep = ws_turn(ws)
-            check("socket, good turn: no error_code / error_detail / tts_error field",
-                  not {"error_code", "error_detail", "tts_error"} & set(rep))
-            with mock.patch.object(error_log, "append", mock.Mock(side_effect=OSError("disk full"))):
-                FakeLLM.queue = [("http", 429, "rate_limit_exceeded", None)]
-                rep = ws_turn(ws)
-                check("socket, log write fails: reply still sent", rep.get("action") == "error")
-            os.environ["VOICE_DEBUG_STORE"] = "false"
-            FakeLLM.queue = [("http", 500, "", None)] * 2
-            before = log_text()
-            rep = ws_turn(ws)
-            # merge-teammate-voice: the reason goes on the wire always (browser console); only the log file is test-only
-            check("socket, test mode off: reply still has error_code, no log entry",
-                  rep["action"] == "error" and rep.get("error_code") == "llm_transient_twice" and log_text() == before)
-            os.environ["VOICE_DEBUG_STORE"] = "true"
+    FakeLLM.queue = [("http", 500, "", None)] * 2
+    before = log_text()
+    rep = http_turn()
+    check("route, test mode: reply has error_code + error_detail", rep.get("error_code") == "llm_transient_twice"
+          and rep.get("error_detail", "").startswith("HTTP 500")
+          and rep["action"] == "error" and rep["reply_text"] == agent.FALLBACK_REPLY, rep.get("error_code"))
+    entry = log_text()[len(before):]
+    check("route, test mode: the failed turn is in voice_errors.md", "| error | llm_transient_twice" in entry and uid in entry, entry)
+    FakeLLM.queue = [("tool", "navigate", {"page": "map"})]
+    before = log_text()
+    rep = http_turn()
+    check("route, good turn: no error_code / error_detail / tts_error field, no log entry",
+          not {"error_code", "error_detail", "tts_error"} & set(rep) and log_text() == before)
+    with mock.patch.object(error_log, "append", mock.Mock(side_effect=OSError("disk full"))):
+        FakeLLM.queue = [("http", 429, "rate_limit_exceeded", None)]
+        rep = http_turn()
+        check("route, log write fails: reply still sent", rep.get("action") == "error")
+        check("a TTS failure report survives a log write failure",
+              H.debug_failure(client, uid, "conv_el_f", "tts", "http_429") == {"ok": True, "saved": False})
+    before = log_text()
+    H.debug_failure(client, uid, "conv_el_f", "stt", "http_500", pcm=PCM, stt_model="saaras:v4")
+    entry = log_text()[len(before):]
+    check("agent-reported STT failure: log entry, stage stt", "| stt_failed | stt_failed" in entry
+          and "- stage: stt   model: saaras:v4" in entry and "- detail: http_500" in entry, entry)
+    before = log_text()
+    H.debug_failure(client, uid, "conv_el_f", "tts", "http_429")
+    entry = log_text()[len(before):]
+    check("agent-reported TTS failure: log entry, stage tts", "| tts_failed" in entry and "- stage: tts" in entry
+          and "- detail: http_429" in entry, entry)
+    os.environ["VOICE_DEBUG_STORE"] = "false"
+    FakeLLM.queue = [("http", 500, "", None)] * 2
+    before = log_text()
+    rep = http_turn()
+    # merge-teammate-voice: the reason goes on the wire always (browser console); only the log file is test-only
+    check("route, test mode off: reply still has error_code, no log entry",
+          rep["action"] == "error" and rep.get("error_code") == "llm_transient_twice" and log_text() == before)
+    check("test mode off: a failure report writes nothing",
+          H.debug_failure(client, uid, "conv_el_f", "stt", "http_500", pcm=PCM) == {"ok": True, "saved": False} and log_text() == before)
+    os.environ["VOICE_DEBUG_STORE"] = "true"
     client.__exit__(None, None, None)   # the throwaway account lives in the temp SQLite DB only
 
 check("no user words / body / arguments in the whole log file",

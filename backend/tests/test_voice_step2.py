@@ -1,12 +1,10 @@
 """
 Voice step 2 checks (navigation agent): app DB = SQLite, Redis = local, OpenAI simulated at the HTTP
-level (no real calls), STT simulated, TTS off.
+level (no real calls), turns through /internal/voice/turn, TTS off.
 Run from backend/: python -m tests.test_voice_step2
 """
 import json
-import math
 import os
-import struct
 import sys
 import tempfile
 import uuid
@@ -36,13 +34,13 @@ import database
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'voice2.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
 import openai_client  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from models_trip import TripModel  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from voice import agent, pages, pipeline  # noqa: E402
-from voice.stt import STTResult  # noqa: E402
 
 main.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
@@ -236,7 +234,7 @@ with mock.patch.object(openai_client.requests, "post", fake_llm):
     agent.clear_memory(redis_conn, USER, CONV)
     check("clear_memory deletes it", redis_conn.get(f"voice:mem:{USER}:{CONV}") is None)
 
-# ---------------- over the socket: trip_id ownership, reply shape, errors, end_session
+# ---------------- through the LiveKit route: trip_id ownership, reply shape, errors, end_session
 client = TestClient(main.app)
 client.__enter__()
 
@@ -257,80 +255,44 @@ with database.SessionLocal() as db:
     db.commit()
 
 
-def pcm(seconds):
-    n = int(16000 * seconds)
-    return b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(n))
+def turn(text="map dikha", trip_id=None):
+    return H.reply(client, uid_a, "conv_ws", text, screen="/home", trip_id=trip_id)
 
 
-class FakeSTT:
-    provider, model = "openai", "gpt-transcribe"
-    text = "map dikha"
+with mock.patch.object(openai_client.requests, "post", fake_llm):
+    FakeLLM.queue = [("tool", "map", None)]
+    rep = turn(trip_id="trip_v2_a")
+    check("route: reply has ui_actions, action, llm_ms",
+          rep["ui_actions"] == [{"type": "navigate", "to": "/map"}] and rep["action"] == "navigate:map"
+          and isinstance(rep["llm_ms"], int) and rep["reply_text"] == "Map khol diya.", rep)
+    sysmsg = FakeLLM.requests[-1]["messages"][0]["content"]
+    check("own trip_id -> its title and dates in the prompt", "Open trip: Goa Escape (2027-02-01 to 2027-02-03)" in sysmsg)
 
-    def transcribe(self, audio):
-        return STTResult(text=FakeSTT.text, language="hi", duration_ms=len(audio) * 1000 // 32000, latency_ms=100,
-                         provider="openai", model=self.model)
+    FakeLLM.queue = [("tool", "itinerary", None)]
+    rep = turn(trip_id="trip_v2_b")
+    sysmsg = FakeLLM.requests[-1]["messages"][0]["content"]
+    check("another user's trip_id is ignored (treated as none)", "Open trip: none" in sysmsg and "Secret Trip Of B" not in sysmsg)
+    check("... so itinerary -> /trips", rep["ui_actions"] == [{"type": "navigate", "to": "/trips"}])
 
+    FakeLLM.queue = [("badargs",), ("badargs",)]
+    rep = turn(trip_id="trip_v2_a")
+    check("route: malformed tool args -> fallback reply", rep["reply_text"] == agent.FALLBACK_REPLY and rep["action"] == "error"
+          and rep["ui_actions"] == [])
+    FakeLLM.queue = [("http", 500), ("http", 500)]
+    rep = turn(trip_id="trip_v2_a")
+    check("route: OpenAI error -> fallback reply", rep["reply_text"] == agent.FALLBACK_REPLY)
+    FakeLLM.queue = [("tool", "food", None)]
+    rep = turn(trip_id="trip_v2_a")
+    check("the next turn works after errors", rep["ui_actions"] == [{"type": "navigate", "to": "/food"}])
 
-def recv_until(ws, kinds):
-    while True:
-        m = ws.receive_json()
-        if m.get("type") in kinds:
-            return m
+    n = len(FakeLLM.requests)
+    rep = turn(" ")
+    check("empty transcript -> fixed reply, no OpenAI call", rep["reply_text"] == pipeline.EMPTY_TRANSCRIPT_REPLY and len(FakeLLM.requests) == n)
 
-
-def turn(ws, trip_id=None, conv="conv_ws"):
-    ws.send_json({"type": "start", "conversation_id": conv, "screen": "/home", "trip_id": trip_id})
-    recv_until(ws, {"recording"})
-    ws.send_bytes(pcm(1.0))
-    ws.send_json({"type": "stop"})
-    tr = recv_until(ws, {"transcript", "error"})
-    rep = recv_until(ws, {"reply"}) if tr["type"] == "transcript" else None
-    return tr, rep
-
-
-with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()), mock.patch.object(openai_client.requests, "post", fake_llm):
-    with client.websocket_connect("/ws/voice", headers={"origin": "http://localhost:5173"}) as ws:
-        ws.send_json({"type": "auth", "token": tok_a})
-        recv_until(ws, {"ready"})
-
-        FakeLLM.queue = [("tool", "map", None)]
-        tr, rep = turn(ws, trip_id="trip_v2_a")
-        check("socket: transcript first, then reply", tr["type"] == "transcript" and rep is not None)
-        check("socket: reply has ui_actions, action, llm_ms",
-              rep["ui_actions"] == [{"type": "navigate", "to": "/map"}] and rep["action"] == "navigate:map"
-              and isinstance(rep["llm_ms"], int) and rep["reply_text"] == "Map khol diya.", rep)
-        sysmsg = FakeLLM.requests[-1]["messages"][0]["content"]
-        check("own trip_id -> its title and dates in the prompt", "Open trip: Goa Escape (2027-02-01 to 2027-02-03)" in sysmsg)
-
-        FakeLLM.queue = [("tool", "itinerary", None)]
-        tr, rep = turn(ws, trip_id="trip_v2_b")
-        sysmsg = FakeLLM.requests[-1]["messages"][0]["content"]
-        check("another user's trip_id is ignored (treated as none)", "Open trip: none" in sysmsg and "Secret Trip Of B" not in sysmsg)
-        check("... so itinerary -> /trips", rep["ui_actions"] == [{"type": "navigate", "to": "/trips"}])
-
-        FakeLLM.queue = [("badargs",), ("badargs",)]
-        tr, rep = turn(ws, trip_id="trip_v2_a")
-        check("socket: malformed tool args -> fallback reply", rep["reply_text"] == agent.FALLBACK_REPLY and rep["action"] == "error"
-              and rep["ui_actions"] == [])
-        FakeLLM.queue = [("http", 500), ("http", 500)]
-        tr, rep = turn(ws, trip_id="trip_v2_a")
-        check("socket: OpenAI error -> fallback reply", rep["reply_text"] == agent.FALLBACK_REPLY)
-        FakeLLM.queue = [("tool", "food", None)]
-        tr, rep = turn(ws, trip_id="trip_v2_a")
-        check("socket stays open after errors", rep["ui_actions"] == [{"type": "navigate", "to": "/food"}])
-
-        FakeSTT.text = ""
-        n = len(FakeLLM.requests)
-        tr, rep = turn(ws)
-        check("empty transcript -> fixed reply, no OpenAI call", rep["reply_text"] == pipeline.EMPTY_TRANSCRIPT_REPLY and len(FakeLLM.requests) == n)
-        FakeSTT.text = "map dikha"
-
-        key = f"voice:mem:{uid_a}:conv_ws"
-        check("memory stored for the conversation", redis_conn.get(key) is not None)
-        ws.send_json({"type": "end_session"})
-        ws.send_json({"type": "bogus"})
-        recv_until(ws, {"error"})
-        check("end_session deletes the conversation memory", redis_conn.get(key) is None)
+    key = f"voice:mem:{uid_a}:conv_ws"
+    check("memory stored for the conversation", redis_conn.get(key) is not None)
+    H.end(client, uid_a, "conv_ws")
+    check("ending the call deletes the conversation memory", redis_conn.get(key) is None)
 
 client.__exit__(None, None, None)
 for k in list(redis_conn.scan_iter(f"voice:mem:{USER}:*")) + list(redis_conn.scan_iter("rl:*")):

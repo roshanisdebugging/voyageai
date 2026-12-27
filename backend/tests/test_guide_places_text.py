@@ -113,7 +113,7 @@ gate = gp.PlaceSentenceGate(CAFES)
 check("stream: clean text arrives unchanged", "".join([gate.feed(c) for c in CLEAN[0][1]] + [gate.finish()]) == CLEAN[0][1])
 
 # ---------------------------------------------------------------- 5. prompt snapshot and block
-snap = BACKEND_DIR / "tests" / "snapshots" / "guide_places_prompt.txt"
+snap = BACKEND_DIR / "tests" / "fixtures" / "guide_places_prompt.txt"
 prompt = gp.places_system_prompt("hospital")
 if "--update" in sys.argv:
     snap.write_text(prompt, encoding="utf-8", newline="\n")

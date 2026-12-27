@@ -1,8 +1,7 @@
 """
 Strict budget (itinerary_service): the plan's cost counts travel there and back (a local ride never replaces the
 journey; an event trip's airport cab is not the journey), a refinement batch never takes the plan over the budget
-(the cost checked is the cost saved), a weather replan is exempt, and a generated plan is fitted to the budget
-(fit_plan_to_budget), with the prompt and cache-key rules. Budget AI's own engine is in test_budget_rebalance.
+(the cost checked is the cost saved), and a weather replan is exempt. Budget AI's own engine is in test_budget_rebalance.
 SQLite, mock AI provider. Run from backend/: python -m tests.test_budget_fit
 """
 import json
@@ -104,7 +103,6 @@ def set_fields(activity_id, **fields):
 # ---------------- strict budget: travel counts, nothing goes over, the generated plan is fitted
 
 from models_package import TripTransportModel  # noqa: E402
-from schemas_itinerary import GeneratedItinerarySchema  # noqa: E402
 
 
 def add_transport(trip_id, fare, status="RECOMMENDED", mode="TRAIN", frm="A", to="B"):
@@ -186,76 +184,6 @@ except ValueError:
     refused = True
 check("budget rebalance / other refinements are still capped", refused)
 
-
-def plan(days, transports=()):
-    return GeneratedItinerarySchema.model_validate({
-        "title": "t",
-        "days": [{"dayNumber": n, "date": "2027-01-10", "title": f"D{n}", "summary": "",
-                  "activities": [{"timeSlot": slot, "title": title, "description": "", "activityType": "SIGHTSEEING",
-                                  "locationName": f"{title} place", "estimatedCostInr": cost, **extra}
-                                 for title, slot, cost, *rest in acts for extra in [rest[0] if rest else {}]]}
-                 for n, acts in enumerate(days, start=1)],
-        "transportSuggestions": [{"mode": m, "description": m, "fromLocation": "A", "toLocation": "B",
-                                  "estimatedFareInr": f} for m, f in transports],
-    })
-
-
-def acts_of(schema):
-    return [[a.title for a in d.activities] for d in schema.days]
-
-
-p1 = plan([[("Fort", "09:00 AM", 3000), ("Lunch", "01:00 PM", 800)], [("Museum", "10:00 AM", 500), ("Spa", "03:00 PM", 4000)]])
-note = svc.fit_plan_to_budget(p1, 5000, 2)
-check("fit: the most expensive stops go first, cheaper ones come back, total <= budget",
-      acts_of(p1) == [["Fort", "Lunch"], ["Museum"]] and note["fits"] and note["total"] == 4300 and note["removed"] == 1
-      and note["saved"] == 4000, (acts_of(p1), note))
-
-p2 = plan([[("Fort", "09:00 AM", 3000)], [("Spa", "03:00 PM", 4000)]])
-note = svc.fit_plan_to_budget(p2, 2000, 2)
-check("fit: a day always keeps one activity; if that can't fit it says how much over",
-      acts_of(p2) == [["Fort"], ["Spa"]] and note["fits"] is False and note["over"] == 5000, note)
-
-p3 = plan([[("Fort", "09:00 AM", 1000), ("Lunch", "01:00 PM", 500)]], transports=[("FLIGHT", 6000), ("TRAIN", 700), ("BUS", 400)])
-note = svc.fit_plan_to_budget(p3, 6000, 2)   # round trips for 2: flight 24,000, train 2,800, bus 1,600
-check("fit: travel too dear for the budget is dropped; the cheapest round trip is reserved",
-      [s.mode for s in p3.transportSuggestions] == ["TRAIN", "BUS"] and note["travel"] == 1600
-      and note["droppedTransport"] == 1 and note["total"] == 3100 and note["fits"], note)
-
-p4 = plan([[("Fort", "09:00 AM", 1000)]], transports=[("FLIGHT", 9000)])
-note = svc.fit_plan_to_budget(p4, 5000, 1)
-check("fit: when no travel fits, the cheapest is kept and the plan is flagged over",
-      len(p4.transportSuggestions) == 1 and note["fits"] is False and note["over"] == 18000 + 1000 - 5000, note)
-
-p5 = plan([[("Check in: Hotel near X", "02:00 PM", 9000, {"planSlot": "STAY"}), ("Dinner", "08:00 PM", 2000)]])
-note = svc.fit_plan_to_budget(p5, 9500, 1, purpose_type="business")
-check("fit: a work trip's stay block is never removed", acts_of(p5) == [["Check in: Hotel near X"]], acts_of(p5))
-
-p6 = plan([[("Expo", "10:00 AM", 2000)]], transports=[("FLIGHT", 6000), ("CAB", 700)])
-p6.transportSuggestions[1].fromLocation, p6.transportSuggestions[1].toLocation = "Bengaluru airport", "Whitefield"
-note = svc.fit_plan_to_budget(p6, 30000, 1, purpose_type="event", transport_limit=4,
-                              places={"origin": "kolkata", "dest": "bengaluru", "base": "whitefield"})
-check("fit: an event trip's travel is the flight there and back, not the airport cab", note["travel"] == 12000
-      and len(p6.transportSuggestions) == 2, note)
-
-check("prompt: costs are for the whole group and the activity total is a hard cap after travel",
-      all(t in svc.construct_ai_prompt({"destination": {"name": "Jaipur"}, "totalDays": 2, "adultsCount": 3,
-                                         "budget": {"level": "BUDGET", "targetAmount": 20000}, "travelReserve": 2000})
-          for t in ("for the whole group (3 adults), not per person", "at most ₹18,000", "₹2,000 of the ₹20,000 budget")))
-ramp_prompt = svc.construct_ai_prompt({"destination": {"name": "Jaipur"}, "totalDays": 3, "adultsCount": 2,
-                                       "budget": {"level": "PREMIUM", "targetAmount": 60000},
-                                       "travelReserve": 2000, "stayReserve": 28000})
-check("prompt: with room, aims for a target band after the stay / meals reserve and asks for paid experiences",
-      "₹28,000 of the budget is kept for stays and everyday meals" in ramp_prompt
-      and "about ₹24,000 to ₹30,000" in ramp_prompt and "paid experiences" in ramp_prompt
-      and "The budget is tight" not in ramp_prompt, ramp_prompt[-700:])
-tight_prompt = svc.construct_ai_prompt({"destination": {"name": "Jaipur"}, "totalDays": 3, "adultsCount": 2,
-                                        "budget": {"level": "BUDGET", "targetAmount": 12000},
-                                        "travelReserve": 2000, "stayReserve": 9000})   # ₹1,000 left: tight
-check("prompt: a tight budget keeps the free / low-cost wording and no target band",
-      "The budget is tight" in tight_prompt and "USE THE BUDGET WELL" not in tight_prompt)
-check("cache key part: differs by group size and by budget per person per day",
-      len({svc.budget_cache_part(20000, 2, 2, 0), svc.budget_cache_part(20000, 2, 4, 0),
-           svc.budget_cache_part(80000, 2, 2, 0)}) == 3)
 
 print(f"\n{sum(results)}/{len(results)} passed", flush=True)
 sys.exit(0 if all(results) else 1)

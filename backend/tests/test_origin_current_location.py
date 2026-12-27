@@ -14,7 +14,7 @@ import budget_guard
 import places
 from redis_client import redis_conn
 from trip_lifecycle import today_ist
-from voice import agent, draft as D, origin_suggest, pipeline, ws
+from voice import agent, draft as D, http_guards, origin_suggest, pipeline
 import openai_client
 
 results = []
@@ -138,11 +138,11 @@ with mock.patch.object(places, "search_places", lambda q: PLACES.get(q.strip().l
           r.reply_text)
     now_ms = time.time() * 1000
     reading = {"lat": KOL_POS[0], "lng": KOL_POS[1], "accuracy_m": 30}
-    check("a reading from now is used", ws._parse_origin_location({**reading, "at": now_ms}) is not None)
-    check("11 minutes old: not used", ws._parse_origin_location({**reading, "at": now_ms - 11 * 60_000}) is None)
+    check("a reading from now is used", http_guards._parse_origin_location({**reading, "at": now_ms}) is not None)
+    check("11 minutes old: not used", http_guards._parse_origin_location({**reading, "at": now_ms - 11 * 60_000}) is None)
     check("no timestamp: not used (distance questions still get it)",
-          ws._parse_origin_location(reading) is None and ws._parse_location(reading) is not None)
-    check("poor accuracy: not used", ws._parse_origin_location({**reading, "accuracy_m": 3000, "at": now_ms}) is None)
+          http_guards._parse_origin_location(reading) is None and http_guards._parse_location(reading) is not None)
+    check("poor accuracy: not used", http_guards._parse_origin_location({**reading, "accuracy_m": 3000, "at": now_ms}) is None)
     seen = {}
     with mock.patch.object(pipeline, "run_agent", lambda *a, **k: seen.update(k) or agent.AgentResult("ok")):
         pipeline.decide_reply(pipeline.TurnContext("t", USER, "s", origin_location=KOL_POS),

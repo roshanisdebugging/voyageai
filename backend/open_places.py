@@ -488,7 +488,7 @@ def _find_in_pool(pool: List[OpenPlace], rep: Dict[str, Any]) -> Optional[OpenPl
     name = str(rep.get("name") or rep.get("title") or "").strip()
     if not name:
         return None
-    import plan_card_itinerary as PCI
+    import place_lookup as PCI
     scored = [(PCI.name_score(name, p.name), p) for p in pool]
     scored = [s for s in scored if s[0] >= PCI.NAME_MATCH_MIN]
     return max(scored, key=lambda s: s[0])[1] if scored else None
@@ -514,7 +514,7 @@ def fetch_place(place_id: str) -> Optional[OpenPlace]:
 def resolve_swap_target(trip, rep: Dict[str, Any], pool: Optional[List[OpenPlace]] = None,
                         resolve_fn: Optional[Callable] = None, fetch_fn: Optional[Callable] = None) -> OpenPlace:
     """The place a swap would put in: the pool's (by placeId / placeRef / name), else the place cache, else one
-    Google look-up by name (plan_card_itinerary.resolve) plus one Place Details call. Raises PlaceClosed
+    Google look-up by name (place_lookup.resolve) plus one Place Details call. Raises PlaceClosed
     (NOT_FOUND / NO_HOURS) or PlacesUnavailable."""
     pool = pool if pool is not None else trip_pool(trip)
     hit = _find_in_pool(pool, rep)
@@ -525,7 +525,7 @@ def resolve_swap_target(trip, rep: Dict[str, Any], pool: Optional[List[OpenPlace
         name = str(rep.get("name") or rep.get("title") or "").strip()
         if not name:
             raise PlaceClosed("NOT_FOUND", "This place couldn't be found on Google.")
-        import plan_card_itinerary as PCI
+        import place_lookup as PCI
         label, centre = destination_parts(getattr(trip, "destination", None))
         place, why = (resolve_fn or PCI.resolve)(name, label, None, centre, radius_km=POOL_RADIUS_KM)
         if why == "unavailable" or why.startswith("error:"):

@@ -1,7 +1,7 @@
 """
 Shared trip actions (voicefirst.md "Step 5 in detail"): the ONE place these changes are written.
 
-Both the taps (/ws/app actions in main.py, the saved-places REST routes) and the voice tools
+Both the taps (/ws/app actions in routers/ws_app.py, the saved-places REST routes) and the voice tools
 (voice/tools/actions.py) call these, so the rules exist once. Every function takes the session's
 user_id and checks ownership itself (never another user's trip, activity or saved place), even when
 the caller already checked.

@@ -1,6 +1,6 @@
 """
-Checked plans (backend/pilgrimage/*.json): loader, matching, the days rule, trip creation, the worker build
-(Google and the AI simulated) and the voice offer ("... ka ek checked plan hai. Isse shuru karein?").
+Checked plans (backend/pilgrimage/*.json): loader, matching, the days rule, trip creation
+(Google simulated) and the voice offer ("... ka ek checked plan hai. Isse shuru karein?").
 SQLite + local Redis, no real Google or AI calls. Run from backend/: python -m tests.test_pilgrimage
 """
 import json
@@ -40,12 +40,10 @@ with database.SessionLocal() as _db:
     seed_plans(_db)
 
 import pilgrimage  # noqa: E402
-import plan_card_itinerary as PCI  # noqa: E402
+import place_lookup as PCI  # noqa: E402
 import trip_lifecycle  # noqa: E402
-import itinerary_service  # noqa: E402
+trip_lifecycle.PLANNER_AVAILABLE = True   # these checks are about creating trips
 from models import AuthUser  # noqa: E402
-from models_itinerary import ItineraryActivityModel, ItineraryDayModel, ItineraryModel  # noqa: E402
-from models_trip import TripModel  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 
 results = []
@@ -139,147 +137,9 @@ def fake_search(fail=(), unavailable=False, other_city=()):
     return search
 
 
-def no_ai(prompt):
-    raise AssertionError("the AI must not be called")
-
-
 START = (date.today() + timedelta(days=10)).isoformat()
 
 
-def make_trip(card, days, dest_name):
-    meta = trip_lifecycle._plan_card_meta(card.id, {"name": dest_name, "city": dest_name})
-    t = TripModel(id=f"trip_t{uuid.uuid4().hex[:8]}", user_id="usr_pilg", title=f"{dest_name} Tour Package",
-                  status="PLANNING", itinerary_status="GENERATING", start_date=START,
-                  end_date=(date.fromisoformat(START) + timedelta(days=days - 1)).isoformat(), total_days=days,
-                  destination_json=json.dumps({"name": dest_name, "city": dest_name, "region": "Uttar Pradesh",
-                                               "latitude": CITY[dest_name][0], "longitude": CITY[dest_name][1]}),
-                  travelers_json="[]", preferences_snapshot_json=json.dumps({"travelStyles": [], "planCard": meta}),
-                  created_at="t", updated_at="t")
-    return t
-
-
-def saved(db, trip_id):
-    itin = db.query(ItineraryModel).filter(ItineraryModel.trip_id == trip_id).first()
-    days = db.query(ItineraryDayModel).filter(ItineraryDayModel.itinerary_id == itin.id).order_by(ItineraryDayModel.day_number).all()
-    out = []
-    for d in days:
-        acts = db.query(ItineraryActivityModel).filter(ItineraryActivityModel.day_id == d.id).all()
-        out.append((d, acts))
-    return itin, out
-
-
-def run_worker(trip, search, ai):
-    """The real worker entry point, with Google and the AI simulated and the itinerary cache forbidden."""
-    trip_id = trip.id
-    with database.SessionLocal() as db:
-        db.add(trip)
-        db.commit()
-    with mock.patch.object(PCI, "_default_search", search), mock.patch("ai_provider.complete_json", ai), \
-            mock.patch.object(itinerary_service, "get_cached_itinerary", side_effect=AssertionError("cache used")), \
-            mock.patch.object(itinerary_service, "set_cached_itinerary", side_effect=AssertionError("cache used")):
-        status = itinerary_service.process_async_itinerary_generation(trip_id, database.SessionLocal)
-    db = database.SessionLocal()
-    t = db.query(TripModel).filter(TripModel.id == trip_id).first()
-    return status, db, t
-
-
-# ---------------- 4. worker: Varanasi 3 days (card only, no AI call)
-
-s = fake_search()
-status, db, t = run_worker(make_trip(V, 3, "Varanasi"), s, no_ai)
-itin, days = saved(db, t.id)
-meta = t.preferences_snapshot["planCard"]
-check("Varanasi 3: READY, 3 days", status == "READY" and t.itinerary_status == "READY" and len(days) == 3)
-check("Varanasi 3: one item per stop, card order", [[a.title for a in acts] for _, acts in days]
-      == [[st.name for st in d.stops] for d in V.days])
-check("Varanasi 3: every day from the card", [d["source"] for d in meta["days"]] == ["card"] * 3)
-a0 = days[1][1][0]
-check("item keeps the stop note, time 'Flexible', cost unknown", a0.description == V.days[1].stops[0].note
-      and a0.time_slot == "Flexible" and a0.estimated_cost_inr is None)
-check("resolved stops have coordinates and a place_id", all(x.latitude is not None for _, acts in days for x in acts)
-      and all(v["placeId"] and not v["unresolved"] for v in meta["stops"].values()))
-check("Google looked up with name + city", s.calls[0] == "Dashashwamedh Ghat Varanasi", s.calls[:1])
-check("trip keeps card id, version, status, last_verified, booking notes", meta["id"] == V.id and meta["version"] == 1
-      and meta["status"] == "draft_unverified" and meta["lastVerified"] is None
-      and meta["bookingNotes"][0]["officialUrl"] == "https://www.shrikashivishwanath.org/")
-check("itinerary provider is PLAN_CARD", itin.provider_name == "PLAN_CARD", itin.provider_name)
-db.close()
-
-# ---------------- 5. Varanasi 4 days: card + 1 AI day (repeat and unfound places dropped)
-
-ai_calls = []
-
-
-def ai_one_day(prompt):
-    ai_calls.append(prompt)
-    return json.dumps({"days": [{"dayNumber": 4, "title": "Old city and riverfront", "places": [
-        {"name": "Dashashwamedh Ghat", "description": "repeat"},
-        {"name": "Assi Ghat", "description": "A ghat at the south end of the riverfront."},
-        {"name": "Totally Made Up Temple", "description": "invented"}]}]})
-
-
-status, db, t = run_worker(make_trip(V, 4, "Varanasi"), fake_search(fail=("Made Up",)), ai_one_day)
-itin, days = saved(db, t.id)
-meta = t.preferences_snapshot["planCard"]
-check("Varanasi 4: 4 days, 3 card + 1 AI", [d["source"] for d in meta["days"]] == ["card", "card", "card", "ai"])
-check("AI asked once, with the card's places as do-not-repeat", len(ai_calls) == 1 and "Dashashwamedh Ghat" in ai_calls[0]
-      and "Kashi Vishwanath Temple" in ai_calls[0])
-check("AI day: repeat dropped, unfound place dropped, real one kept", [a.title for a in days[3][1]] == ["Assi Ghat"],
-      [a.title for a in days[3][1]])
-check("provider PLAN_CARD+AI", itin.provider_name == "PLAN_CARD+AI", itin.provider_name)
-db.close()
-
-# AI fails: the extra day stays free, never filled with guesses
-status, db, t = run_worker(make_trip(V, 4, "Varanasi"), fake_search(), lambda p: (_ for _ in ()).throw(RuntimeError("down")))
-itin, days = saved(db, t.id)
-meta = t.preferences_snapshot["planCard"]
-check("AI fails: day 4 is a free day with no items", status == "READY" and meta["days"][3]["source"] == "free"
-      and days[3][0].title == "Free day" and days[3][1] == [])
-db.close()
-status, db, t = run_worker(make_trip(V, 4, "Varanasi"), fake_search(), lambda p: json.dumps({"days": []}))
-itin, days = saved(db, t.id)
-check("AI returns nothing: free day", days[3][1] == [] and t.preferences_snapshot["planCard"]["days"][3]["source"] == "free")
-db.close()
-
-# ---------------- 6. Varanasi 2 days, Ayodhya 3 days
-
-status, db, t = run_worker(make_trip(V, 2, "Varanasi"), fake_search(), no_ai)
-itin, days = saved(db, t.id)
-check("Varanasi 2: 2 days, Sarnath dropped, no AI", len(days) == 2
-      and not any("Sarnath" in a.title for _, acts in days for a in acts))
-db.close()
-ai_calls.clear()
-
-
-def ai_ayodhya(prompt):
-    ai_calls.append(prompt)
-    return json.dumps({"days": [{"dayNumber": 3, "title": "Guptar Ghat", "places": [{"name": "Guptar Ghat", "description": "A ghat on the Saryu."}]}]})
-
-
-status, db, t = run_worker(make_trip(A, 3, "Ayodhya"), fake_search(), ai_ayodhya)
-itin, days = saved(db, t.id)
-meta = t.preferences_snapshot["planCard"]
-check("Ayodhya 3: 2 card days + 1 AI day", [d["source"] for d in meta["days"]] == ["card", "card", "ai"]
-      and len(days[0][1]) == 3 and [a.title for a in days[2][1]] == ["Guptar Ghat"])
-db.close()
-
-# ---------------- 7. Google fails or is paused: trip still made, stops flagged
-
-status, db, t = run_worker(make_trip(V, 3, "Varanasi"), fake_search(unavailable=True), no_ai)
-itin, days = saved(db, t.id)
-meta = t.preferences_snapshot["planCard"]
-check("Google paused: READY, every stop kept without coordinates and flagged", status == "READY"
-      and all(a.latitude is None and a.longitude is None for _, acts in days for a in acts)
-      and all(v["unresolved"] and v["placeId"] is None for v in meta["stops"].values()) and len(meta["stops"]) == 3)
-db.close()
-status, db, t = run_worker(make_trip(V, 3, "Varanasi"), fake_search(fail=("Sarnath",), other_city=("Dashashwamedh",)), no_ai)
-itin, days = saved(db, t.id)
-meta = t.preferences_snapshot["planCard"]
-flags = {a.title: meta["stops"][a.id]["unresolved"] for _, acts in days for a in acts}
-check("not found / found in another city: unresolved, never guessed", flags["Dashashwamedh Ghat"] and flags[V.days[2].stops[0].name]
-      and not flags["Kashi Vishwanath Temple"], flags)
-db.close()
-t2 = make_trip(V, 3, "Varanasi")
 check("search crash: unresolved", PCI.resolve("X Y", "Varanasi", lambda q: (_ for _ in ()).throw(TimeoutError()))[0] is None)
 
 # ---------------- 8. trip creation: card kept only when it fits; old flow untouched

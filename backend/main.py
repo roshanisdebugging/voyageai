@@ -166,9 +166,9 @@ def is_allowed_origin(origin: Optional[str]) -> bool:
     return bool(origin) and origin.rstrip("/") in ALLOWED_ORIGINS
 
 
-# Voice pipeline (voicefirst.md step 1): /ws/voice lives in backend/voice/.
-from voice.ws import mount_voice  # noqa: E402
-mount_voice(app, origin_allowed=is_allowed_origin)
+# The test-only voice debug store: creates its local tables and says it is ON (nothing unless VOICE_DEBUG_STORE=true).
+from voice import debug_store as voice_debug_store  # noqa: E402
+voice_debug_store.init()
 
 
 app.add_middleware(

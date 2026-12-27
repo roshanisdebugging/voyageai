@@ -2,23 +2,23 @@
 Check the AI itinerary's venues on Google before the itinerary is saved, and flag a stop far from the rest of its day.
 
 The model writes venues, coordinates and costs from memory. This step looks up each named venue with the SAME
-resolver checked-plan trips use (plan_card_itinerary.resolve: one shared, India-only Google search, then
-proximity and name matching) and gives each activity a verify_status:
+shared resolver (place_lookup.resolve: one shared, India-only Google search, then proximity
+and name matching) and gives each activity a verify_status:
   verified   Google found it and the name matches;
   not_found  no result, no name match, or outside VERIFY_RADIUS_KM of the destination;
   far        found, but more than MAX_DAY_SPREAD_KM from the median position of that day's found stops
              (only checked when the day has at least 2 found stops); a trip with a base area (trip_purpose.py):
              more than BASE_AREA_RADIUS_KM from the base area instead, on every day;
   None       not checked: TRANSIT, a generic item with no named venue, a work / event trip's planSlot block (the
-             event, a hotel-room session; purpose_plan.py), or the step stopped (quota / paused /
+             event, a hotel-room session), or the step stopped (quota / paused /
              error / time limit / call cap). Nothing is stored for these.
-Activities that already carry Google's placeId (itinerary_service.enforce_open: a place from the opening-hours
-pool) are not looked up again; they are "verified" and still take part in the distance check.
-Storage policy = plan_card_itinerary's for resolved stops: only Google's place_id and coordinates are kept
+Activities that already carry Google's placeId (nothing sets it at the moment) are not looked up again;
+they are "verified" and still take part in the distance check.
+Storage policy for resolved stops: only Google's place_id and coordinates are kept
 (verified and far). Google's name, rating, photos or any other content are never stored. Title, description,
 time and cost are never changed, and no activity is ever removed.
-One exception, by the owner's decision (28 Nov 2026): the stay line of a work / event trip (planSlot "STAY",
-purpose_plan.py) stores the chosen hotel's name and address too, and its title / location are written by code.
+One exception, by the owner's decision (28 Nov 2026): the stay line of a work / event trip (planSlot "STAY")
+stores the chosen hotel's name and address too, and its title / location are written by code.
 
 Limits: MAX_GOOGLE_CALLS per trip (repeated venues are looked up once), MAX_WORKERS threads, TIME_LIMIT_S for
 the whole step. Never raises: the trip becomes READY whatever happens here.
@@ -34,7 +34,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from statistics import median
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import plan_card_itinerary as PCI
+import place_lookup as PCI
 
 MAX_DAY_SPREAD_KM = 40.0
 VERIFY_RADIUS_KM = 300.0       # a venue farther than this from the destination is not this trip's venue
@@ -81,8 +81,8 @@ def _words(text: str) -> List[str]:
 
 
 def venue_of(activity: Any, dest_name: str) -> Optional[str]:
-    """The venue to look up, or None: TRANSIT, a work / event trip's planSlot line (the stay and the event are made
-    by purpose_plan.py), or nothing left once generic words and the destination are removed."""
+    """The venue to look up, or None: TRANSIT, a work / event trip's planSlot line (the stay and the event are not
+    looked up), or nothing left once generic words and the destination are removed."""
     if str(getattr(activity, "activityType", "") or "").upper() == "TRANSIT":
         return None
     if str(getattr(activity, "planSlot", None) or "").strip():
@@ -100,7 +100,7 @@ def verify_itinerary(schema, trip, search_fn: Callable = None, *, time_limit_s: 
     Activities missing from the result stay unverified. Never raises. `schema` is not modified (the itinerary
     cache keeps the model's plan as it was).
     A work / event trip's planSlot "STAY" lines get {"status": "verified" | None, "stay": hotel | None, ...}: ONE
-    hotel search (purpose_plan.find_stay_hotel), counted in MAX_GOOGLE_CALLS, the same hotel on every stay line.
+    hotel search (place_lookup.find_stay_hotel), counted in MAX_GOOGLE_CALLS, the same hotel on every stay line.
     Its planSlot "WORK" lines (hotel-room sessions) get {"status": None, "stay": hotel | None}: no look-up, no label.
     planSlot "EVENT" lines: nothing (no look-up, no label)."""
     started = time.perf_counter()
@@ -139,7 +139,7 @@ def verify_itinerary(schema, trip, search_fn: Callable = None, *, time_limit_s: 
 
         centre = PCI.destination_centre(trip, city, counted_search)
 
-        import purpose_plan as PP
+        import place_lookup as PP
         slots = {(di, ai): PP.slot_of(act) for di, day in enumerate(schema.days) for ai, act in enumerate(day.activities)
                  if PP.slot_of(act) in (PP.STAY, PP.WORK)} if PP.applies(trip) else {}
         if slots:
@@ -156,7 +156,7 @@ def verify_itinerary(schema, trip, search_fn: Callable = None, *, time_limit_s: 
         for di, day in enumerate(schema.days):
             for ai, act in enumerate(day.activities):
                 if getattr(act, "placeId", None) and getattr(act, "googleLat", None) is not None:
-                    # Already Google's place (itinerary_service.enforce_open, from the hours pool): no look-up,
+                    # Already Google's place (the plan came with a placeId): no look-up,
                     # but it takes part in the distance check below like any verified stop.
                     out[(di, ai)] = {"status": VERIFIED, "place_id": act.placeId, "latitude": act.googleLat,
                                      "longitude": act.googleLng}

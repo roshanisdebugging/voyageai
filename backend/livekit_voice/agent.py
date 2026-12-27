@@ -19,6 +19,7 @@ With VOICE_DEBUG_WAV=1 each utterance is saved as recordings/<room>/utt-NNN.wav 
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -251,6 +252,12 @@ def debug_store_on() -> bool:
     Echo mode sets VOICE_DEBUG_STORE=false in this process (and never calls the backend, which owns the store)."""
     return ((os.getenv("VOICE_DEBUG_STORE") or "").strip().lower() == "true"
             and bool((os.getenv("VOICE_DEBUG_DATABASE_URL") or "").strip()))
+
+
+def debug_flag_on() -> bool:
+    """VOICE_DEBUG_STORE=true alone: the backend's logs/voice_errors.md is on (with a database URL, the recordings and
+    rows too: debug_store_on). Only then does the agent send recordings / failures to the backend."""
+    return (os.getenv("VOICE_DEBUG_STORE") or "").strip().lower() == "true"
 
 
 def privacy_line() -> str:
@@ -893,6 +900,34 @@ class BrainTurns:
         self.expects_yes_no = False     # from the brain's last reply
         self.session_language: Optional[str] = None   # the brain's language lock, for short utterances' acks
         self._short_next = False
+        self.debug_pieces: Dict[str, Dict] = {}   # VOICE_DEBUG_STORE only: utterance id -> {"pcm", "stt_ms"}
+
+    def debug_report(self, uid: str, stage: str, detail: str, pcm: bytes = b"", ended: Optional[float] = None) -> None:
+        """VOICE_DEBUG_STORE only: a failure the backend can't see (stage "stt" / "tts"). Never blocks or raises."""
+        if not (debug_flag_on() and self.user_id):
+            return
+        payload = {"user_id": self.user_id, "conversation_id": self.conversation_id, "utterance_id": uid, "stage": stage,
+                   "detail": str(detail)[:200], "audio_ms": len(pcm) * 1000 // (2 * SAMPLE_RATE),
+                   "total_ms": int((time.perf_counter() - ended) * 1000) if ended is not None else 0,
+                   **({"stt_model": stt_compare.SARVAM_MODEL} if stage == "stt" else {}),
+                   **({"audio_b64": base64.b64encode(pcm).decode()} if pcm and debug_store_on() else {})}
+
+        async def send() -> None:
+            try:
+                await asyncio.to_thread(brain_client.debug_failure, payload)
+            except Exception as err:
+                logger.warning("%s %s failure not saved to the debug store (%s)", uid, stage,
+                               getattr(err, "code", type(err).__name__))
+        self._spawn(send())
+
+    def _debug_fields(self, ids: List[str], ended: float) -> Dict:
+        """VOICE_DEBUG_STORE only: this turn's recording and timings for the backend's debug store; else {}."""
+        pieces = [p for p in (self.debug_pieces.pop(uid, None) for uid in ids) if p]
+        if not pieces:
+            return {}
+        return {"debug_audio_b64": base64.b64encode(b"".join(p["pcm"] for p in pieces)).decode(),
+                "debug_stt_ms": sum(p["stt_ms"] for p in pieces), "debug_stt_model": stt_compare.SARVAM_MODEL,
+                "debug_before_ms": max(0, int((time.perf_counter() - ended) * 1000))}
 
     def min_utterance(self) -> float:
         return MIN_ANSWER_S if self.expects_yes_no else MIN_UTTERANCE_S
@@ -1008,6 +1043,7 @@ class BrainTurns:
         if prev:
             await prev  # one brain call at a time, in speech order
         waited = time.perf_counter() - waited_from
+        debug = self._debug_fields(ids, ended)
         if self.closed or not text.strip() or not self.user_id:
             self.stats.brain_skipped += 1
             why = "call ended" if self.closed else ("no user in dispatch metadata" if text.strip() else "empty transcript")
@@ -1026,6 +1062,7 @@ class BrainTurns:
                             "voice_language": context.get("voice_language")})
         if short:
             payload["short_answer"] = True
+        payload.update(debug)
         started = time.perf_counter()
         ack_language = self._ack_language(
             self.session_language if self.session_language and (len(text.split()) <= 3 or audio_ms < 1500) else language,
@@ -2111,6 +2148,10 @@ async def transcribe_and_send(uid: str, pcm: bytes, ended: float, stats: Session
             text, language = sarvam.get("text") or "", sarvam.get("language")
         if on_stt:   # step 9 (Health): a failed Sarvam call plays a line / ends the session after several in a row
             on_stt(uid, not sarvam.get("error"), sarvam.get("language"))
+        if turns and sarvam.get("error"):
+            turns.debug_report(uid, "stt", sarvam["error"], pcm, ended)
+        elif turns and debug_store_on():
+            turns.debug_pieces[uid] = {"pcm": pcm, "stt_ms": int((sarvam.get("seconds") or 0) * 1000)}
         message = json.dumps({"type": "transcript", "id": uid, "results": results}, ensure_ascii=False)
         try:
             await publish(TRANSCRIPT_TOPIC, message)
@@ -2256,7 +2297,13 @@ async def entrypoint(ctx: JobContext):
 
     turnlog = TurnLog()   # step 9: voice_turn {json} per turn (counts, timings, codes; never words)
     session_started = time.perf_counter()
-    speaker = Speaker(source, publish, stats, on_interrupted=report_interrupted, on_item_done=turnlog.item_done)
+
+    def item_done(rid: str, info: Dict) -> None:
+        turnlog.item_done(rid, info)
+        if info.get("tts_error") and info["tts_error"] not in ("tts_disabled", "empty_text"):
+            turns.debug_report(rid, "tts", info["tts_error"])   # VOICE_DEBUG_STORE only
+
+    speaker = Speaker(source, publish, stats, on_interrupted=report_interrupted, on_item_done=item_done)
     logger.info("tts: %s", "HTTP stream (24000 Hz)" if speaker.streaming else "REST")
     page = PageContext(trip_id)   # the page's voice_context (hints); until the first one, the token's trip
     ending: Dict[str, Optional[str]] = {"reason": None}

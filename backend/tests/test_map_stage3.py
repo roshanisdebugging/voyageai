@@ -293,7 +293,7 @@ with mock.patch.object(rs.httpx, "AsyncClient", FakeRoutes):
     check("voice: over 300 km (Mumbai) -> 'door hain' + straight-line km, no route call",
           t.error_code == "far_away" and "door hain" in t.reply_text and " km" in t.reply_text and FakeRoutes.calls == [], t.reply_text)
 
-    from voice.ws import _parse_location
+    from voice.http_guards import _parse_location
     check("voice start location: accuracy 30 m -> used", _parse_location({"lat": 26.9, "lng": 75.8, "accuracy_m": 30}) == (26.9, 75.8))
     check("voice start location: accuracy 2 km -> ignored", _parse_location({"lat": 26.9, "lng": 75.8, "accuracy_m": 2000}) is None)
     check("voice start location: no accuracy -> ignored", _parse_location({"lat": 26.9, "lng": 75.8}) is None)

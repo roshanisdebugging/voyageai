@@ -11,6 +11,7 @@ def check(name, cond, detail=""):
     _check(name + (f"  [{detail}]" if detail != "" and not cond else ""), cond)
 
 import trip_lifecycle
+trip_lifecycle.PLANNER_AVAILABLE = True   # these checks are about creating trips
 from billing import limits
 from models_trip import TripModel
 from payment_models import UsageEvent

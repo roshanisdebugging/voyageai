@@ -3,7 +3,7 @@ Is a place inside a trip's destination area? The ONE backend rule for putting a 
 
 Adding (POST /api/trips/itinerary/add) calls require_place_in_trip_area; every swap / edit / AI replacement calls
 require_replacement_in_trip_area. Any new way (a voice add tool doesn't exist yet) must do the same, and can speak
-PlaceOutsideTripArea.message as it is. Over REST the error is 422 + error_code (exception handler in main.py).
+PlaceOutsideTripArea.message as it is. Over REST the error is 422 + error_code (error_handlers.py).
 The app hides the Add button with the same radius (frontend/src/features/trip/tripArea.ts).
 """
 import logging
