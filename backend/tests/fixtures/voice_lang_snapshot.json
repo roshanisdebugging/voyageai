@@ -339,10 +339,6 @@
    "len": 3,
    "sha": "20442b7231a25654"
   },
-  "booking_flow:SCREEN_ACTIONS": {
-   "len": 6,
-   "sha": "ed288e0641ad3561"
-  },
   "booking_flow:SERVICES": {
    "len": 3,
    "sha": "1e22a6850b2c7f9b"
@@ -514,10 +510,6 @@
   "voice.agent:CONFIRMED_ACTIONS": {
    "len": 5,
    "sha": "8015920a7bc624b9"
-  },
-  "voice.agent:TOOL_NAMES": {
-   "len": 21,
-   "sha": "c7edeb628e83bfce"
   },
   "voice.agent:_CANCEL_FIRST_WORDS": {
    "len": 4,

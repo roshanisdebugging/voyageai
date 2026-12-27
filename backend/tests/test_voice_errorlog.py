@@ -161,7 +161,7 @@ TURN_NO = [0]
 
 
 def run_case(transcript, queue, stt_ok=True):
-    """One turn through the real pipeline stages: agent (+ server log), then after_turn (store + error log)."""
+    """One turn through the real pipeline stages: agent , then after_turn (store + error log)."""
     TURN_NO[0] += 1
     ctx = pipeline.TurnContext(turn_id=pipeline.new_turn_id(), user_id=USER, session_id=SESSION,
                                conversation_id=f"conv_el_{uuid.uuid4().hex[:6]}", screen="/home", turn_number=TURN_NO[0])
@@ -170,7 +170,7 @@ def run_case(transcript, queue, stt_ok=True):
         result = pipeline.TurnResult(turn_id=ctx.turn_id, ok=True, text=transcript, language="hi", duration_ms=1000,
                                      stt_ms=462, stt_provider="openai", stt_model="gpt-transcribe")
         FakeLLM.queue = list(queue)
-        pipeline.make_reply(ctx, result)
+        pipeline.decide_reply(ctx, result)
     else:
         result = pipeline.TurnResult(turn_id=ctx.turn_id, ok=False, duration_ms=1000, error_code="stt_failed",
                                      error_detail="OpenAI HTTP 500", stt_model="gpt-transcribe")
@@ -227,8 +227,6 @@ with mock.patch.object(openai_client.requests, "post", FakeLLM()):
           and "- detail: HTTP 429, code=rate_limit_exceeded, retry_after=7s" in entry
           and "- timings: stt 462 ms, llm " in entry and "total 2327 ms" in entry
           and "- tool in progress: none" in entry and ctx.turn_id in entry and SESSION in entry, entry)
-    check("429: one server log line with turn, code, status, attempt",
-          any(f"turn={ctx.turn_id} agent_error=rate_limited status=429 attempt=1/2" in ln for ln in lines), lines)
     if row is not None:
         check("429: DB row has agent_error_code / detail",
               row["agent_action"] == "error" and row["agent_error_code"] == "rate_limited"
@@ -242,8 +240,6 @@ with mock.patch.object(openai_client.requests, "post", FakeLLM()):
           and r.agent_error_detail == f"HTTP 400, code=invalid_request_error, model={model}, attempt 1 of 2", r.agent_error_detail)
     check("400: log entry", "| error | llm_error" in entry and "- stage: agent (attempt 1 of 2)" in entry
           and "- detail: HTTP 400, code=invalid_request_error" in entry, entry)
-    check("400: server log line", any(f"turn={ctx.turn_id} agent_error=llm_error status=400 attempt=1/2" in ln
-                                      for ln in lines), lines)
     if row is not None:
         check("400: DB row", row["agent_error_code"] == "llm_error" and "attempt 1 of 2" in row["agent_error_detail"], row)
     check("400: no user words / body anywhere", no_secrets(entry, lines, row))
@@ -254,8 +250,7 @@ with mock.patch.object(openai_client.requests, "post", FakeLLM()):
     check("500 x2: llm_transient_twice, HTTP 500 without a code",
           r.agent_error_code == "llm_transient_twice" and r.agent_error_detail == f"HTTP 500, model={model}, attempt 2 of 2",
           r.agent_error_detail)
-    check("500 x2: log entry + server line", "- detail: HTTP 500\n" in entry
-          and any(f"turn={ctx.turn_id} agent_error=llm_transient_twice status=500 attempt=2/2" in ln for ln in lines), entry)
+    check("500 x2: log entry", "- detail: HTTP 500\n" in entry, entry)
     check("500 x2: no user words / body anywhere", no_secrets(entry, lines, row))
 
     # 3b. 500, then 429 on the retry -> rate_limited on attempt 2
@@ -304,7 +299,6 @@ with mock.patch.object(openai_client.requests, "post", FakeLLM()):
     check("KeyError: log entry (stage tool, tool in progress)", "| error | KeyError" in entry and "- stage: tool" in entry
           and f"- detail: KeyError at tests/test_voice_errorlog.py:{raise_line} in boom" in entry
           and "- tool in progress: list_my_trips" in entry, entry)
-    check("KeyError: server log line", any(f"turn={ctx.turn_id} agent_error=KeyError status=- attempt=-" in ln for ln in lines), lines)
     if row is not None:
         check("KeyError: DB row", row["agent_error_code"] == "KeyError" and "tool=list_my_trips" in row["agent_error_detail"], row)
     check("KeyError: the exception's message (user words) is not logged", no_secrets(entry, lines, row, r.agent_error_detail))
@@ -376,8 +370,7 @@ with mock.patch.object(openai_client.requests, "post", FakeLLM()):
     # 12. test mode off: no log file entry
     os.environ["VOICE_DEBUG_STORE"] = "false"
     ctx, r, entry, lines, row = run_case(f"{USER_WORDS} kholo", [("http", 429, "rate_limit_exceeded", None)])
-    check("test mode off: no log entry (the server line stays)", entry == "" and r.agent_error_code == "rate_limited"
-          and any(f"turn={ctx.turn_id} agent_error=rate_limited" in ln for ln in lines))
+    check("test mode off: no log entry", entry == "" and r.agent_error_code == "rate_limited")
     os.environ["VOICE_DEBUG_STORE"] = "true"
 
     # 13. through the LiveKit route: the reply carries error_code; the store and the log are written after the answer
@@ -392,8 +385,10 @@ with mock.patch.object(openai_client.requests, "post", FakeLLM()):
         return H.reply(client, uid, f"conv_el_{uuid.uuid4().hex[:6]}", f"{USER_WORDS} kholo", screen="/home", pcm=PCM)
 
     FakeLLM.queue = [("http", 500, "", None)] * 2
-    before = log_text()
+    before, before_lines = log_text(), len(Capture.lines)
     rep = http_turn()
+    check("route: one server log line with the error code",
+          sum("agent_error=llm_transient_twice action=error" in ln for ln in Capture.lines[before_lines:]) == 1)
     check("route, test mode: reply has error_code + error_detail", rep.get("error_code") == "llm_transient_twice"
           and rep.get("error_detail", "").startswith("HTTP 500")
           and rep["action"] == "error" and rep["reply_text"] == agent.FALLBACK_REPLY, rep.get("error_code"))
@@ -422,8 +417,10 @@ with mock.patch.object(openai_client.requests, "post", FakeLLM()):
           and "- detail: http_429" in entry, entry)
     os.environ["VOICE_DEBUG_STORE"] = "false"
     FakeLLM.queue = [("http", 500, "", None)] * 2
-    before = log_text()
+    before, before_lines = log_text(), len(Capture.lines)
     rep = http_turn()
+    check("route, test mode off: the server log line stays",
+          any("agent_error=llm_transient_twice" in ln for ln in Capture.lines[before_lines:]))
     # merge-teammate-voice: the reason goes on the wire always (browser console); only the log file is test-only
     check("route, test mode off: reply still has error_code, no log entry",
           rep["action"] == "error" and rep.get("error_code") == "llm_transient_twice" and log_text() == before)

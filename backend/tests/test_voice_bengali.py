@@ -54,7 +54,9 @@ import database  # noqa: E402
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'bn.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import places  # noqa: E402
@@ -180,15 +182,6 @@ check("STT pinned to bn sends languages[]=bn and the Bengali hint", ("languages[
 check("auto: the Hinglish hint, no pin (as before)", ("prompt", stt.DEFAULT_HINGLISH_PROMPT) in SENT[1]
       and not any(k == "languages[]" for k, _ in SENT[1]), SENT[1])
 check("the Bengali hint echoed back on a silent clip counts as nothing heard", stt.is_prompt_echo(stt.LANGUAGE_PROMPTS["bn"]))
-FAKE = SimpleNamespace(provider="f", model="f", calls=[])
-
-
-class FakeSTT:
-    provider, model = "f", "f"
-
-    def transcribe(self, pcm, **kw):
-        FAKE.calls.append(kw)
-        return stt.STTResult(text="hello", language="en", duration_ms=1, latency_ms=1, provider="f", model="f")
 
 
 def ctx(language):
@@ -196,17 +189,11 @@ def ctx(language):
                                 language=language)
 
 
-with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()):
-    pipeline.run_turn(PCM, ctx("bn"))
-check("pipeline: STT pinned ['bn']", FAKE.calls == [{"languages": ["bn"]}], FAKE.calls)
-TTS = []
-res = pipeline.TurnResult(turn_id="t", ok=True, text="Goa mein kya dekhein?", language="hi")
-with mock.patch.object(pipeline, "run_agent", lambda *a, **k: SimpleNamespace(
+with TestClient(main.app) as client, mock.patch.object(pipeline, "run_agent", lambda *a, **k: SimpleNamespace(
         reply_text="Calangute Beach dekhiye.", ui_actions=[], action="reply", llm_ms=0, tool_ms=0, note=None,
-        note_attribution=None, pending_confirmation=None, error_code=None, error_detail=None, error_info={})), \
-        mock.patch.object(pipeline, "synthesize_reply", lambda text, code: (TTS.append(tts.sarvam_language(code)), (None, "", 0, None))[1]):
-    pipeline.make_reply(ctx("bn"), res)
-check("pipeline: the reply is spoken with bn-IN", TTS == ["bn-IN"], TTS)
+        note_attribution=None, pending_confirmation=None, error_code=None, error_detail=None, error_info={})):
+    out = H.turn(client, f"usr_bn_{uuid.uuid4().hex[:6]}", f"c{uuid.uuid4().hex[:6]}", "Goa mein kya dekhein?", voice_language="bn")
+check("brain route: the reply is spoken with bn-IN", out.get("tts_language") == "bn-IN", out)
 for choice, want in (("bn", pipeline.EMPTY_TRANSCRIPT_REPLY_BN), ("auto", pipeline.EMPTY_TRANSCRIPT_REPLY)):
     r = pipeline.TurnResult(turn_id="t", ok=True, text="", language="en")
     pipeline.decide_reply(ctx(choice), r)

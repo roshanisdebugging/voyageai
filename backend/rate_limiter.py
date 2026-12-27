@@ -3,7 +3,7 @@ import time
 import uuid
 import logging
 import ipaddress
-from typing import Optional, Any
+from typing import Optional
 from fastapi import Request, HTTPException
 import redis.asyncio as aioredis
 from redis.asyncio.retry import Retry
@@ -304,7 +304,3 @@ def check_ws_rate_limit_sync(redis_conn, bucket: str, subject: str, limit: int, 
     result = redis_conn.eval(SLIDING_WINDOW_LUA, 1, f"rl:ws:{bucket}:{subject}", now, window_seconds, limit,
                              f"{now}:{uuid.uuid4().hex[:8]}")
     return None if int(result[0]) == 1 else int(result[2])
-
-
-# Backward compatibility aliases
-RateLimiter = NetworkRateLimiter

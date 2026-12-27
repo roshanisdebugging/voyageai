@@ -47,7 +47,3 @@ def detect_lang(text: Optional[str], fallback: Optional[str] = None) -> str:
     if strong:
         return "hi"
     return "en"
-
-
-def sarvam_code(text: Optional[str], fallback: Optional[str] = None) -> str:
-    return "hi-IN" if detect_lang(text, fallback) == "hi" else "en-IN"

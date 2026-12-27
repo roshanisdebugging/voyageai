@@ -1,4 +1,3 @@
-import json
 from sqlalchemy import Column, String, Integer, Float, Boolean, Text, ForeignKey
 from database import Base
 

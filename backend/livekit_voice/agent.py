@@ -1793,10 +1793,6 @@ def speech_dbfs(pcm: bytes, rate: int, seconds: float, skip_end_s: float = 0.0) 
     return 20 * np.log10(rms / 32768) if rms > 0 else -120.0
 
 
-def count_words(text: str) -> int:
-    return sum(1 for w in (text or "").split() if any(c.isalpha() for c in w))
-
-
 def word_tokens(text: str) -> List[str]:
     """Lower-case words (letters / digits of any script; punctuation dropped), only those with a letter."""
     import unicodedata

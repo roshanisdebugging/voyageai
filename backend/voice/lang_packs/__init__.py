@@ -52,10 +52,6 @@ def pack_module(code: Optional[str]):
         return _MODULES[code]
 
 
-def has_pack(code: Optional[str]) -> bool:
-    return pack_module(code) is not None
-
-
 def install(code: Optional[str]) -> bool:
     """Add a pack's tables and word lists to the voice modules. Idempotent; True when the pack is installed."""
     global HAS_PACKS

@@ -452,29 +452,13 @@ def trip_dates(start_date: str, total_days: int) -> List[str]:
     return [(start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(max(1, int(total_days or 1)))]
 
 
-# ---------------------------------------------------------------- the prompt block
+# ---------------------------------------------------------------- the hours text over the trip days
 
 def _week_on_dates(p: OpenPlace, dates: List[str]) -> str:
     texts = [hours_text(p, d) for d in dates]
     if len(set(texts)) == 1:
         return f"every trip day {texts[0]}"
     return " · ".join(f"D{i + 1} {DAY_NAMES[weekday_of(d)]} {t}" for i, (d, t) in enumerate(zip(dates, texts)))
-
-
-def prompt_places(pool: List[OpenPlace], dates: List[str], limit: int = MAX_PROMPT_PLACES) -> List[OpenPlace]:
-    """At most `limit` places, best rated, sights and food mixed (about two sights per food place); places closed
-    on every trip day are left out."""
-    usable = [p for p in pool if any(pairs_on(p, d) for d in dates)]
-    sights = [p for p in usable if p.kind == "sight"]
-    food = [p for p in usable if p.kind == "food"]
-    n_food = min(len(food), max(limit // 3, limit - len(sights)))
-    return (sights[:limit - n_food] + food[:n_food])[:limit]
-
-
-def pool_prompt_block(pool: List[OpenPlace], dates: List[str]) -> str:
-    lines = [f"{p.ref} | {p.name} | {p.kind} | {p.rating if p.rating is not None else '-'} | {_week_on_dates(p, dates)}"
-             for p in prompt_places(pool, dates)]
-    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- swaps

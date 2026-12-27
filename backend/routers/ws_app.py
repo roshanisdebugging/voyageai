@@ -159,7 +159,7 @@ WS_TRIP_ACTIONS = {
     "trips:budget_rebalance_propose", "trips:budget_rebalance_apply", "trips:budget_rebalance_undo", "trips:budget_rebalance_status",
     "trips:refine", "trips:regenerate_itinerary", "trips:swap_activity",
     "trips:set_activity_done", "trips:set_budget",
-    # Booking stage 2 (questions only, nothing saved or sent): booking_flow.SCREEN_ACTIONS
+    # Booking stage 2 (questions only, nothing saved or sent): booking_flow.screen_action
     "booking:get", "booking:start", "booking:answer", "booking:back", "booking:cancel", "booking:request",
 }
 

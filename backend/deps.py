@@ -31,7 +31,6 @@ def raise_if_trip_failed(trip_id: Optional[str], user_id: str) -> None:
 
 TRIPS_CREATED_TOTAL = _PromCounter("trips_created_total", "Total trips created")
 ONBOARDING_COMPLETED_TOTAL = _PromCounter("onboarding_completed_total", "Onboarding flows completed")
-AI_CALLS_TOTAL = _PromCounter("ai_calls_total", "AI/LLM calls made", ["provider"])
 DB_POOL_SIZE = _PromGauge("db_pool_size", "SQLAlchemy pool size")
 DB_POOL_CHECKED_OUT = _PromGauge("db_pool_checked_out", "SQLAlchemy checked-out connections")
 DB_POOL_OVERFLOW = _PromGauge("db_pool_overflow", "SQLAlchemy pool overflow")
@@ -156,19 +155,6 @@ def get_current_user(
         raise HTTPException(status_code=401, detail="Invalid or expired session")
 
 
-def get_current_user_profile(
-    request: Request,
-    authorization: Optional[str] = Header(None),
-    db: Session = Depends(get_db)
-):
-    token = extract_token(request, authorization)
-    try:
-        return auth.get_session_user(db, token)
-    except Exception as err:
-        log_event(f"❌ Session user lookup failed: {str(err)}")
-        raise HTTPException(status_code=401, detail="Invalid or expired session")
-
-
 def get_current_user_or_guest(
     request: Request,
     response: Response,
@@ -233,16 +219,6 @@ def get_user_or_guest(
     """Dependency returning authenticated AuthUser if session token valid, or guest AuthUser without throwing 401."""
     auth_user, _, _, _ = get_current_user_or_guest(request, response, authorization, db)
     return auth_user
-
-
-def get_current_user_optional(
-    request: Request,
-    response: Response,
-    authorization: Optional[str] = Header(None),
-    db: Session = Depends(get_db)
-):
-    auth_user, user_profile, user_prefs, _ = get_current_user_or_guest(request, response, authorization, db)
-    return auth_user, user_profile, user_prefs
 
 
 def verify_trip_ownership(trip_id: str, user_id: str, db: Session) -> TripModel:

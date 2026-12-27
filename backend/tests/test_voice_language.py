@@ -8,7 +8,7 @@ Checks:
   4. "hi": Hindi templates even for an English utterance, the model told "Always reply in Hindi ...".
   5. "en": English templates even for a Hindi utterance (also the lines that were Hinglish-only), "Always reply in
      English ...".
-  6. the pipeline: STT pinned to the chosen code (auto: transcribe(pcm) exactly as before), the TTS code follows the
+  6. the pipeline: the agent's language argument, the TTS code follows the
      choice (auto: the reply's own words), an empty transcript and a crash reply in the chosen language.
   7. booking by voice with "en" (Hindi words said) and with "hi" (English words said): questions in the chosen language,
      yes / no understood either way, the booking saved.
@@ -50,7 +50,9 @@ import database  # noqa: E402
 database.engine = create_engine(f"sqlite:///{os.path.join(SCRATCH, 'lang.db')}", connect_args={"check_same_thread": False})
 database.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=database.engine)
 
+from tests import voice_http_helper as H  # noqa: E402  (before main: sets the agent secret)
 import main  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 from routers import ws_app  # noqa: E402
 import openai_client  # noqa: E402
 import booking_flow as BF  # noqa: E402
@@ -58,7 +60,6 @@ from models_trip import TripModel  # noqa: E402
 from redis_client import redis_conn  # noqa: E402
 from trip_lifecycle import today_ist  # noqa: E402
 from voice import agent, languages as L, pipeline, tts  # noqa: E402
-from voice.stt import STTResult  # noqa: E402
 
 ws_app.SessionLocal = database.SessionLocal
 database.Base.metadata.create_all(bind=database.engine)
@@ -119,12 +120,18 @@ check("hi, en and bn (feat/bengali), all with templates", sorted(L.LANGUAGES) ==
 for raw, want in (("hi", "hi"), ("en", "en"), (" EN ", "en"), ("auto", "auto"), ("", "auto"), (None, "auto"),
                   ("fr", "auto"), ("ta", "auto"), ("bn", "bn"), (5, "auto"), (["hi"], "auto"), ("hindi", "auto"), ("h" * 500, "auto")):
     check(f"normalize_choice({raw!r:.20}) -> {want}", L.normalize_choice(raw) == want, L.normalize_choice(raw))
+def stt_pin(choice):
+    """The STT code of a chosen language as a list, or None for auto."""
+    lang = L.chosen(choice)
+    return [lang.stt_code] if lang is not None else None
+
+
 check("auto: no template language, no STT pin, no TTS code, no prompt rule",
-      L.template_lang("auto") is None and L.stt_languages("auto") is None and L.tts_code("xx") is None
+      L.template_lang("auto") is None and stt_pin("auto") is None and L.tts_code("xx") is None
       and L.reply_rule(None) is None)
-check("hi: STT ['hi'], TTS hi-IN, template hi", L.stt_languages("hi") == ["hi"] and L.tts_code("hi") == "hi-IN"
+check("hi: STT ['hi'], TTS hi-IN, template hi", stt_pin("hi") == ["hi"] and L.tts_code("hi") == "hi-IN"
       and L.template_lang("hi") == "hi")
-check("en: STT ['en'], TTS en-IN, template en", L.stt_languages("en") == ["en"] and L.tts_code("en") == "en-IN"
+check("en: STT ['en'], TTS en-IN, template en", stt_pin("en") == ["en"] and L.tts_code("en") == "en-IN"
       and L.template_lang("en") == "en")
 check("tts.sarvam_language unchanged for hi / ur / en / unknown", tts.sarvam_language("hi") == "hi-IN"
       and tts.sarvam_language("ur") == "hi-IN" and tts.sarvam_language("en") == "en-IN"
@@ -140,7 +147,7 @@ with mock.patch.dict(L.LANGUAGES, {"ta": TA}):
     check("ta (no templates) -> English templates", (a1, a2, a3) == ("en", "en", "en"), (a1, a2, a3))
     check("'[LANG] templates=fallback_en lang=ta' once per conversation (c1 once, c2 once)",
           lines == ["[LANG] templates=fallback_en lang=ta"] * 2, lines)
-    check("ta: its own STT, TTS and prompt line", L.stt_languages("ta") == ["ta"] and tts.sarvam_language("ta") == "ta-IN"
+    check("ta: its own STT, TTS and prompt line", stt_pin("ta") == ["ta"] and tts.sarvam_language("ta") == "ta-IN"
           and L.reply_rule("ta") == "- Always reply in Tamil, whatever language the user speaks.")
     FakeLLM.calls.clear()
     with mock.patch.object(openai_client, "chat_tools", fake), redirect_stdout(io.StringIO()):
@@ -212,27 +219,7 @@ with mock.patch.object(openai_client, "chat_tools", fake):
           r_en.reply_text == agent.FALLBACK_REPLY_EN and r_auto.reply_text == agent.FALLBACK_REPLY,
           (r_en.reply_text, r_auto.reply_text))
 
-print("\n== 6. the pipeline: STT pin, TTS code")
-
-
-class FakeSTT:
-    provider, model = "fake", "fake"
-    calls = []
-
-    def __init__(self, text="Goa mein kya dekhein?", language="hi"):
-        self.text, self.language = text, language
-
-    def transcribe(self, pcm, **kw):
-        FakeSTT.calls.append(kw)
-        return STTResult(text=self.text, language=self.language, duration_ms=100, latency_ms=5, provider="fake", model="fake")
-
-
-class OldSTT:
-    """A transcriber with the old signature: auto must call it exactly as before (no keyword)."""
-    provider, model = "old", "old"
-
-    def transcribe(self, pcm):
-        return STTResult(text="hello", language="en", duration_ms=100, latency_ms=5, provider="old", model="old")
+print("\n== 6. the pipeline: the agent's arguments, TTS code")
 
 
 def ctx(language=L.AUTO):
@@ -240,24 +227,7 @@ def ctx(language=L.AUTO):
                                 language=language)
 
 
-PCM = b"\x00\x00" * 1600
-for choice, want in (("hi", {"languages": ["hi"]}), ("en", {"languages": ["en"]})):
-    FakeSTT.calls.clear()
-    with mock.patch.object(pipeline, "get_stt", lambda: FakeSTT()):
-        pipeline.run_turn(PCM, ctx(choice))
-    check(f"{choice}: STT pinned {want['languages']}", FakeSTT.calls == [want], FakeSTT.calls)
-with mock.patch.object(pipeline, "get_stt", lambda: OldSTT()):
-    res = pipeline.run_turn(PCM, ctx())
-check("auto: transcribe(pcm) called exactly as before (an old-signature transcriber works)", res.ok and res.text == "hello")
 check("TurnContext: the default language is auto", pipeline.TurnContext("t", "u", "s").language == "auto")
-
-TTS_CALLS = []
-
-
-def fake_tts(text, code):
-    TTS_CALLS.append((text, code, tts.sarvam_language(code)))
-    return None, tts.REPLY_MIME, 0, "tts_disabled"
-
 
 AGENT_KW = []
 
@@ -271,17 +241,21 @@ def fake_agent(reply):
     return run
 
 
+client = TestClient(main.app)      # one server for the cases: its async Redis client belongs to one event loop
+client.__enter__()
 for choice, reply, want in (("auto", "Calangute Beach dekhiye, bahut accha hai.", "hi-IN"), ("auto", "Visit Calangute Beach.", "en-IN"),
                             ("en", "Calangute Beach dekhiye.", "en-IN"), ("hi", "Visit Calangute Beach.", "hi-IN")):
-    TTS_CALLS.clear()
     AGENT_KW.clear()
     res = pipeline.TurnResult(turn_id="t", ok=True, text="Goa mein kya dekhein?", language="hi")
-    with mock.patch.object(pipeline, "run_agent", fake_agent(reply)), mock.patch.object(pipeline, "synthesize_reply", fake_tts):
-        pipeline.make_reply(ctx(choice), res)
-    check(f"{choice}, reply {reply!r}: TTS {want}", TTS_CALLS and TTS_CALLS[0][2] == want, TTS_CALLS)
+    with mock.patch.object(pipeline, "run_agent", fake_agent(reply)):
+        pipeline.decide_reply(ctx(choice), res)
     check(f"{choice}: run_agent gets " + ("no language argument (as before)" if choice == "auto" else f"language={choice}"),
           AGENT_KW == [{**AGENT_KW[0], **({} if choice == "auto" else {"language": choice})}]
           and ("language" in AGENT_KW[0]) == (choice != "auto"), AGENT_KW)
+    with mock.patch.object(pipeline, "run_agent", fake_agent(reply)):
+        out = H.turn(client, USER, conv(), "Goa mein kya dekhein?", voice_language=choice)
+    check(f"{choice}, reply {reply!r}: TTS {want}", out.get("tts_language") == want, out)
+client.__exit__(None, None, None)
 
 for choice, want in (("auto", pipeline.EMPTY_TRANSCRIPT_REPLY), ("hi", pipeline.EMPTY_TRANSCRIPT_REPLY),
                      ("en", pipeline.EMPTY_TRANSCRIPT_REPLY_EN)):

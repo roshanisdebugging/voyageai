@@ -223,12 +223,6 @@ def entry(choice: Optional[str]) -> Optional[Language]:
     return LANGUAGES.get(normalize_choice(choice))
 
 
-def stt_languages(choice: Optional[str]) -> Optional[list]:
-    """The STT pin for a chosen language ([stt_code]), or None for auto (VOICE_STT_LANGUAGES / auto-detect)."""
-    lang = chosen(choice)
-    return [lang.stt_code] if lang is not None else None
-
-
 def tts_code(choice: Optional[str]) -> Optional[str]:
     """Sarvam's language code for a chosen language, or None for auto (the reply's own words decide)."""
     lang = chosen(choice)

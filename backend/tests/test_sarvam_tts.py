@@ -63,6 +63,15 @@ def run(text="Namaste! Map khol diya.", lang="hi-IN", speaker="ritu", **kw):
                                       raise_errors=True, **kw)
 
 
+def say(text, lang):
+    """One spoken reply with the voice settings, as livekit_voice/tts_live.py asks for it -> (audio, error)."""
+    try:
+        return T.synthesize_speech_sarvam(text=text, target_language_code=VT.sarvam_language(lang), speaker=VT.tts_speaker(),
+                                          use_cache=False, raise_errors=True), None
+    except T.SarvamTTSError as err:
+        return None, f"sarvam: {err}"
+
+
 fake = mock.patch.object(T.requests, "post", FakeSarvam())
 fake.start()
 
@@ -83,11 +92,11 @@ check("endpoint + auth header unchanged", FakeSarvam.calls[0]["url"] == "https:/
 # ---------------- the settings I will use
 env(SARVAM_TTS_MODEL="bulbul:v4-flash", VOICE_TTS_SPEAKER="aayan_hi_conversational", SARVAM_TTS_PACE="1.05",
     SARVAM_TTS_SAMPLE_RATE="24000")
-audio, mime, ms, err = VT.synthesize_reply("Hawa Mahal yahan se 6.8 km hai.", "hi")
+audio, err = say("Hawa Mahal yahan se 6.8 km hai.", "hi")
 body = FakeSarvam.calls[-1]["json"]
 check("v4-flash from env: model, speaker passed through, pace 1.05, 24000 Hz",
       body["model"] == "bulbul:v4-flash" and body["speaker"] == "aayan_hi_conversational" and body["pace"] == 1.05
-      and body["speech_sample_rate"] == 24000 and err is None and mime == "audio/wav", body)
+      and body["speech_sample_rate"] == 24000 and err is None, body)
 run(speaker="meera")
 check("v4: a caller's v3 name ('meera') is never mapped to ritu: VOICE_TTS_SPEAKER is used",
       FakeSarvam.calls[0]["json"]["speaker"] == "aayan_hi_conversational")
@@ -164,38 +173,38 @@ check("narration callers get up to 2000", 480 < len(FakeSarvam.calls[0]["json"][
 env(SARVAM_TTS_MODEL="bulbul:v4-flash", VOICE_TTS_SPEAKER="aayan_hi_conversational")
 FakeSarvam.queue = []
 FakeSarvam.calls = []
-audio, mime, ms, err = VT.synthesize_reply("Your trip is ready.", "en")
+audio, err = say("Your trip is ready.", "en")
 check("English reply: en-IN sent as is (Sarvam accepts it)", len(FakeSarvam.calls) == 1
       and FakeSarvam.calls[0]["json"]["language_code"] == "en-IN" and err is None)
 FakeSarvam.calls = []
 FakeSarvam.queue = [(400, {"error": {"code": "invalid_request_error", "message": "x"}}), "ok"]
-audio, mime, ms, err = VT.synthesize_reply("Your trip is ready.", "en")
+audio, err = say("Your trip is ready.", "en")
 check("if Sarvam refuses en-IN for a _hi_ voice: one retry with hi-IN", [c["json"]["language_code"] for c in FakeSarvam.calls]
       == ["en-IN", "hi-IN"] and err is None and audio)
 env()
 FakeSarvam.calls = []
 FakeSarvam.queue = [(400, {"error": {"code": "invalid_request_error", "message": "x"}})]
-audio, mime, ms, err = VT.synthesize_reply("Your trip is ready.", "en")
+audio, err = say("Your trip is ready.", "en")
 check("no retry on v3 (a 400 is just a failure)", len(FakeSarvam.calls) == 1 and err == "sarvam: http_400 invalid_request_error", err)
 
 # ---------------- failure reasons
 FakeSarvam.queue = [(429, {"error": {"code": "insufficient_quota_error", "message": "echo of the user's words"}})]
-audio, mime, ms, err = VT.synthesize_reply("Map khol diya.", "hi")
+audio, err = say("Map khol diya.", "hi")
 check("quota -> 'sarvam: http_429 insufficient_quota_error' (no message text)",
       err == "sarvam: http_429 insufficient_quota_error" and audio is None, err)
 FakeSarvam.queue = [(500, {})]
-audio, mime, ms, err = VT.synthesize_reply("Map khol diya.", "hi")
+audio, err = say("Map khol diya.", "hi")
 check("500 without a code -> 'sarvam: http_500'", err == "sarvam: http_500", err)
 FakeSarvam.queue = [(200, {"audios": []})]
-audio, mime, ms, err = VT.synthesize_reply("Map khol diya.", "hi")
+audio, err = say("Map khol diya.", "hi")
 check("200 without audio -> no_audio_in_response", err == "sarvam: no_audio_in_response", err)
 os.environ.pop("SARVAM_API_KEY")
 with mock.patch.object(T, "SARVAM_API_KEY", ""):
-    audio, mime, ms, err = VT.synthesize_reply("Map khol diya.", "hi")
+    audio, err = say("Map khol diya.", "hi")
 check("no key -> 'sarvam: no_api_key'", err == "sarvam: no_api_key", err)
 os.environ["SARVAM_API_KEY"] = "test-key-not-real"
 FakeSarvam.queue = []
-check("an unbroken over-long word -> text_not_speakable, no call", (lambda: (FakeSarvam.calls.clear(), VT.synthesize_reply("x" * 900, "hi"))[1])()[3]
+check("an unbroken over-long word -> text_not_speakable, no call", (lambda: (FakeSarvam.calls.clear(), say("x" * 900, "hi"))[1])()[1]
       == "sarvam: text_not_speakable" and FakeSarvam.calls == [])
 
 fake.stop()

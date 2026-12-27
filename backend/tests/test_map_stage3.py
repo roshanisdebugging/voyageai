@@ -306,7 +306,7 @@ with mock.patch.object(rs.httpx, "AsyncClient", FakeRoutes):
         say("Hawa Mahal kitni door hai", HAWA_HIT, {"place": "Hawa Mahal"})
     check("voice logs: no words, no coordinates", not any(x in buf.getvalue() for x in ("Hawa", "kitni", "26.91", "75.78")),
           buf.getvalue().strip()[:200])
-    check("tool list has get_travel_time", "get_travel_time" in agent.TOOL_NAMES)
+    check("tool list has get_travel_time", "get_travel_time" in {t["function"]["name"] for t in agent.TOOLS})
 
 for k in list(redis_conn.scan_iter(f"routes:calls:{user_id}:*")) + list(redis_conn.scan_iter(f"voice:*{user_id}*")):
     redis_conn.delete(k)

@@ -3,7 +3,7 @@ import json
 import hashlib
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Tuple, Optional
+from typing import Tuple
 from sqlalchemy.orm import Session
 
 from models import AuthUser, UserProfile, UserPreferences, LoginRequest, RegisterRequest, OnboardingRequest

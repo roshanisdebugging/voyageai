@@ -233,19 +233,16 @@ check("... and asked again after the hour", len(g7.calls) == 4, len(g7.calls))
 check("style query cap: at most 3 style queries",
       len(OP.queries_for(AGRA, ["CULTURE", "NATURE", "FOODIE", "NIGHTLIFE", "LUXURY"])) == 5)
 
-# ---------------------------------------------------------------- open_at / prompt block
+# ---------------------------------------------------------------- open_at / hours over the trip days
 fort = place(OP.week_from_periods(daily), "Agra Fort", "pid_fort_0000", rating=4.6)
 pinch = place(OP.week_from_periods(daily), "Pinch", "pid_pinch_000", ("restaurant",), rating=4.3)
 pl = [tajp, fort, pinch]
 check("open_at Friday 9 AM: not the Taj", [p.name for p in OP.open_at(pl, FRI, "09:00 AM", "SIGHTSEEING")] == ["Agra Fort", "Pinch"])
 check("open_at with exclude and kind", [p.name for p in OP.open_at(pl, SAT, "10:00 AM", "SIGHTSEEING",
                                                                    exclude_place_ids=["pid_fort_0000"], kind="sight")] == ["Taj Mahal"])
-block = OP.pool_prompt_block(pl, [FRI, SAT])
-check("prompt block: ref, name, weekday hours; same-every-day collapsed",
-      f"{tajp.ref} | Taj Mahal | sight | 4.0 | D1 Fri closed · D2 Sat 06:00-18:30" in block
-      and "Agra Fort | sight | 4.6 | every trip day 09:00-17:00" in block, block)
-check("prompt block drops places closed on every trip day",
-      "Taj Mahal" not in OP.pool_prompt_block([tajp], [FRI]))
+check("hours over the trip days: weekday hours; same-every-day collapsed",
+      OP._week_on_dates(tajp, [FRI, SAT]) == "D1 Fri closed · D2 Sat 06:00-18:30"
+      and OP._week_on_dates(fort, [FRI, SAT]) == "every trip day 09:00-17:00", OP._week_on_dates(tajp, [FRI, SAT]))
 
 # ---------------------------------------------------------------- swap guard
 TRIP = type("T", (), {"destination": AGRA, "preferences_snapshot": {}})()

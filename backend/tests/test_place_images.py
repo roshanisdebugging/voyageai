@@ -57,6 +57,11 @@ for key in redis_conn.scan_iter("rl:*"):
 results = []
 
 
+def wait_background():
+    """Lookups that image_service still finishes in the background."""
+    IS.wait(list(IS._background), timeout=15.0)
+
+
 def check(name, cond, detail=""):
     results.append(bool(cond))
     print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if (detail != "" and not cond) else ""), flush=True)
@@ -395,7 +400,7 @@ took = time.monotonic() - t0
 check("slow providers -> highlights still returned within ~2.5 s", len(out["activities"]) == 8 and took < 2.8, f"{took:.2f}s")
 check("not ready in time -> placeholders (photos [], image null)", all(a["photos"] == [] for a in out["activities"])
       and out["events"][0]["image"] is None)
-IS.wait_background()
+wait_background()
 cached = [json.loads(v) for k, v in FAKE_REDIS.d.items() if k.startswith("img:v2:")]
 check("the slow lookup finished in the background and its link is cached",
       any(isinstance(c, dict) and c.get("source") == "wikipedia" for c in cached), cached)
@@ -409,13 +414,13 @@ fresh()
 NET.delay = 1.5
 with mock.patch.object(IS, "BACKGROUND_TIMEOUT_S", 1.0):
     IS.resolve_place_image("Hawa Mahal", "Jaipur", 26.92, 75.82, "Sights")
-    IS.wait_background()
+    wait_background()
 check("a lookup past the background limit caches nothing", not FAKE_REDIS.keys_like("img:v2:"), FAKE_REDIS.keys_like("img:v2:"))
 NET.delay = 0.0
 
 fresh()
 IS.resolve_many([{"title": f"P{i}", "destination": "X"} for i in range(12)])
-IS.wait_background()
+wait_background()
 check("at most 7 lookups per highlights response", sum(1 for c in NET.calls if c[0] == "POST") == 7, len(NET.calls))
 
 fresh()
@@ -491,7 +496,7 @@ def slow_wiki(url, **k):
 
 NET.get = slow_wiki
 IS.resolve_many([{"title": f"Fort {i}", "destination": "Jaipur", "lat": 26.9, "lng": 75.8, "category": "Sights"} for i in range(7)])
-IS.wait_background()
+wait_background()
 check("Wikipedia: at most 2 requests at a time", 1 <= live["max"] <= 2, live)
 
 # ======================================================================= 5. covers
@@ -575,7 +580,7 @@ def logged(fn):
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         out_ = fn()
-        IS.wait_background()
+        wait_background()
     return out_, [ln for ln in buf.getvalue().splitlines() if ln.startswith(("[IMAGES]", "[GOOGLE", "[PLACE PHOTO]"))]
 
 

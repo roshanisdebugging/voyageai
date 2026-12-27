@@ -83,7 +83,6 @@ check("rooms = ceil(adults / 2), children share", g.stay_meal_parts(30000, 2, 3,
 check("a 1-day trip has no stay", g.stay_meal_parts(30000, 1, 2, 0)[0] == 0)
 check("DINING already in the plan lowers the meals part (never below 0)",
       g.stay_meal_reserve(30000, 3, 2, 0, 2000) == 7000 + 3400 and g.stay_meal_reserve(30000, 3, 2, 0, 99999) == 7000)
-check("spend target never goes negative", g.spend_target(10000, 2000, 3000) == 5000 and g.spend_target(5000, 2000, 9000) == 0)
 check("no budget -> no reserve", g.stay_meal_parts(0, 3, 2) == (0, 0))
 
 print(f"\n{sum(results)}/{len(results)} passed", flush=True)

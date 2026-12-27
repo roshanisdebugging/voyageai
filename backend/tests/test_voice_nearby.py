@@ -146,7 +146,7 @@ for p in patches:
     p.start()
 
 # ---------------- the tool and the prompt
-check("search_nearby is offered next to search_places", {"search_nearby", "search_places"} <= agent.TOOL_NAMES)
+check("search_nearby is offered next to search_places", {"search_nearby", "search_places"} <= {t["function"]["name"] for t in agent.TOOLS})
 nearby_schema = next(t for t in agent.TOOLS if t["function"]["name"] == "search_nearby")["function"]["parameters"]
 check("search_nearby: category required; near and near_me optional", nearby_schema["required"] == ["category"]
       and {"near", "near_me"} <= set(nearby_schema["properties"]))

@@ -1,11 +1,8 @@
-import os
 import re
 import json
-import requests
 from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 from dotenv import load_dotenv
-from fastapi import HTTPException
 from redis_client import redis_conn
 
 # Load environment variables

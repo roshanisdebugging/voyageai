@@ -197,7 +197,7 @@ def stt_post(resp):
 
 
 with mock.patch.object(stt.requests, "post", stt_post(Resp(200, {"text": " namaste ", "languages": [{"code": "hi"}]}))):
-    res = stt.get_stt().transcribe(PCM)
+    res = stt.OpenAITranscribeSTT().transcribe(PCM)
 call = stt_calls[-1]
 fields = dict(call["data"])
 check("STT posts to the OpenAI transcriptions endpoint", call["url"] == "https://api.openai.com/v1/audio/transcriptions", call["url"])
@@ -211,34 +211,34 @@ check("STT result: text stripped, language from languages[0].code, provider/mode
       res.text == "namaste" and res.language == "hi" and res.provider == "openai" and res.model == "gpt-transcribe", res)
 
 with mock.patch.object(stt.requests, "post", stt_post(Resp(200, {"text": "ok", "languages": []}))):
-    res = stt.get_stt().transcribe(PCM)
+    res = stt.OpenAITranscribeSTT().transcribe(PCM)
 check("empty languages -> language None", res.language is None and res.text == "ok")
 with mock.patch.object(stt.requests, "post", stt_post(Resp(200, {"text": "ok"}))):
-    res = stt.get_stt().transcribe(PCM)
+    res = stt.OpenAITranscribeSTT().transcribe(PCM)
 check("no languages key -> language None", res.language is None)
 
 os.environ["VOICE_STT_LANGUAGES"] = "hi, en"
 with mock.patch.object(stt.requests, "post", stt_post(Resp(200, {"text": "ok", "languages": []}))):
-    stt.get_stt().transcribe(PCM)
+    stt.OpenAITranscribeSTT().transcribe(PCM)
 langs = [v for k, v in stt_calls[-1]["data"] if k == "languages[]"]
 check("VOICE_STT_LANGUAGES=hi,en sends languages[] twice", langs == ["hi", "en"], stt_calls[-1]["data"])
 os.environ.pop("VOICE_STT_LANGUAGES")
 
 os.environ["VOICE_STT_PROMPT"] = ""
 with mock.patch.object(stt.requests, "post", stt_post(Resp(200, {"text": "ok"}))):
-    stt.get_stt().transcribe(PCM)
+    stt.OpenAITranscribeSTT().transcribe(PCM)
 check("empty VOICE_STT_PROMPT sends no prompt", "prompt" not in dict(stt_calls[-1]["data"]))
 os.environ.pop("VOICE_STT_PROMPT")
 
 with mock.patch.object(stt.requests, "post", stt_post(Resp(429, {"error": {"code": "rate_limit_exceeded"}}))):
     try:
-        stt.get_stt().transcribe(PCM)
+        stt.OpenAITranscribeSTT().transcribe(PCM)
         check("STT 429 -> STTRateLimited", False)
     except stt.STTRateLimited:
         check("STT 429 -> STTRateLimited", True)
 with mock.patch.object(stt.requests, "post", stt_post(Resp(401, {"error": {"code": "invalid_api_key", "message": "Incorrect API key sk-xxx"}}))):
     try:
-        stt.get_stt().transcribe(PCM)
+        stt.OpenAITranscribeSTT().transcribe(PCM)
         check("STT 401 -> STTError", False)
     except stt.STTRateLimited:
         check("STT 401 -> STTError", False, "was rate limited")
@@ -248,19 +248,11 @@ with mock.patch.object(stt.requests, "post", stt_post(Resp(401, {"error": {"code
 
 os.environ.pop("OPENAI_API_KEY")
 try:
-    stt.get_stt().transcribe(PCM)
+    stt.OpenAITranscribeSTT().transcribe(PCM)
     check("STT missing key -> STTError", False)
 except stt.STTError as e:
     check("STT missing key -> STTError", "OPENAI_API_KEY" in str(e), str(e))
 os.environ["OPENAI_API_KEY"] = "test-key-not-real"
-
-os.environ["VOICE_STT_PROVIDER"] = "groq"
-try:
-    stt.get_stt()
-    check("unknown VOICE_STT_PROVIDER -> STTError", False)
-except stt.STTError as e:
-    check("unknown VOICE_STT_PROVIDER -> STTError", "Unknown VOICE_STT_PROVIDER" in str(e), str(e))
-os.environ.pop("VOICE_STT_PROVIDER")
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

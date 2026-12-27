@@ -476,9 +476,6 @@ SMART_TOOLS = [WEATHER_REPLAN_TOOL, OPTIMIZE_DAY_TOOL, OPTIMIZE_BUDGET_TOOL, SET
 TOOLS = [NAVIGATE_TOOL, ANSWER_TOOL, SEARCH_TOOL, NEARBY_TOOL, WEATHER_TOOL, TRAVEL_TIME_TOOL, LIST_TRIPS_TOOL, OPEN_TRIP_TOOL,
          CANT_HELP_TOOL,
          UPDATE_DRAFT_TOOL, CANCEL_DRAFT_TOOL] + ACTION_TOOLS + SMART_TOOLS
-TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
-
-
 def offered_tools() -> List[Dict[str, Any]]:
     """TOOLS, plus replan_today when VOICE_SAVE_MY_DAY is on."""
     from voice.tools import save_day

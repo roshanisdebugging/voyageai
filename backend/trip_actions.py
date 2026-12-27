@@ -20,10 +20,6 @@ from models_itinerary import ItineraryActivityModel, ItineraryDayModel, Itinerar
 from models_package import TripExpenseModel
 from ownership import find_owned_activity, find_owned_trip
 
-# The categories the app shows (frontend TripExpense.category).
-EXPENSE_CATEGORIES = ("Transport", "Hotel", "Food", "Activities", "Shopping", "Other")
-
-
 def _owned_trip(db: Session, user_id: str, trip_id: Optional[str]):
     trip = find_owned_trip(db, trip_id, user_id)
     if not trip:

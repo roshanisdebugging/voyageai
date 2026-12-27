@@ -15,8 +15,6 @@ from sqlalchemy.types import JSON
 from database import Base
 
 TABLE = "booking_requests"
-STATUSES = ("new", "contacted", "booked", "cancelled")
-NOTIFY_STATUSES = ("off", "pending", "sending", "sent", "failed")
 # Columns added after the table first shipped: database.init_db adds them to an existing table (Postgres).
 ADDED_COLUMNS = (("notified_at", "TIMESTAMPTZ"), ("notify_error", "VARCHAR(20)"))
 OPEN_STATUSES = ("new", "contacted")

@@ -174,10 +174,6 @@ def resolve_in_days(days: List[DayRef], day: Any, today: date) -> Union[DayRef, 
     return next((d for d in days if d.date == the_date.isoformat()), "outside_trip")
 
 
-def resolve_trip_day(db, trip_id: str, day: Any, today: date) -> Union[DayRef, str]:
-    return resolve_in_days(load_days(db, trip_id), day, today)
-
-
 def _day_error(code: str, days: List[DayRef], lang: str) -> str:
     if code == "outside_trip" and days:
         return _t("outside_trip", lang, start=_fmt_date(days[0].date), end=_fmt_date(days[-1].date))

@@ -186,9 +186,6 @@ def persist_message(
         log.error("DB log error: %s", e)
 
 
-save_chat_message = persist_message  # backward-compat alias
-
-
 _INSERT_MESSAGE = text(
     """
     INSERT INTO chat_messages (id, user_id, trip_id, role, content, mode, metadata)
@@ -1232,31 +1229,6 @@ async def stream_concierge_events(
 # --------------------------------------------------------------------------
 # Legacy & auxiliary endpoints support
 # --------------------------------------------------------------------------
-def generate_tour_guide_response(
-    messages: List[Dict[str, str]],
-    place_context: Optional[Dict[str, Any]],
-    nearby_places: List[Dict[str, Any]],
-    user_location: Optional[Dict[str, float]],
-    trip_context: Optional[Dict[str, Any]] = None,
-    user_prefs: Optional[Dict[str, Any]] = None,
-    mode: str = "local",
-    user_id: str = "",
-) -> Dict[str, Any]:
-    if _is_guest(user_id):
-        raise ValueError("Unauthorized: Cannot generate tour guide response without authenticated user_id")
-    last_msg = messages[-1].get("text", "") if messages else ""
-    dest_name = ((trip_context or {}).get("destination") or {}).get("name")
-    return process_concierge_message(
-        user_id,
-        last_msg,
-        mode,
-        (trip_context or {}).get("id"),
-        dest_name,
-        lat=(user_location or {}).get("latitude"),
-        lng=(user_location or {}).get("longitude"),
-    )
-
-
 def search_nearby_pois(lat: float, lng: float, radius_m: int = 5000, category: str = "all") -> List[Dict[str, Any]]:
     try:
         from places import get_progressive_nearby_places
@@ -1295,18 +1267,6 @@ def rank_places(places, user_prefs=None, limit=10):
 
 def get_or_create_session(user_id):
     return {"user_id": user_id, "messages": []}
-
-
-def should_refresh_nearby(session, lat, lng):
-    return False
-
-
-def resolve_active_place(req_place_id, message_text, session, nearby_places):
-    return None
-
-
-def add_message_to_session(session, role, text, place_id=None):
-    pass
 
 
 def check_proactive_alert(session, lat, lng, places):

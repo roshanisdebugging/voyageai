@@ -55,6 +55,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dev_token  # noqa: E402
 import rtc_stats  # noqa: E402
 
+INBOUND_COUNTERS = ("packets_received", "packets_lost", "concealed_samples", "silent_concealed_samples",
+                    "concealment_events", "inserted_for_deceleration", "removed_for_acceleration",
+                    "jitter_buffer_delay_s", "jitter_buffer_emitted", "total_samples_received")
+
+
+def inbound_delta(before: Optional[Dict], after: Optional[Dict]) -> Optional[Dict]:
+    """after - before for rtc_stats.inbound_audio's counters, plus the average jitter-buffer delay over the interval (ms)."""
+    if not after:
+        return None
+    b = before or {k: 0 for k in INBOUND_COUNTERS}
+    d = {k: after[k] - b.get(k, 0) for k in INBOUND_COUNTERS}
+    d["jitter_buffer_ms"] = (1000 * d["jitter_buffer_delay_s"] / d["jitter_buffer_emitted"]
+                             if d["jitter_buffer_emitted"] else None)
+    d["jitter_ms"] = after["jitter_ms"]
+    return d
+
+
 RATE = 48000                 # we publish and record at Opus's own rate
 SEND_LEAD_S = 0.04           # audio kept queued on our source ahead of playout (counted in every "sent at" time)
 FRAME = RATE // 100          # 10 ms frames
@@ -253,7 +270,7 @@ def failure_cause(sweep_frames: int, agent: List[Dict], loud_back: int, ours: Op
     if len(agent) >= 2:
         a0, a1 = agent[0], agent[-1]
         loud_in = a1["loud_in"] - a0["loud_in"]
-        ad = rtc_stats.inbound_delta(a0.get("inbound"), a1.get("inbound")) or {}
+        ad = inbound_delta(a0.get("inbound"), a1.get("inbound")) or {}
         if loud_in < sweep_frames // 2:
             return (f"the sweep did not reach the agent (harness -> agent leg: {loud_in} of {sweep_frames} sweep frames "
                     f"arrived loud; agent inbound lost {ad.get('packets_lost', '?')}, concealment events "
@@ -265,7 +282,7 @@ def failure_cause(sweep_frames: int, agent: List[Dict], loud_back: int, ours: Op
         parts.append(f"loss/concealment on agent -> harness ({ours['packets_lost']} lost, "
                      f"{ours['concealment_events']} events)")
     if len(agent) >= 2:
-        ad = rtc_stats.inbound_delta(agent[0].get("inbound"), agent[-1].get("inbound")) or {}
+        ad = inbound_delta(agent[0].get("inbound"), agent[-1].get("inbound")) or {}
         if ad.get("packets_lost") or ad.get("concealment_events"):
             parts.append(f"loss/concealment on harness -> agent ({ad['packets_lost']} lost, "
                          f"{ad['concealment_events']} events)")
@@ -514,7 +531,7 @@ async def main() -> int:
                 first, _last = sender.play(sent)
                 t_sent = await first
                 await asyncio.sleep(len(sent) / RATE + RAW_WINDOW_S)
-                ours = rtc_stats.inbound_delta(ours_before,
+                ours = inbound_delta(ours_before,
                                                rtc_stats.inbound_audio(rtc_stats.reports(await room.get_rtc_stats())))
                 window = receiver.since(t_sent - 0.05, time.perf_counter())
                 arrivals = [t for t, _ in window]
@@ -525,7 +542,7 @@ async def main() -> int:
                 agent = [m for _, m in messages[mark_msgs:] if m.get("type") == "raw_stats"]
                 if len(agent) >= 2:
                     a0, a1 = agent[0], agent[-1]
-                    ad = rtc_stats.inbound_delta(a0.get("inbound"), a1.get("inbound"))
+                    ad = inbound_delta(a0.get("inbound"), a1.get("inbound"))
                     agent_line = (f"agent: {a1['frames_in'] - a0['frames_in']} in / {a1['frames_out'] - a0['frames_out']}"
                                   f" pushed / {a1['loud_in'] - a0['loud_in']} loud in, capture wait max "
                                   f"{max(m['capture_wait_max_ms'] for m in agent):.0f} ms, sdk queued "

@@ -108,7 +108,7 @@ def conv():
 
 with mock.patch.object(openai_client, "chat_tools", FakeLLM()):
     # ---------------- the tool and the prompt rule
-    check("set_trip_budget offered", "set_trip_budget" in agent.TOOL_NAMES)
+    check("set_trip_budget offered", "set_trip_budget" in {t["function"]["name"] for t in agent.TOOLS})
     schema = next(t for t in agent.TOOLS if t["function"]["name"] == "set_trip_budget")["function"]["parameters"]
     check("set_trip_budget: amount (number) required", schema["required"] == ["amount"]
           and schema["properties"]["amount"]["type"] == "number")

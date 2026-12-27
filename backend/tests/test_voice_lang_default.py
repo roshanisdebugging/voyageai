@@ -40,11 +40,17 @@ def visible():
     return [c for c in L.LANGUAGES if c not in BASE]
 
 
+def stt_pin(choice):
+    """The STT code of a chosen language as a list, or None for auto."""
+    lang = L.chosen(choice)
+    return [lang.stt_code] if lang is not None else None
+
+
 def base_view():
     """Everything the voice code reads about hi / en / bn and about auto."""
-    out = {c: (repr(L.entry(c)), L.normalize_choice(c), L.tkey(c), L.stt_languages(c), L.tts_code(c), L.speaker(c),
+    out = {c: (repr(L.entry(c)), L.normalize_choice(c), L.tkey(c), stt_pin(c), L.tts_code(c), L.speaker(c),
                L.sarvam_stt_code(c), L.reply_rule(c), L.script_range(c), L.is_beta(c), tts.sarvam_language(c)) for c in BASE}
-    out["auto"] = (L.normalize_choice("auto"), L.stt_languages("auto"), L.speaker("auto"), L.sarvam_stt_code("auto"),
+    out["auto"] = (L.normalize_choice("auto"), stt_pin("auto"), L.speaker("auto"), L.sarvam_stt_code("auto"),
                    L.tts_code("auto"), L.reply_rule("auto"))
     out["codes"] = [(c, tts.sarvam_language(c), L.speaker_for_tts_code(c)) for c in ("hi", "ur", "en", None, "hi-IN", "en-IN", "bn-IN")]
     return out

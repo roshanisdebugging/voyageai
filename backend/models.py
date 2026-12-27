@@ -62,9 +62,3 @@ class OnboardingRequest(BaseModel):
     onboardingStep: Optional[str] = None
     onboardingStatus: Optional[str] = None
     token: Optional[str] = None
-
-class SessionResponse(BaseModel):
-    token: str
-    authUser: AuthUser
-    userProfile: UserProfile
-    userPreferences: UserPreferences

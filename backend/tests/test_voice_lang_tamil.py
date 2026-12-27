@@ -104,8 +104,17 @@ for text, m in (("டிசம்பர்", 12), ("ஜனவரி", 1), ("ச�
 check("a day written in words + a month: 'இருபத்தைந்து' + 'டிசம்பர்'",
       D._said_parts({"start_day": "இருபத்தைந்து", "start_month": "டிசம்பர்"}, "start") == (25, 12, None))
 from voice import bn_words as BN  # noqa: E402
+from voice.text_utils import words  # noqa: E402
+
+
+def day_offset(text):
+    """A day word -> 0 / 1 / 2, or None (the packs add their words to BN_DAY_WORDS)."""
+    ws = words(str(text or ""))
+    return BN.BN_DAY_WORDS.get(ws[0]) if len(ws) == 1 else None
+
+
 for text, off in (("இன்னைக்கு", 0), ("நாளைக்கு", 1), ("நாளன்னைக்கு", 2), ("naalaikku", 1)):
-    check(f"day word {text!r} -> {off}", BN.day_offset(text) == off, BN.day_offset(text))
+    check(f"day word {text!r} -> {off}", day_offset(text) == off, day_offset(text))
 check("say_date(ta) = '5 டிசம்பர்'", D.say_date(date(2026, 12, 5), "ta") == "5 டிசம்பர்", D.say_date(date(2026, 12, 5), "ta"))
 check("say_date(hi / en / bn) unchanged", D.say_date(date(2026, 12, 5), "hi") == "5 December" and D.say_date(date(2026, 12, 5), "bn") == "5 ডিসেম্বর")
 check("nights_words / people_words (ta) come from the pack", "இரவு" in D.nights_words(3, "ta") and "பெரியவங்க" in D.people_words(2, 1, "ta"),

@@ -120,7 +120,7 @@ check("navigate tool has a meaning for every page", all(f"{p}: " in nav_desc for
 check("plan_trip meaning: open the form, don't ask for details", "plan_trip: start planning a NEW trip" in nav_desc and "Do NOT ask" in nav_desc)
 check("more: settings and profile", "more: settings, profile" in nav_desc)
 check("twenty-one tools offered (step 4 trip draft, step 5 trip actions, map stage 3 get_travel_time, step 6 smart actions, "
-      "set_trip_budget, search_nearby)", sorted(agent.TOOL_NAMES) == [
+      "set_trip_budget, search_nearby)", sorted({t["function"]["name"] for t in agent.TOOLS}) == [
     "add_expense", "answer_question", "cancel_trip_draft", "cant_help", "get_travel_time", "get_weather", "list_my_trips",
     "mark_activity_done", "navigate", "open_trip", "optimize_budget", "optimize_day", "regenerate_itinerary", "save_place",
     "search_nearby", "search_places", "set_trip_budget", "swap_activity", "unsave_place", "update_trip_draft", "weather_replan"])

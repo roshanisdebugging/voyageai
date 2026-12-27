@@ -749,11 +749,6 @@ def _run_batch_safe(items, futs, response_deadline) -> None:
 _background: set = set()
 
 
-def wait_background(timeout: float = 15.0) -> None:
-    """Waits for lookups still finishing in the background (tests and scripts)."""
-    wait(list(_background), timeout=timeout)
-
-
 def resolve_many(items: List[Dict[str, Any]], *, timeout: float = LOOKUP_TIMEOUT_S,
                  max_items: int = MAX_LOOKUPS) -> List[Optional[Dict[str, Any]]]:
     """

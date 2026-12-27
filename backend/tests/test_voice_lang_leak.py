@@ -33,6 +33,13 @@ flight aur hotel | morning flight | 3AC | two rooms | IndiGo | window seat | cha
 बुक करा दो | होटल करा दीजिए | सात बजे | बारा बजे | कोई परवा नहीं | मी टू | तर क्या | नवा होटल | सहा नहीं जाता | चालू करो | बरा लगा | खर्च बताओ | पुढे क्या | गाड़ी थांबा""".replace("\n", " | ")
 
 
+
+def day_offset(text):
+    """A day word -> 0 / 1 / 2, or None (the packs add their words to BN_DAY_WORDS)."""
+    ws = words(str(text or ""))
+    return BN.BN_DAY_WORDS.get(ws[0]) if len(ws) == 1 else None
+
+
 def corpus():
     out = set()
     for name in ("voice_lang_snapshot.json", "voice_lang_golden.json", "cost_guard_eval.json"):
@@ -60,7 +67,7 @@ def read(text):
     short = len(text) < 80
     return (agent.yes_or_no(text), BV.yes_no(text), BV.is_cancel(text), CW.is_positive_confirmation(text),
             D.parse_int(text), D.parse_budget(text) if len(text) < 40 else None, D.is_not_a_city(text), BV.numbers_in(toks),
-            BV.is_decide(toks), BN.month(text), BN.day_offset(text),
+            BV.is_decide(toks), BN.month(text), day_offset(text),
             str(classify_purpose(text)) if short else None, is_purpose_skip(text),
             str(BV.name_and_age(text)) if short else None, BV.services_in(toks), str(BV.airlines_in(toks)),
             BV.parse_part(text), BV.phone_digits(text), str(BV._time_value(toks)), BV._rooms_value(toks),

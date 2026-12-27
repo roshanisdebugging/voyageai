@@ -71,17 +71,6 @@ class ExecuteSwapRequest(BaseModel):
     new_activity: dict
 
 
-class ActivityReplacementPayload(BaseModel):
-    name: str
-    description: Optional[str] = None
-    timeSlot: Optional[str] = None
-    locationName: Optional[str] = None
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
-    estimatedCost: Optional[int] = 0
-    activityType: Optional[str] = "SIGHTSEEING"
-
-
 class ActivityPatchRequest(BaseModel):
     isConfirmed: Optional[bool] = None
     is_confirmed: Optional[bool] = None
@@ -109,12 +98,6 @@ class ActivityPatchRequest(BaseModel):
 
     class Config:
         extra = "allow"
-
-
-class ActivitySwapRequest(BaseModel):
-    itineraryId: Optional[str] = None
-    dayId: Optional[str] = None
-    replacement: Optional[ActivityReplacementPayload] = None
 
 
 class UniversalSwapRequest(BaseModel):

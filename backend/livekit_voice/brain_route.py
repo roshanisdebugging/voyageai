@@ -337,7 +337,7 @@ async def run_voice_turn(body: TurnIn, background: BackgroundTasks,
                     error_detail=result.agent_error_detail)
     for key in ("type", "turn_id", "reply_audio_base64", "mime", "tts_ms"):
         reply.pop(key, None)
-    # Step 5: the voice the agent speaks the reply in, by /ws/voice's rule (pipeline.make_reply): a chosen voice
+    # Step 5: the voice the agent speaks the reply in, by one rule: a chosen voice
     # language decides; on "auto" the reply's own words do (Hinglish -> hi-IN, plain English -> en-IN).
     from voice.lang import detect_lang
     from voice.tts import sarvam_language

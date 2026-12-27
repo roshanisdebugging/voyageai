@@ -18,8 +18,16 @@ os.environ["VOICE_BETA_LANGUAGES"] = ""      # set but empty: every beta languag
 
 from voice import agent, booking_voice as BV, bn_words as BN, confirm_words as CW, draft as D, languages as L  # noqa: E402
 from voice import lang_packs as LP  # noqa: E402
+from voice.text_utils import words  # noqa: E402
 
 results = []
+
+
+
+def day_offset(text):
+    """A day word -> 0 / 1 / 2, or None (the packs add their words to BN_DAY_WORDS)."""
+    ws = words(str(text or ""))
+    return BN.BN_DAY_WORDS.get(ws[0]) if len(ws) == 1 else None
 
 
 def check(name, cond, detail=""):
@@ -61,7 +69,7 @@ for code in ONLY:
         check(f"{code} month {s!r} = {m}", D._said_parts({"start_day": "25", "start_month": s}, "start") == (25, m, None),
               D._said_parts({"start_day": "25", "start_month": s}, "start"))
     for s, off in c["days"]:
-        check(f"{code} day word {s!r} = {off}", BN.day_offset(s) == off, BN.day_offset(s))
+        check(f"{code} day word {s!r} = {off}", day_offset(s) == off, day_offset(s))
     check(f"{code} no children {c['zero']!r} = 0", D.parse_int(c["zero"]) == 0, D.parse_int(c["zero"]))
     check(f"{code} 'I don't know' is not a city: {c['not_city']!r}", D.is_not_a_city(c["not_city"]))
     said = D.say_date(date(2026, 12, 5), code)

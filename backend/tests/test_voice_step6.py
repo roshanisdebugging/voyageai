@@ -529,7 +529,7 @@ check("a bare number is a real answer, not noise (is_garbled)", not agent.is_gar
 # ---------------- tools are registered; prompt knows them
 names = {t["function"]["name"] for t in agent.TOOLS}
 check("the 3 smart tools are offered to the model", {"weather_replan", "optimize_day", "optimize_budget"} <= names and
-      {"weather_replan", "optimize_day", "optimize_budget"} <= agent.TOOL_NAMES)
+      {"weather_replan", "optimize_day", "optimize_budget"} <= {t["function"]["name"] for t in agent.TOOLS})
 check("the prompt tells the model when to use them", all(f"- {n}:" in agent.SYSTEM_PROMPT for n in ("weather_replan", "optimize_day", "optimize_budget")))
 check("no tool takes a user or trip id from the model", all("user_id" not in str(t) and "trip_id" not in str(t)
       for t in agent.TOOLS if t["function"]["name"] in ("weather_replan", "optimize_day", "optimize_budget")))

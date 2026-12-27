@@ -269,7 +269,7 @@ tid_g, ids_g = seed(budget=20000)
 with database.SessionLocal() as db:
     pg = BR.propose(db, R6, USER, tid_g, 3500, ai=FakeAI([
         {"activityId": ids_g["amber"], "kind": "REPLACE", "replacement": rep("Nahargarh Fort", 500)}]), search_fn=search)
-    rg = BR.apply(db, R6, USER, tid_g, pg["proposalId"], BR.recommended_ids(pg))
+    rg = BR.apply(db, R6, USER, tid_g, pg["proposalId"], [c["id"] for c in pg.get("changes") or [] if c.get("recommended")])
 check("server-added removals apply: the plan ends within the budget",
       rg["applied"] == 4 and rg["plannedAfter"] == 3300 and db_act(ids_g["dinner"]) is None and db_act(ids_g["palace"]) is None
       and db_act(ids_g["amber"])["title"] == "Nahargarh Fort", rg)

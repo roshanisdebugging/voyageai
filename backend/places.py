@@ -399,9 +399,6 @@ class GeocoderProvider:
     def search(self, query: str) -> List[Dict[str, Any]]:
         return search_places(query)
 
-# Compatibility instance routed exclusively through Google Maps
-geocoder_service = GeocoderProvider()
-
 def search_nearby_restaurants(query: str, lat: float = None, lon: float = None, diet: str = "MIXED") -> List[Dict[str, Any]]:
     """
     Dynamically search for real restaurants & dining spots around query or (lat, lon) in India

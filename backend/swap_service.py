@@ -22,15 +22,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
-from datetime import date as _date
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 import open_places
 import swap_engine as E
-from models_itinerary import ItineraryActivityModel, ItineraryDayModel, ItineraryModel
+from models_itinerary import ItineraryActivityModel, ItineraryModel
 from models_package import TripExpenseModel, TripStayModel, TripTransportModel
 
 UNDO_TTL_S = 86_400

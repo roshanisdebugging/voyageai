@@ -1336,9 +1336,6 @@ def response(s: Optional[BookingState], out: Optional[Outcome] = None, lang: str
     return view(s, lang, out.error if out is not None and not out.ok else None)
 
 
-SCREEN_ACTIONS = {"booking:get", "booking:start", "booking:answer", "booking:back", "booking:cancel", "booking:request"}
-
-
 def screen_action(redis_conn, db, user_id: str, trip, action: str, data: Dict[str, Any]) -> Dict[str, Any]:
     """WS booking:* and the REST routes. `trip` is the owner-checked trip; the key is always the session user's."""
     lang = "en"

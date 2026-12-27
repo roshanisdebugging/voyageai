@@ -80,22 +80,10 @@ def number(text) -> Optional[int]:
     return _numbers().get(ws[0]) if len(ws) == 1 else None
 
 
-def first_number(words_list) -> Optional[int]:
-    """The first Bengali number word in a list of words (already words()-normalised), or None."""
-    table = _numbers()
-    return next((table[w] for w in words_list if w in table), None)
-
-
 def month(text) -> Optional[int]:
     """A Bengali month name -> 1..12, or None."""
     ws = _w(str(text or ""))
     return _months().get(ws[0]) if len(ws) == 1 else None
-
-
-def day_offset(text) -> Optional[int]:
-    """আজ / কাল / পরশু -> 0 / 1 / 2, or None."""
-    ws = _w(str(text or ""))
-    return BN_DAY_WORDS.get(ws[0]) if len(ws) == 1 else None
 
 
 def budget(text) -> Optional[int]:

@@ -32,7 +32,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
 from datetime import date
-from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -40,7 +40,6 @@ from models_itinerary import ItineraryActivityModel, ItineraryDayModel, Itinerar
 
 log = logging.getLogger("budget_rebalance")
 
-Direction = Literal["CUT", "UPGRADE", "FITS"]
 CUT, UPGRADE, FITS = "CUT", "UPGRADE", "FITS"
 REPLACE, REMOVE = "REPLACE", "REMOVE"
 
@@ -698,10 +697,6 @@ def propose(db: Session, redis, user_id: str, trip_id: str, amount: Any, **kw) -
     if _rset(redis, _PROPOSAL_KEY.format(user=user_id, trip=trip.id, pid=pid), json.dumps(stored), PROPOSAL_TTL_S):
         full["proposalId"] = pid
     return full
-
-
-def recommended_ids(proposal: Dict[str, Any]) -> List[str]:
-    return [c["id"] for c in proposal.get("changes") or [] if c.get("recommended")]
 
 
 # ---------------------------------------------------------------- apply / undo

@@ -46,9 +46,6 @@ BYTES_PER_SECOND = SAMPLE_RATE * SAMPLE_WIDTH * CHANNELS  # 32,000
 MAX_SECONDS = 30
 MAX_BYTES = MAX_SECONDS * BYTES_PER_SECOND  # 960,000 bytes = 960 KB
 MIN_MS = 300
-MIN_BYTES = MIN_MS * BYTES_PER_SECOND // 1000  # 9,600 bytes
-
-
 class ErrorCode:
     UNAUTHORIZED = "unauthorized"        # no/invalid/expired login
     BAD_MESSAGE = "bad_message"
@@ -93,10 +90,6 @@ def error(code: str, message: Optional[str] = None, turn_id: Optional[str] = Non
 
 def ready() -> Dict[str, Any]:
     return {"type": "ready"}
-
-
-def recording(turn_id: str) -> Dict[str, Any]:
-    return {"type": "recording", "turn_id": turn_id}
 
 
 def reply(turn_id: str, reply_text: str, audio_base64: Optional[str], mime: str, tts_ms: int,

@@ -1,6 +1,5 @@
 import os
 import hashlib
-import json
 import re
 import requests
 from typing import Optional
@@ -24,8 +23,6 @@ SAMPLE_RATES = {8000, 16000, 22050, 24000, 32000, 44100, 48000}   # Sarvam REST 
 
 # Text limits: Sarvam REST takes up to 2,500 characters; short voice replies stay short for speed.
 VOICE_REPLY_MAX_CHARS = 480
-NARRATION_MAX_CHARS = 2000
-
 V3_SPEAKERS = {
     'shubh', 'aditya', 'ritu', 'ashutosh', 'priya', 'neha', 'rahul', 'pooja', 'rohan',
     'simran', 'kavya', 'amit', 'dev', 'ishita', 'shreya', 'ratan', 'varun',

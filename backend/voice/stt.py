@@ -1,7 +1,6 @@
 """
-Speech to text behind a swappable provider.
+Speech to text through OpenAI (livekit_voice/stt_compare.py), and what the voice code shares about it.
 
-VOICE_STT_PROVIDER   openai (default). Sarvam / xAI can be added as new classes.
 VOICE_STT_MODEL      default gpt-transcribe
 VOICE_STT_LANGUAGES  optional comma-separated language codes to pin (e.g. "hi,en"); unset = auto-detect
 VOICE_STT_PROMPT     optional spelling hint for romanized Hinglish; unset = built-in hint, empty = none
@@ -12,7 +11,7 @@ import os
 import time
 import wave
 from dataclasses import dataclass
-from typing import List, Optional, Protocol
+from typing import List, Optional
 
 import requests
 
@@ -91,13 +90,6 @@ class STTResult:
     latency_ms: int         # request sent -> response received
     provider: str
     model: str
-
-
-class SpeechToText(Protocol):
-    provider: str
-    model: str
-
-    def transcribe(self, pcm: bytes, languages: Optional[List[str]] = None) -> STTResult: ...
 
 
 def pcm_to_wav(pcm: bytes) -> bytes:
@@ -185,10 +177,3 @@ class OpenAITranscribeSTT:
             provider=self.provider,
             model=self.model,
         )
-
-
-def get_stt() -> SpeechToText:
-    name = (os.getenv("VOICE_STT_PROVIDER") or "openai").strip().lower()
-    if name == "openai":
-        return OpenAITranscribeSTT()
-    raise STTError(f"Unknown VOICE_STT_PROVIDER '{name}'")

@@ -1,9 +1,8 @@
 """
 One voice turn, run as stages in order.
 
-Stages: run_turn() = speech to text (its result goes to the app at once as "transcript"),
-then make_reply() = the agent decides (voice/agent.py: navigate, answers and look-ups) and Sarvam
-speaks its short reply (step 1b TTS, never cached).
+Stages: the LiveKit agent hears and speaks; here decide_reply() = the agent decides (voice/agent.py: navigate,
+answers and look-ups), called by livekit_voice/brain_route.py.
 after_turn() is the last stage, run once the app has its answer; it only feeds the test-only
 debug store (testing.md).
 
@@ -18,10 +17,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from voice import debug_store, error_log
 from voice.messages import ErrorCode
-from voice.stt import STTError, STTRateLimited, get_stt, is_prompt_echo, pcm_duration_ms
+from voice.stt import is_prompt_echo
 from voice.agent import TripInfo, run_agent
-from voice.lang import detect_lang
-from voice.tts import REPLY_MIME, synthesize_reply
+from voice.tts import REPLY_MIME
 from voice import languages as L
 
 EMPTY_TRANSCRIPT_REPLY = "Mujhe kuch sunai nahi diya, phir se boliye."
@@ -94,40 +92,6 @@ class TurnResult:
     tts_error: Optional[str] = None      # None = reply audio ready; else why (e.g. "sarvam: http_429 <code>")
 
 
-def run_turn(pcm: bytes, ctx: TurnContext) -> TurnResult:
-    """Stage 1: speech to text. The PCM is not kept anywhere by this function."""
-    duration_ms = pcm_duration_ms(pcm)
-    try:
-        stt = get_stt()
-        pin = L.stt_languages(getattr(ctx, "language", L.AUTO))
-        res = stt.transcribe(pcm, languages=pin) if pin else stt.transcribe(pcm)   # auto: the call as before
-        result = TurnResult(
-            turn_id=ctx.turn_id, ok=True, text=res.text, language=res.language,
-            duration_ms=res.duration_ms, stt_ms=res.latency_ms,
-            stt_provider=res.provider, stt_model=res.model,
-        )
-    except STTRateLimited as err:
-        result = TurnResult(turn_id=ctx.turn_id, ok=False, duration_ms=duration_ms,
-                            error_code=ErrorCode.RATE_LIMITED, error_detail=str(err))
-    except STTError as err:
-        missing_key = "is not set" in str(err)    # e.g. "OPENAI_API_KEY is not set": say so plainly
-        result = TurnResult(turn_id=ctx.turn_id, ok=False, duration_ms=duration_ms,
-                            error_code=ErrorCode.KEY_NOT_SET if missing_key else ErrorCode.STT_FAILED,
-                            error_detail=str(err))
-    except Exception as err:  # never let a turn crash the socket
-        logger.exception("[VOICE] turn=%s speech-to-text crashed", ctx.turn_id)
-        result = TurnResult(turn_id=ctx.turn_id, ok=False, duration_ms=duration_ms,
-                            error_code=ErrorCode.STT_FAILED,
-                            error_detail=f"{type(err).__name__}: {str(err)[:200]}")
-
-    logger.info(
-        "[VOICE] turn=%s user=%s audio_ms=%s stt_ms=%s truncated=%s status=%s%s",
-        ctx.turn_id, ctx.user_id, result.duration_ms, result.stt_ms, ctx.truncated,
-        "ok" if result.ok else "failed", "" if result.ok else f" error={result.error_code} ({result.error_detail})",
-    )
-    return result
-
-
 def decide_reply(ctx: TurnContext, result: TurnResult) -> None:
     """Stage 2a: the agent (one LLM call). Empty transcript -> a fixed reply, no LLM call."""
     text = (result.text or "").strip()
@@ -167,30 +131,6 @@ def decide_reply(ctx: TurnContext, result: TurnResult) -> None:
     result.pending_confirmation = agent.pending_confirmation
     result.agent_error_code, result.agent_error_detail = agent.error_code, agent.error_detail
     result.agent_error_info = dict(agent.error_info or {})
-
-
-def make_reply(ctx: TurnContext, result: TurnResult) -> TurnResult:
-    """Stage 2: agent decision + Sarvam audio. Fills the reply fields; never raises."""
-    decide_reply(ctx, result)
-    if result.action == "error" or result.agent_error_code:
-        info = result.agent_error_info or {}
-        attempt = f"{info['attempt']}/{info.get('attempts') or 2}" if info.get("attempt") else "-"
-        logger.warning("[VOICE] turn=%s agent_error=%s status=%s attempt=%s action=%s", ctx.turn_id,
-                       result.agent_error_code or "-", info.get("status") or "-", attempt, result.action)
-    # The voice follows the reply's own words (Hinglish -> hi-IN, plain English -> en-IN), not Whisper's tag;
-    # a chosen voice language (voice/languages.py) decides it instead.
-    chosen = L.chosen(getattr(ctx, "language", L.AUTO))
-    result.reply_language = chosen.code if chosen is not None else detect_lang(result.reply_text, result.language)
-    try:
-        audio, mime, tts_ms, err = synthesize_reply(result.reply_text, result.reply_language)
-    except Exception as exc:  # synthesize_reply doesn't raise, but a turn must never crash here
-        logger.exception("[VOICE] turn=%s text-to-speech crashed", ctx.turn_id)
-        audio, mime, tts_ms, err = None, REPLY_MIME, 0, f"{type(exc).__name__}: {str(exc)[:200]}"
-    result.reply_audio_b64, result.reply_mime, result.tts_ms, result.tts_error = audio, mime, tts_ms, err
-    # tts_disabled / empty_text are settings, not failures; a real failure (Sarvam limit, key, network) is a warning.
-    logger.log(logging.WARNING if tts_failed(result) else logging.INFO, "[VOICE] turn=%s tts_ms=%s tts_status=%s",
-               ctx.turn_id, tts_ms, "ok" if not err else f"failed ({err})")
-    return result
 
 
 def tts_failed(result: TurnResult) -> bool:

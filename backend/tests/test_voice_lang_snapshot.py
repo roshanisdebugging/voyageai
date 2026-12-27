@@ -114,6 +114,13 @@ DETECT_CORPUS = ["Mujhe Delhi jaana hai", "show my trips", "आप कैसे 
 CHOICES = ["auto", "hi", "en", "bn", "xx", "", None, "HI", " bn ", "ta"]
 
 
+def stt_pin(choice):
+    """The STT code of a chosen language as a list, or None for auto."""
+    from voice import languages as L
+    lang = L.chosen(choice)
+    return [lang.stt_code] if lang is not None else None
+
+
 def behaviour(snap):
     from voice import agent, booking_voice as BV, draft as D, languages as L, lang as VL, tts as VT, stt as VS
     from voice import confirm_words as CW, pipeline
@@ -127,7 +134,7 @@ def behaviour(snap):
         "starts_cancel": agent._starts_cancel(t), "delete": agent.is_delete_request(t), "ack": agent.is_acknowledgement(t),
         "edit": agent.is_trip_edit_request(t, trip), "garbled": agent.is_garbled(t),
         "origin_skip": agent.origin_skip_kind(t, True), "origin_skip_unasked": agent.origin_skip_kind(t, False),
-        "detect": VL.detect_lang(t, "hi"), "sarvam_code": VL.sarvam_code(t, "en"),
+        "detect": VL.detect_lang(t, "hi"), "sarvam_code": VT.sarvam_language(VL.detect_lang(t, "en")),
     } for t in CORPUS}
     snap["parse"] = {
         "int": {t: D.parse_int(t) for t in NUM_CORPUS}, "budget": {t: D.parse_budget(t) for t in BUDGET_CORPUS},
@@ -136,7 +143,7 @@ def behaviour(snap):
     }
     snap["languages_api"] = {str(c): {
         "normalize": L.normalize_choice(c), "chosen": getattr(L.chosen(c), "code", None),
-        "template_lang": L.template_lang(c, "snap-conv"), "stt": L.stt_languages(c), "tts": L.tts_code(c),
+        "template_lang": L.template_lang(c, "snap-conv"), "stt": stt_pin(c), "tts": L.tts_code(c),
         "rule": L.reply_rule(c)} for c in CHOICES}
     snap["languages_api"]["_tkey"] = {str(c): L.tkey(c) for c in ("hi", "en", "bn", "ta", None, "")}
     snap["languages_api"]["_screen_lang"] = {str(c): L.screen_lang(c) for c in ("hi", "en", "bn", "ta", None, "")}

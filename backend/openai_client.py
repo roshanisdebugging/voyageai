@@ -13,9 +13,6 @@ reasoning_effort is sent only to models that take it, decided up front from the 
 OPENAI_REASONING_EFFORT changes the value, never which models get it. Safety net: a model that still rejects it
 (HTTP 400 naming reasoning_effort) is retried once without it, then remembered for this process.
 
-The same code also talks to Groq's OpenAI-compatible endpoint (itinerary fallback only): pass url=GROQ_CHAT_URL,
-api_key=groq_api_key(), model=groq_model().
-
 Keep-alive: non-streamed calls (chat, chat_tools; so the voice brain and the cost guard) share one HTTP session per
 process, so only the first call pays the TCP + TLS handshake (~0.35 s from India). If the server closed an idle
 pooled connection, the call is retried once on a new connection; never after a timeout. Streamed calls
@@ -37,10 +34,6 @@ logger = logging.getLogger("voyageai.openai")
 
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
-GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-# llama-3.3-70b-versatile is no longer in Groq's model list (checked 24 Nov 2026); gpt-oss-120b is, with JSON mode.
-DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
-
 # Model families that take reasoning_effort. Anything else (gpt-4*, gpt-3.5*, llama, ...) never gets it.
 _EFFORT_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-oss", "openai/gpt-oss")
 
@@ -49,13 +42,6 @@ def supports_reasoning_effort(model: str) -> bool:
     m = (model or "").strip().lower()
     return m.startswith(_EFFORT_PREFIXES)
 
-
-def groq_model() -> str:
-    return (os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL).strip()
-
-
-def groq_api_key() -> str:
-    return (os.getenv("GROQ_API_KEY") or "").strip()
 
 # Models that rejected reasoning_effort. Per process; the skip is logged once per model.
 _NO_REASONING_EFFORT: Set[str] = set()

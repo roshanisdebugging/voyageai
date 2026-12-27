@@ -105,8 +105,9 @@ for text, want in [("Taj Mahal kahan hai", "hi"), ("map kholo", "hi"), ("where i
                    ("Taj Mahal Agra, Uttar Pradesh mein hai. Map par dikhaun?", "hi"), ("Showing Hawa Mahal on the map.", "en")]:
     check(f"detect_lang({text!r}) = {want}", lang.detect_lang(text) == want, lang.detect_lang(text))
 check("no words -> Whisper's tag decides", lang.detect_lang("...", "en") == "en" and lang.detect_lang("", "hi") == "hi")
-check("sarvam code from text", lang.sarvam_code("Kal Jaipur mein baarish ka 20% chance hai.") == "hi-IN"
-      and lang.sarvam_code("Tomorrow in Jaipur: 20% chance of rain.") == "en-IN")
+from voice.tts import sarvam_language  # noqa: E402
+check("sarvam code from text", sarvam_language(lang.detect_lang("Kal Jaipur mein baarish ka 20% chance hai.")) == "hi-IN"
+      and sarvam_language(lang.detect_lang("Tomorrow in Jaipur: 20% chance of rain.")) == "en-IN")
 
 with mock.patch.object(openai_client, "chat_tools", fake):
     # ---------------- item 3: where is vs show me

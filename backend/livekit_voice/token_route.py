@@ -43,9 +43,6 @@ from livekit_voice import echo_config
 from models import AuthUser
 from ownership import find_owned_trip
 
-# Must match @server.rtc_session(agent_name=...) in livekit_voice/agent.py. Tokens dispatch to echo_config.agent_name()
-# (LIVEKIT_AGENT_NAME, default this one).
-AGENT_NAME = "cruiser-agent"
 TOKENS_PER_MINUTE = 10
 ENGINE_PER_MINUTE = 30
 

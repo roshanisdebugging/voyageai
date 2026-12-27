@@ -123,6 +123,15 @@ class FakeSarvam:
         return resp
 
 
+def say(text="Aapne kaha", lang="hi"):
+    """One spoken reply with the voice settings, as livekit_voice/tts_live.py asks for it -> (audio, error)."""
+    try:
+        return tts_service.synthesize_speech_sarvam(text=text, target_language_code=voice_tts.sarvam_language(lang), speaker=voice_tts.tts_speaker(),
+                                          use_cache=False, raise_errors=True), None
+    except tts_service.SarvamTTSError as err:
+        return None, f"sarvam: {err}"
+
+
 # ---------------- unit checks
 check("lang hi -> hi-IN", voice_tts.sarvam_language("hi") == "hi-IN")
 check("lang ur -> hi-IN", voice_tts.sarvam_language("ur") == "hi-IN")
@@ -159,20 +168,18 @@ with mock.patch.object(tts_service.requests, "post", FakeSarvam()), \
     check("empty transcript -> 'nothing heard' reply", rep["reply_text"] == "Mujhe kuch sunai nahi diya, phir se boliye.")
 
     # the shared Sarvam call, as the agent makes it (livekit_voice/tts_live.py: use_cache=False)
-    say = lambda text="Aapne kaha": voice_tts.synthesize_reply(text, "hi")  # noqa: E731
-    audio, mime, ms, err = say()
-    check("audio is Sarvam's WAV", (audio, mime, err) == (WAV_B64, "audio/wav", None) and isinstance(ms, int))
+    audio, err = say()
+    check("audio is Sarvam's WAV", (audio, voice_tts.REPLY_MIME, err) == (WAV_B64, "audio/wav", None))
     sent = FakeSarvam.calls[-1]
     check("Sarvam asked for hi-IN, speaker ritu, bulbul:v3", sent["language_code"] == "hi-IN" and sent["speaker"] == "ritu"
           and sent["model"] == "bulbul:v3", {k: sent[k] for k in ("language_code", "speaker", "model")})
     FakeSarvam.fail = True
-    audio, _, _, err = say()
+    audio, err = say()
     check("TTS failure: no audio, a reason, no exception", audio is None and err, err)
     FakeSarvam.fail = False
     check("after a TTS failure the next call works", say()[0] == WAV_B64)
     os.environ["VOICE_TTS_ENABLED"] = "false"
-    n_calls = len(FakeSarvam.calls)
-    check("VOICE_TTS_ENABLED=false: no audio, no Sarvam call", say()[0] is None and len(FakeSarvam.calls) == n_calls)
+    check("VOICE_TTS_ENABLED=false: tts_enabled() is off (tts_live.py then makes no call)", voice_tts.tts_enabled() is False)
     os.environ.pop("VOICE_TTS_ENABLED")
     os.environ["VOICE_TTS_SPEAKER"] = "priya"
     say()

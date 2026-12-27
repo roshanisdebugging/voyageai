@@ -22,8 +22,6 @@ CHEAP_FARE_PER_KM, CHEAP_FARE_MIN = 0.6, 150          # sleeper train / bus, per
 TOP_FARE_PER_KM, TOP_FARE_MIN = 12.0, 6_000           # business class / private cab, per seat, one way
 TOO_HIGH_FACTOR = 3                        # above 3x the ceiling is blocked
 
-BLOCKING = ("TOO_LOW", "TOO_HIGH")
-
 LatLng = Optional[Tuple[float, float]]
 
 
@@ -263,11 +261,6 @@ def stay_meal_reserve(amount: float, days: int, adults: int, children: int = 0, 
 def combine_reserve(stays: float, meals: float, dining_planned: float = 0) -> int:
     """stays + the meals not already planned as DINING activities (frontend: budgetStrip.rampReserve)."""
     return int(max(0, stays or 0) + max(0.0, (meals or 0) - max(0.0, float(dining_planned or 0))))
-
-
-def spend_target(amount: float, travel: float, reserve: float) -> int:
-    """What the activities should aim for: the budget less travel and the stay / meals reserve (never below 0)."""
-    return int(max(0, (amount or 0) - (travel or 0) - (reserve or 0)))
 
 
 def reserve_parts_for_trip(trip, amount: float) -> Dict[str, int]:

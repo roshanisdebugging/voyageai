@@ -431,7 +431,7 @@ with mock.patch.object(openai_client, "chat_tools", fake), mock.patch.object(pla
           and len(FakeTools.calls) == n and still and r.action == "delete_refused")
     r = ra("is yatra ko khatam kar do", CV, [("text", "Trip delete karne ke liye button khud dabaiye, dhyan se.")])
     check("the model refusing in words -> same reply + open /trip", r.action == "delete_refused" and types(r) == ["navigate"])
-    check("no delete tool is offered", not any("delete" in n_ for n_ in agent.TOOL_NAMES))
+    check("no delete tool is offered", not any("delete" in n_ for n_ in {t["function"]["name"] for t in agent.TOOLS}))
 
 log = buf.getvalue()
 logging.getLogger("voice").removeHandler(handler)
