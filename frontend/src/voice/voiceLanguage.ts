@@ -7,7 +7,7 @@
  * Only the voice changes; the app's written screens stay as they are.
  *
  * Kept in the browser (localStorage key VOICE_LANGUAGE_KEY; main.tsx keeps it through its storage wipe) and sent
- * with every voice turn ("start") and every Confirm / Cancel tap. A change applies from the next turn.
+ * with every voice turn and every Confirm / Cancel tap. A change applies from the next turn.
  * The account has a profile field `preferredLanguage`, but it is the app's language and is "en" for every account,
  * so using it would silently force English replies on everyone: the voice choice is stored on its own.
  */
@@ -28,7 +28,7 @@ export interface VoiceLanguageOption {
 
 /**
  * Languages offered ONLY on the LiveKit voice (the backend adds each with a language pack, voice/lang_packs/<code>.py,
- * and marks it livekit_only + beta in voice/languages.py). Tap-to-talk (/ws/voice) never offers them and never sends
+ * and marks it livekit_only + beta in voice/languages.py). The text input never offers them and never sends
  * them. They are ON by default (DEFAULT_BETA_LANGUAGES, the same list as the server's). VITE_VOICE_BETA_LANGUAGES
  * replaces the list; set to an empty value it turns them all off. The server has its own VOICE_BETA_LANGUAGES.
  */
@@ -93,7 +93,7 @@ function storage(): StorageLike {
 
 let memoryValue: VoiceLanguage = 'auto';
 
-/** A beta language is only ever returned (and so sent) while the LiveKit voice is the engine: tap-to-talk gets "auto". */
+/** A beta language is only ever returned (and so sent) while the LiveKit voice is the engine: the text input gets "auto". */
 function forEngine(value: VoiceLanguage, engine: VoiceEngine | null | undefined, beta: readonly VoiceLanguageOption[]): VoiceLanguage {
   return isBeta(value, beta) && engine !== 'livekit' ? 'auto' : value;
 }

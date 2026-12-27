@@ -1,5 +1,5 @@
 // The voice language selector (src/voice/voiceLanguage.ts): the value, its persistence across reloads, and that it is
-// sent with every voice turn and Confirm / Cancel tap (src/voice/voiceSocket.ts). Run from frontend/: npm test
+// sent with every voice turn and Confirm / Cancel tap (src/voice/textVoice.ts). Run from frontend/: npm test
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,29 +53,34 @@ store.setItem('cruiser_voice_language', kept);
 const V2 = await loadTs(join(src, 'voice', 'voiceLanguage.ts'));
 check('after a reload: still English', V2.getVoiceLanguage() === 'en', V2.getVoiceLanguage());
 
-// voiceSocket sends it: start, confirm and cancel carry `language`, read at the time of the call.
-globalThis.WebSocket = { OPEN: 1 };
-const S = await loadTs(join(src, 'voice', 'voiceSocket.ts'), {
-  '../config/apiConfig': 'export const getAuthToken = () => null; export const getWsBaseUrl = () => "ws://test";',
+// textVoice sends it: turn, confirm and cancel carry `voice_language`, read at the time of the call.
+const S = await loadTs(join(src, 'voice', 'textVoice.ts'), {
+  '../config/apiConfig': 'export const getApiBaseUrl = () => "http://test"; export const getAuthHeaders = () => ({}); export const getDefaultFetchOptions = () => ({});',
 });
 const sent = [];
-S.voiceSocket.ws = { readyState: 1, send: (x) => sent.push(JSON.parse(x)) };
-S.voiceSocket.start('conv1', '/home', null, null, null);
-check('start carries language "en"', sent.at(-1)?.type === 'start' && sent.at(-1)?.language === 'en', JSON.stringify(sent.at(-1)));
+globalThis.fetch = async (url, init) => {
+  sent.push({ path: url.split('/').pop(), ...JSON.parse(init.body) });
+  return { ok: true, status: 200, json: async () => ({ ok: true, reply: { reply_text: 'ok' }, result: { ok: true } }) };
+};
+const turn = async () => {
+  S.textVoice.send('conv1', 'hello', { screen: '/home', trip_id: null, location: null, screen_place: null });
+  await new Promise((r) => setTimeout(r, 0));   // one at a time: let it finish
+};
+await turn();
+check('a turn carries language "en"', sent.at(-1)?.path === 'turn' && sent.at(-1)?.voice_language === 'en', JSON.stringify(sent.at(-1)));
 store.setItem('cruiser_voice_language', 'hi');
-S.voiceSocket.start('conv1', '/home', null, null, null);
-check('a change applies from the next turn: start carries "hi"', sent.at(-1)?.language === 'hi', JSON.stringify(sent.at(-1)));
-S.voiceSocket.confirm('conv1', 'p1', null);
-S.voiceSocket.cancel('conv1', 'p1');
-check('confirm and cancel carry it too', sent.at(-2)?.type === 'confirm' && sent.at(-2)?.language === 'hi'
-  && sent.at(-1)?.type === 'cancel' && sent.at(-1)?.language === 'hi');
+await turn();
+check('a change applies from the next turn: it carries "hi"', sent.at(-1)?.voice_language === 'hi', JSON.stringify(sent.at(-1)));
+S.textVoice.confirm('conv1', 'p1', null);
+S.textVoice.cancel('conv1', 'p1');
+check('confirm and cancel carry it too', sent.at(-2)?.kind === 'confirm' && sent.at(-2)?.voice_language === 'hi'
+  && sent.at(-1)?.kind === 'cancel' && sent.at(-1)?.voice_language === 'hi');
 store.setItem('cruiser_voice_language', 'bn');
-S.voiceSocket.start('conv1', '/home', null, null, null);
-check('Bengali: start carries "bn"', sent.at(-1)?.language === 'bn', JSON.stringify(sent.at(-1)));
+await turn();
+check('Bengali: the turn carries "bn"', sent.at(-1)?.voice_language === 'bn', JSON.stringify(sent.at(-1)));
 store.setItem('cruiser_voice_language', 'auto');
-S.voiceSocket.start('conv1', '/home', null, null, null);
-check('auto is sent as "auto" (the server keeps the old behaviour)', sent.at(-1)?.language === 'auto');
-S.voiceSocket.ws = null;
+await turn();
+check('auto is sent as "auto" (the server detects the language)', sent.at(-1)?.voice_language === 'auto');
 
 // ---- the framework: beta languages that only the LiveKit voice offers (none ship yet; tested with a made-up one) ----
 const beta = [{ id: 'zz', label: 'ZZ', short: 'Z', spoken: 'Zed (beta)', beta: true }];
@@ -89,22 +94,21 @@ check('an env value replaces the list', ids(V.enabledBeta('ta, MR')) === '["ta",
 check('an empty env value turns them all off', V.enabledBeta('').length === 0 && V.enabledBeta('  ').length === 0);
 check('hi / en / bn and Auto are the same four entries', ids(V.VOICE_LANGUAGES) === JSON.stringify(BASE));
 check('LiveKit lists the base four, then the eight', ids(V.voiceLanguagesFor('livekit')) === JSON.stringify([...BASE, ...EIGHT]));
-check('tap-to-talk (and a pending engine) never lists any of the eight',
-  ids(V.voiceLanguagesFor('websocket')) === JSON.stringify(BASE) && ids(V.voiceLanguagesFor(null)) === JSON.stringify(BASE));
+check('the text input (and a pending engine) never lists any of the eight',
+  ids(V.voiceLanguagesFor('text')) === JSON.stringify(BASE) && ids(V.voiceLanguagesFor(null)) === JSON.stringify(BASE));
 for (const code of EIGHT) {
   store.setItem('cruiser_voice_language', code);
-  S.voiceSocket.ws = { readyState: 1, send: data => sent.push(JSON.parse(data)) };
-  check(`${code}: kept on LiveKit, read as "auto" on tap-to-talk`, V.getVoiceLanguage(store, 'livekit') === code
-    && V.getVoiceLanguage(store, 'websocket') === 'auto');
-  S.voiceSocket.start('conv1', '/home', null, null, null);
-  S.voiceSocket.confirm('conv1', 'p1');
-  S.voiceSocket.cancel('conv1', 'p1');
-  check(`${code}: never sent to /ws/voice (start, confirm, cancel)`, sent.slice(-3).every(m => m.language === 'auto'),
-    JSON.stringify(sent.slice(-3).map(m => m.language)));
+  check(`${code}: kept on LiveKit, read as "auto" on the text input`, V.getVoiceLanguage(store, 'livekit') === code
+    && V.getVoiceLanguage(store, 'text') === 'auto');
+  const from = sent.length;
+  await turn();
+  S.textVoice.confirm('conv1', 'p1');
+  S.textVoice.cancel('conv1', 'p1');
+  check(`${code}: never sent by the text input (turn, confirm, cancel)`, sent.length === from + 3 && sent.slice(from).every(m => m.voice_language === 'auto'),
+    JSON.stringify(sent.slice(from).map(m => m.voice_language)));
 }
-S.voiceSocket.ws = null;
-check('tap-to-talk (websocket) never lists a beta language', V.voiceLanguagesFor('websocket', beta).every(o => o.id !== 'zz')
-  && V.voiceLanguagesFor('websocket', beta).length === 4 && V.voiceLanguagesFor(null, beta).length === 4);
+check('the text input never lists a beta language', V.voiceLanguagesFor('text', beta).every(o => o.id !== 'zz')
+  && V.voiceLanguagesFor('text', beta).length === 4 && V.voiceLanguagesFor(null, beta).length === 4);
 check('LiveKit lists the base four, then the beta one, flagged beta', JSON.stringify(V.voiceLanguagesFor('livekit', beta).map(o => o.id))
   === JSON.stringify(['auto', 'hi', 'en', 'bn', 'zz']) && V.voiceLanguagesFor('livekit', beta).at(-1).beta === true);
 check('LiveKit with the list switched off shows exactly the four (as before)', V.voiceLanguagesFor('livekit', V.enabledBeta('')).length === 4);
@@ -112,11 +116,11 @@ check('a stored beta id is kept only when it is a known beta language', V.saniti
   && V.sanitizeVoiceLanguage('zz') === 'auto' && V.sanitizeVoiceLanguage('qq', beta) === 'auto');
 store.setItem('cruiser_voice_language', 'zz');
 check('on LiveKit a stored beta language is returned', V.getVoiceLanguage(store, 'livekit', beta) === 'zz');
-check('on tap-to-talk the same stored value reads as "auto" (it is never sent to /ws/voice)',
-  V.getVoiceLanguage(store, 'websocket', beta) === 'auto' && V.getVoiceLanguage(store, null, beta) === 'auto');
+check('on the text input the same stored value reads as "auto" (it is never sent)',
+  V.getVoiceLanguage(store, 'text', beta) === 'auto' && V.getVoiceLanguage(store, null, beta) === 'auto');
 check('the mic chip cycles through the beta language too, then back to Auto',
   V.nextVoiceLanguage('bn', V.voiceLanguagesFor('livekit', beta)) === 'zz' && V.nextVoiceLanguage('zz', V.voiceLanguagesFor('livekit', beta)) === 'auto');
-check('...and on tap-to-talk the chip still goes bn -> auto', V.nextVoiceLanguage('bn', V.voiceLanguagesFor('websocket', beta)) === 'auto');
+check('...and on the text input the chip still goes bn -> auto', V.nextVoiceLanguage('bn', V.voiceLanguagesFor('text', beta)) === 'auto');
 store.setItem('cruiser_voice_language', 'auto');
 
 console.log(`\n${total - failed}/${total} passed`);

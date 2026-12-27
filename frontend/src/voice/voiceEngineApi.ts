@@ -1,5 +1,5 @@
 /**
- * GET /api/voice/engine (backend livekit_voice/token_route.py): which mic this user gets. Kept apart from
+ * GET /api/voice/engine (backend livekit_voice/token_route.py): live mic or text. Kept apart from
  * voiceEngine.ts so that file stays loadable in node tests (no app config there).
  */
 import { getApiBaseUrl, getDefaultFetchOptions } from '../config/apiConfig';
@@ -19,6 +19,6 @@ export async function askVoiceEngine(): Promise<ServerAnswer> {
     if (body && typeof body === 'object') liveKitVoice.noteEcho((body as { echo?: unknown }).echo, 'engine');
     return readServerAnswer(res.status, body);
   } catch {
-    return 'failed';   // network: normal
+    return 'failed';   // network: text
   }
 }

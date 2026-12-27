@@ -87,7 +87,10 @@ def turn(client, headers):
 
 
 print("== the order in the source: _require_agent before _start_prefetch")
+# The route hands over to run_voice_turn (shared with the text route): read its body where the route calls it.
 src = inspect.getsource(brain_route.voice_turn)
+assert src.count("run_voice_turn(") == 1, src
+src = src.replace("run_voice_turn(", inspect.getsource(brain_route.run_voice_turn), 1)
 check("voice_turn: _require_agent comes first", src.index("_require_agent(") < src.index("_start_prefetch("))
 check("voice_turn: and before the rate limits", src.index("_require_agent(") < src.index("_check_rate_limits("))
 

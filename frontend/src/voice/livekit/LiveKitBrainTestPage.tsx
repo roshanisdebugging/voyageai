@@ -9,7 +9,7 @@
  * {"type": "error", "id", "stage": "brain", "code"}. Shown here as text; ui_actions are not run.
  * Step 5: the agent speaks the reply on its own audio track (played through the <audio> element below), and
  * sends {"type": "reply_audio", "id", "tts_ms", "tts_error"} on "reply" when the audio starts or TTS fails.
- * Separate from the push-to-talk voice (MicButton, /ws/voice): shares no code with it.
+ * Separate from the app's mic (MicButton): shares no code with it.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { LocalAudioTrack, Room, RoomEvent, Track, createAudioAnalyser } from 'livekit-client';
@@ -20,7 +20,7 @@ type TokenResponse = { url: string; token: string; room: string; trip_id: string
 type TripOption = { id: string; title?: string; destination?: { name?: string } | null; startDate?: string; endDate?: string };
 type SttResult = { text: string; language: string | null; seconds: number | null; error: string | null; echo?: boolean };
 type TranscriptMessage = { type: 'transcript'; id: string; results: Record<string, SttResult | undefined> };
-// The same field names as /ws/voice's "reply" (voiceSocket.ts), without the audio fields.
+// The same field names as the "reply" in voiceMessages.ts.
 type ReplyMeta = {
   type: 'reply_meta';
   id: string;

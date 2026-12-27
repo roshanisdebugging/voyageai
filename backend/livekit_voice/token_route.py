@@ -18,9 +18,9 @@ session); Redis down -> 503 (fails closed).
 
 GET /api/voice/engine (step 10): which mic the page uses for the logged-in user: {"engine": "livekit"} only when
 MIC_OPTION=livekit AND the user is allowed AND LiveKit is configured (LIVEKIT_URL / _API_KEY / _API_SECRET and
-AGENT_INTERNAL_SECRET); else {"engine": "normal"} (the push-to-talk mic over /ws/voice). It never says which
+AGENT_INTERNAL_SECRET); else {"engine": "normal"} (typed turns: routers/voice_text.py). It never says which
 condition failed. Same login and rate-limit style (ENGINE_PER_MINUTE a minute per user; Redis down -> 503, the page
-then uses normal).
+then uses text).
 
 Echo mode (VOICE_ECHO_MODE=1, livekit_voice/echo_config.py; the agent must run with it too): the token route skips the
 LIVEKIT_VOICE_ALLOWED_USERS allowlist, the trip lookup and ownership check, and the Redis rate limiter; login and the

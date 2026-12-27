@@ -252,7 +252,7 @@ export const GuideDesktop: React.FC<GuideDesktopProps> = ({
                   submit();
                 }} />
               <div className="d-gc-tools">
-                {page && <div ref={micSlotRef} data-voice-orb="composer" title="Speak in Hindi, Bengali or English. Spoken replies aren't listed in the chat." />}
+                {page && <div ref={micSlotRef} data-voice-orb="composer" />}
                 {/* Two different elements: if Stop became Send under the same click, the click would send the question again. */}
                 {loading
                   ? <button key="stop" type="button" className="d-gc-send" onClick={(e) => { e.preventDefault(); onStop(); }} aria-label="Stop answer" title="Stop"><Square className="size-3.5 fill-current" aria-hidden="true" /></button>

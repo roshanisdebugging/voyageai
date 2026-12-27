@@ -10,7 +10,7 @@
 - Step 6: the reply plays from Sarvam's streaming TTS as it arrives (`TTS_STREAM`, see "Step 6" below).
 - Speed: a faster LiveKit brain path, a cached "Ek second." on slow turns, a shorter end-of-speech silence (see "Speed").
 
-Separate from the push-to-talk voice (`/ws/voice`, `backend/voice/`, `MicButton`), which is unchanged.
+The only voice transport. When it can't be used the page switches to typing (`backend/routers/voice_text.py`, below).
 
 ```
 /dev/livekit-test ──POST /api/voice/token (login)──▶ backend (livekit_voice/token_route.py)
@@ -109,7 +109,7 @@ Each kept utterance (including both halves of a split) goes, with its padding, t
   Hindi in Devanagari and English in Latin script. One keep-alive HTTP session per worker
   process, so only the first call of a session pays the TCP + TLS handshake.
 - **OpenAI**, only with `STT_COMPARE=1` (in `backend/.env` or the shell): called in parallel, for
-  side-by-side comparison. The same code as the push-to-talk voice (`backend/voice/stt.py`,
+  side-by-side comparison. The same code as the voice test tools (`backend/voice/stt.py`,
   model `VOICE_STT_MODEL`, Hinglish hint). A result that is just the hint is marked `(echo)`.
 
 `seconds` is the wall time of the HTTP call: connection (if new), upload, provider processing,
@@ -260,21 +260,29 @@ speak guard and the idle timer treat it as agent speech.
 
 ## The real mic button: the mic switch (step 10)
 
-**`MIC_OPTION=livekit | normal`** in backend/.env (unset or anything else = normal; restart uvicorn after changing it).
+**`MIC_OPTION=livekit | normal`** in backend/.env (unset or anything else = normal: everyone types; restart uvicorn after changing it).
 After login the page asks `GET /api/voice/engine`, which answers `{"engine": "livekit"}` only when `MIC_OPTION=livekit`
 AND the user is in `LIVEKIT_VOICE_ALLOWED_USERS` AND LiveKit is configured (`LIVEKIT_URL` / `_API_KEY` / `_API_SECRET`
 and `AGENT_INTERNAL_SECRET`), else `{"engine": "normal"}` (nothing else is revealed; login; 30 a minute per user, Redis
 down -> 503). The token route obeys `MIC_OPTION` too (403 when it isn't `livekit`): `MIC_OPTION=normal` is a real
 kill switch. Order on the page (`src/voice/voiceEngine.ts`): the per-browser override
-`localStorage.setItem('cruiser_voice_engine', 'livekit' | 'websocket' | 'normal')`, then the route, then
-`VITE_VOICE_ENGINE` (only when the route doesn't exist: 404), then normal; any route failure = normal. No mic is drawn
-while asking (at most 4 s). If LiveKit can't start (token 403 / 503 / network, or the room connect) the page switches
-to the normal mic for this page load and says "Live voice isn't available, using tap-to-talk." The normal mic is
-push-to-talk over `/ws/voice`, unchanged (`python -m scripts.check_ws_voice_unchanged` proves its files are untouched).
+`localStorage.setItem('cruiser_voice_engine', 'livekit' | 'text')`, then the route, then
+`VITE_VOICE_ENGINE` (only when the route doesn't exist: 404), then text; any route failure = text. Nothing is drawn
+while asking (at most 4 s).
+
+**Never a dead mic:** if LiveKit can't start (no https, its code not loading, the mic blocked / missing / broken, any
+token refusal but 401, the room connect, publishing, no agent in 10 s) or a session breaks (the agent gone, the
+connection lost, `session_end` with an error reason), the page switches to a text input that says why, with "Back to the
+mic" to try again. It posts to `/api/voice/text/turn`, `/control` and `/end` (`backend/routers/voice_text.py`): the same
+functions as `/internal/voice/*` (`brain_route.run_voice_turn`...), but the user is the login session's. Replies are
+text only. Limits: the same 15 a minute / 100 a day per user as spoken turns, then `VOICE_TEXT_GLOBAL_PER_DAY` (default
+2000, 0 = none) typed turns a day over all users, after which everyone gets "Voice is busy right now. Please try again
+later." Spoken turns don't count towards it.
+
 One tap starts a session and the mic stays on; the next tap ends it. The pill says "Mic on · Listening / Thinking /
 Speaking" for the whole session, the button has a red dot, and "Heard: <words>" shows for about 3 s after each sentence.
 Frontend: `src/voice/voiceEngine.ts`, `src/voice/livekit/liveKitVoice.ts` (session), `useLiveKitVoice.ts` (hook),
-`liveKitMessages.ts` (agent messages -> `/ws/voice`'s, so MicButton's own handler runs ui_actions, the note, the
+`liveKitMessages.ts` (agent messages -> `src/voice/voiceMessages.ts`'s, so MicButton's own handler runs ui_actions, the note, the
 Confirm card and errors). `livekit-client` is its own chunk, downloaded only in livekit mode.
 
 **Who:** the token route serves only with `MIC_OPTION=livekit`, and only the user ids in `LIVEKIT_VOICE_ALLOWED_USERS`
@@ -283,12 +291,12 @@ Confirm card and errors). `livekit-client` is its own chunk, downloaded only in 
 **Context (`voice_context`, page -> agent):** screen, open trip, location (only if the browser has granted it), the
 place page on screen, the voice language; sent after joining and whenever one changes. The agent keeps the latest and
 attaches the one current when each sentence *ended* to its brain turn. All hints: the backend checks them as
-`/ws/voice`'s `start` does (`_parse_location`, `_screen_place`, `normalize_choice`), and the trip is ownership-checked
+for typed turns (`_parse_location`, `_screen_place`, `normalize_choice`), and the trip is ownership-checked
 against the signed user on every turn and every confirm. The user and the conversation (the room) never come from
 the page; the agent drops page messages from anyone but the session's user, over 2 KB, or over 10 a second.
 
 **Confirm card (`voice_control`):** `{type: "confirm" | "cancel" | "draft_done", pending_id, request_id}` -> the agent
--> `POST /internal/voice/control` (same calls as `/ws/voice`) -> `confirm_result` back on `voice_control`. Saying
+-> `POST /internal/voice/control` -> `confirm_result` back on `voice_control`. Saying
 "haan" works through the normal brain turn.
 
 **New agent messages:** `reply_audio_done` (played out: the page goes back to listening), `turn_skipped` (nothing usable
@@ -313,8 +321,8 @@ failure never needs TTS; gender-neutral; hi / en / bn by the page's voice langua
 | the LLM (reply `error_code` llm_error / llm_transient_twice / rate_limited) | the same line **instead of** the brain's text (no file: the text is spoken) | `llm_down` after 2 in a row |
 | other brain errors (403, brain_failed, ...) | the line | never |
 | TTS | the page shows the reply's text; once, "Voice replies unavailable, showing text" | never |
-| the agent itself (crash, killed, Ctrl+C) | the page: "Voice stopped. Tap to try again." (the agent sends `{"type": "alive"}` every 5 s; 15 s without any agent message ends the session on the page) | (no agent) |
-| no agent joins in 10 s | the page offers **Use tap-to-talk** (the push-to-talk mic for this page load) | - |
+| the agent itself (crash, killed, Ctrl+C) | the page switches to typing: "Voice stopped." (the agent sends `{"type": "alive"}` every 5 s; 15 s without any agent message ends the session on the page) | (no agent) |
+| no agent joins in 10 s | the page switches to typing, and says why | - |
 
 `rate_limited` / `demo_limit` brain errors still end the session at once, as before. A participant that disappears
 without hanging up (network, signal lost, a reconnect) gets `VOICE_RECONNECT_GRACE_S` (20 s) to come back

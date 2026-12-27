@@ -1,6 +1,6 @@
 /**
- * The LiveKit agent's data messages (backend/livekit_voice/agent.py) -> the /ws/voice message types MicButton
- * already handles (voiceSocket.ts), plus the session's own events. Pure: unit-tested (tests/liveKitMessages.test.mjs).
+ * The LiveKit agent's data messages (backend/livekit_voice/agent.py) -> the message types MicButton
+ * handles (voiceMessages.ts), plus the session's own events. Pure: unit-tested (tests/liveKitMessages.test.mjs).
  *
  *   topic "transcript"     {type: "transcript", id, results: {sarvam: {text, language, error, echo}, ...}}
  *   topic "reply"          {type: "reply_meta", id, ids?, reply_text, ui_actions, note, pending_confirmation, ...}
@@ -25,7 +25,7 @@
  * of the reasons above when a stage stays down. TTS failing is handled here: the reply's text is shown instead
  * (TtsFallback), with one notice after TTS_NOTICE_AFTER failures in a row, never an error toast per turn.
  */
-import type { VoiceServerMessage } from '../voiceSocket';
+import type { VoiceServerMessage } from '../voiceMessages';
 
 export type LiveEvent =
   | { kind: 'server'; msg: VoiceServerMessage }      // to MicButton's existing handler
@@ -56,10 +56,9 @@ export const SESSION_END_TEXT: Record<string, string> = {
 /** Reasons shown as calm info (the rest are errors). */
 export const SESSION_END_INFO = new Set(['idle', 'max_length']);
 /** The agent left without a session_end (crashed, killed, lost): the error the page shows. */
-export const AGENT_GONE_TEXT = 'Voice stopped. Tap to try again.';
-/** No agent joined within the wait: the notice, with a button to switch this page load to tap-to-talk. */
+export const AGENT_GONE_TEXT = 'Voice stopped.';
+/** No agent joined within the wait. */
 export const AGENT_MISSING_TEXT = "The voice assistant isn't running right now.";
-export const TAP_TO_TALK_LABEL = 'Use tap-to-talk';
 export const TTS_NOTICE_TEXT = 'Voice replies unavailable, showing text';
 export const TTS_NOTICE_AFTER = 2;
 export const sessionEndText = (reason: string): string =>
@@ -87,7 +86,7 @@ export function mapAgentMessage(topic: string | undefined, raw: unknown): LiveEv
       if (topic !== 'reply' || !id) return [];
       const ids = Array.isArray(m.ids) ? m.ids.filter((x): x is string => typeof x === 'string') : [id];
       const replyText = str(m.reply_text, 2000);
-      // The same fields as /ws/voice's "reply"; the audio comes on the LiveKit track instead of base64.
+      // The brain's reply fields; the audio comes on the LiveKit track instead of base64.
       const msg = {
         ...(m as object),
         type: 'reply',
@@ -103,7 +102,7 @@ export function mapAgentMessage(topic: string | undefined, raw: unknown): LiveEv
       if (topic !== 'reply' || !id) return [];
       const err = typeof m.tts_error === 'string' && m.tts_error ? m.tts_error : null;
       if (!err) return [{ kind: 'audio_start', id }];
-      // A setting (TTS off / nothing to say) is not a failure, as in MicButton's /ws/voice path. A real failure shows
+      // A setting (TTS off / nothing to say) is not a failure; a real failure shows
       // the reply's text (TtsFallback), not an error toast.
       if (err === 'tts_disabled' || err === 'empty_text') return [{ kind: 'audio_end', id }];
       return [{ kind: 'tts_failed', id }, { kind: 'audio_end', id }];
@@ -289,7 +288,7 @@ export interface VoiceContext {
   voice_language: string;
 }
 
-/** Rounded as /ws/voice's start (5 decimals, whole metres); missing / non-finite -> null. */
+/** Rounded (5 decimals, whole metres); missing / non-finite -> null. */
 export function roundLocation(loc: { lat: number; lng: number; accuracy_m: number; updatedAt?: number } | null | undefined) {
   if (!loc || ![loc.lat, loc.lng, loc.accuracy_m].every(Number.isFinite)) return null;
   return { lat: Math.round(loc.lat * 1e5) / 1e5, lng: Math.round(loc.lng * 1e5) / 1e5, accuracy_m: Math.round(loc.accuracy_m),

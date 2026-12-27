@@ -1,22 +1,26 @@
 /**
- * The real mic's LiveKit session (VITE_VOICE_ENGINE=livekit; see voiceEngine.ts). One tap starts a session and the
- * mic stays on; the next tap ends it. A singleton like voiceSocket, with the methods MicButton already calls on it
- * (onMessage, confirm, cancel, draftDone, close), so MicButton handles both engines with the same code.
+ * The real mic's LiveKit session (see voiceEngine.ts). One tap starts a session and the mic stays on; the next tap
+ * ends it. A singleton like textVoice, with the methods MicButton calls on it (onMessage, confirm, cancel, draftDone,
+ * close), so MicButton handles both engines with the same code.
  *
  * Start (inside the tap): the mic first (a denial costs no session) -> POST /api/voice/token (the open trip is
  * ownership-checked there; only LIVEKIT_VOICE_ALLOWED_USERS get a token) -> join the room -> publish the mic ->
  * wait for the agent (backend/livekit_voice/agent.py) -> send "voice_context" -> listening.
- * The agent's messages are mapped to /ws/voice's by liveKitMessages.ts; its voice plays from its audio track.
+ * The agent's messages are mapped to voiceMessages.ts by liveKitMessages.ts; its voice plays from its audio track.
  *
  * Trust: user and conversation come from the server-signed token / room. "voice_context" (screen, open trip,
  * location, place on screen, voice language) is only a hint the backend checks on every turn: the trip is
- * ownership-checked against the signed user, as /ws/voice's "start".
+ * ownership-checked against the signed user.
  *
  * Ends: a tap; the agent's session_end (2 min without speech, 10 min in total, rate limit, a stage down: see
  * liveKitMessages.SESSION_END_TEXT); the agent leaving without one, or its 5 s heartbeat stopping for 15 s (crashed /
- * stopped: "Voice stopped. Tap to try again."); a lost
- * connection that LiveKit can't restore; leaving the page (livekit-client leaves the room on pagehide); logout
+ * stopped); a lost connection that LiveKit can't restore; leaving the page (livekit-client leaves the room on pagehide); logout
  * (MicButton unmounts -> close()). Backup timers here end it too if the agent's never arrive.
+ *
+ * Never a dead mic: a start that fails for any reason (no https, the LiveKit code not loading, the mic, the token, the
+ * room, publishing, no agent in 10 s, anything unexpected) and a session that breaks (the agent gone, the connection
+ * lost, an error session_end) switch the page to the text input with the reason (fallBack). Only an expired login (401)
+ * doesn't: typing needs the login too. Echo mode and a dev token (tests) show the real error instead.
  *
  * The audio layer (audioSettings.ts has the pure parts):
  *  - Devices: one path, room.switchActiveDevice(kind, id). The Room is built with audioCaptureDefaults (the chosen mic,
@@ -32,14 +36,13 @@
  *  - prepareConnection(url, token) right after the token (the token is asked while the mic opens).
  *  - getStats() every 2 s (outbound + inbound audio) and RoomEvent.ConnectionQualityChanged go to the diagnostics store
  *    (subscribeDiag / getDiag: the test page /dev/livekit-test).
- * Echo mode (the token, /api/voice/engine or the agent says "echo"): state.echo is set (MicButton's badge), and a failed
- * start is shown with its real error instead of quietly switching to the normal mic.
+ * Echo mode (the token, /api/voice/engine or the agent says "echo"): state.echo is set (MicButton's badge).
  */
 import type { ConnectionQuality, LocalAudioTrack, Participant, RemoteAudioTrack, RemoteParticipant, RemoteTrack, Room } from 'livekit-client';
 import { getApiBaseUrl, getAuthHeaders, getDefaultFetchOptions } from '../../config/apiConfig';
-import type { VoiceServerMessage } from '../voiceSocket';
+import type { VoiceServerMessage } from '../voiceMessages';
 import { MIC_MSG } from '../micStatus';
-import { fallBackToNormal, shouldFallBack } from '../voiceEngine';
+import { fallBackToText, LIVE_FALLBACK_TEXT, shouldFallBack } from '../voiceEngine';
 import {
   AGENT_GONE_TEXT, AGENT_MISSING_TEXT, AgentWatch, contextMessage, mapAgentMessage, PhaseTracker, SESSION_END_INFO, sessionEndText,
   TtsFallback, type LiveEvent, type LivePhase, type VoiceContext,
@@ -62,16 +65,17 @@ export function loadLiveKit(): Promise<LiveKitModule> {
 }
 
 const CONNECT_TIMEOUT_MS = 15_000;
+const LOAD_TIMEOUT_MS = 15_000;       // livekit-client's download
+const TOKEN_TIMEOUT_MS = 10_000;
+const MIC_TIMEOUT_MS = 30_000;        // the browser's permission question left unanswered
 const AGENT_WAIT_MS = 10_000;
 /** Backups for the agent's own limits (120 s idle, 600 s total), a little later so the agent's come first. */
 export const IDLE_BACKUP_MS = 150_000;
 export const MAX_BACKUP_MS = 630_000;
 const HEARD_MS = 3_000;
 const NOTICE_MS = 7_000;
-const ACTION_NOTICE_MS = 15_000;   // a notice with a button stays longer
 
-/** action "tap_to_talk": the page shows a "Use tap-to-talk" button with the notice (no agent running). */
-export interface LiveNotice { tone: 'error' | 'info'; text: string; action?: 'tap_to_talk' }
+export interface LiveNotice { tone: 'error' | 'info'; text: string }
 export interface LiveState {
   phase: LivePhase;
   notice: LiveNotice | null;               // why the session didn't start / ended (shown for a few seconds)
@@ -112,10 +116,8 @@ const initialSettings = (): AudioSettings =>
 /** The token route's refusals, in words. */
 export function tokenErrorText(status: number): string {
   if (status === 401) return 'Your login has expired. Please log in again.';
-  if (status === 403) return "LiveKit voice isn't enabled for this account.";
   if (status === 429) return 'Too many voice sessions. Try again in a minute.';
-  if (status === 503) return "Voice isn't available right now.";
-  return MIC_MSG.connect;
+  return LIVE_FALLBACK_TEXT;
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -398,7 +400,7 @@ class LiveKitVoice {
     }
   }
 
-  // ---- the voiceSocket-like API MicButton uses ----
+  // ---- the API MicButton uses (textVoice has the same) ----
   onMessage(fn: (msg: VoiceServerMessage) => void): () => void {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
@@ -408,9 +410,9 @@ class LiveKitVoice {
     this.listeners.forEach((fn) => fn(msg));
   }
 
-  /** The Confirm card's Confirm (the agent forwards it; the reply is a confirm_result, as on /ws/voice).
+  /** The Confirm card's Confirm (the agent forwards it; the reply is a confirm_result).
    *  The conversation is the room and the open trip comes from voice_context, so the first and last arguments are
-   *  only there to match voiceSocket.confirm. */
+   *  only there to match textVoice.confirm. */
   confirm(_conversationId: string, pendingId: string, _tripId: string | null = null): boolean {
     return this.control('confirm', pendingId);
   }
@@ -452,18 +454,28 @@ class LiveKitVoice {
 
   private async start() {
     const my = ++this.session;
+    try {
+      await this.run(my);
+    } catch (err) {   // nothing below should throw; if it does, never a button stuck on "Connecting"
+      this.log(`start failed: ${errText(err)}`, 'error');
+      this.fallBack(my);
+    }
+  }
+
+  private async run(my: number) {
     this.clearNotice();
     this.tracker.reset();
     this.ttsFallback.reset();
     this.set({ phase: 'connecting', heard: null });
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return this.fail(my, MIC_MSG.insecure);
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return this.fallBack(my, MIC_MSG.insecure);
     this.ensureAudioElement();
 
     let lk: LiveKitModule;
     try {
-      lk = await loadLiveKit();
-    } catch {
-      return this.fallBack(my);   // the LiveKit code didn't download (network)
+      lk = await withTimeout(loadLiveKit(), LOAD_TIMEOUT_MS);
+    } catch (err) {
+      this.log(`loading livekit-client failed: ${errText(err)}`, 'error');
+      return this.fallBack(my);   // blocked, or the network
     }
     if (my !== this.session) return;
 
@@ -481,13 +493,17 @@ class LiveKitVoice {
     // 1. The mic first: a denial (or no mic) never starts a LiveKit session.
     let mic: LocalAudioTrack;
     try {
-      mic = await lk.createLocalAudioTrack(captureOptions(settings.capture, settings.inputDeviceId));
+      const opening = lk.createLocalAudioTrack(captureOptions(settings.capture, settings.inputDeviceId));
+      let late = false;
+      opening.then((track) => { if (late) track.stop(); }, () => {});   // allowed after we gave up: the mic goes off again
+      mic = await withTimeout(opening, MIC_TIMEOUT_MS).catch((err) => { late = true; throw err; });
     } catch (err) {
       const name = (err as DOMException)?.name;
       this.log(`mic failed: ${errText(err)}`, 'error');
-      return this.fail(my, name === 'NotAllowedError' || name === 'SecurityError' ? MIC_MSG.denied
+      return this.fallBack(my, name === 'NotAllowedError' || name === 'SecurityError' ? MIC_MSG.denied
         : name === 'NotFoundError' ? MIC_MSG.noMic
         : name === 'OverconstrainedError' && settings.inputDeviceId ? "The chosen microphone isn't available."
+        : (err as Error)?.message === 'timeout' ? MIC_MSG.denied
         : MIC_MSG.micFailed);
     }
     if (my !== this.session) { mic.stop(); return; }
@@ -507,12 +523,10 @@ class LiveKitVoice {
       try {
         let res = await tokenAnswer!;
         if (res.status === 404 && tripId) res = await this.requestToken(null);   // that trip isn't the user's: none
-        // Step 10: refused (403: MIC_OPTION / not allowed) or unavailable (503): the normal mic for this page load.
-        // 401 (login expired) and 429 (too many sessions, for a minute) keep their own message. Echo mode: never quietly.
-        if (shouldFallBack(res.status) && !this.state.echo) return this.fallBack(my);
         if (!res.ok) {
           this.log(`token request failed: HTTP ${res.status}`, 'error');
-          return this.fail(my, this.state.echo ? `Echo mode: the token was refused (HTTP ${res.status}).` : tokenErrorText(res.status));
+          if (this.state.echo) return this.fail(my, `Echo mode: the token was refused (HTTP ${res.status}).`);
+          return shouldFallBack(res.status) ? this.fallBack(my, tokenErrorText(res.status)) : this.fail(my, tokenErrorText(res.status));
         }
         token = await res.json();
       } catch (err) {
@@ -544,8 +558,7 @@ class LiveKitVoice {
       this.log(`connected in ${Date.now() - connectFrom} ms`);
     } catch (err) {
       this.log(`room connect failed: ${errText(err)}`, 'error');
-      if (this.state.echo || this.devToken) return this.fail(my, `LiveKit connect failed: ${errText(err)}`);
-      return this.fallBack(my);   // LiveKit itself unreachable: the normal mic for this page load
+      return this.fallBack(my, undefined, `LiveKit connect failed: ${errText(err)}`);   // LiveKit itself unreachable
     }
     if (my !== this.session) return;
     this.setDiag({ connected: true, activeOutput: settings.outputDeviceId ?? 'default' });
@@ -559,16 +572,14 @@ class LiveKitVoice {
       this.log(`mic published: dtx ${pub.dtx}, red ${pub.red}, preset ${pub.preset} (${bitrate ?? '?'} bps)`);
     } catch (err) {
       this.log(`publish failed: ${errText(err)}`, 'error');
-      return this.fail(my, MIC_MSG.micFailed);
+      return this.fallBack(my, MIC_MSG.micFailed);
     }
     this.startStats(my);
     const agent = await this.waitForAgent(lk, room, AGENT_WAIT_MS);
     if (my !== this.session) return;
-    if (!agent) {   // no agent worker: offer the push-to-talk mic for this page load (echo mode: say what to run)
+    if (!agent) {
       this.log(`no agent joined within ${AGENT_WAIT_MS / 1000} s`, 'error');
-      if (this.state.echo || this.devToken) this.stop('No echo agent joined in 10 s. Is agent.py running with VOICE_ECHO_MODE=1?', 'error');
-      else this.stop(AGENT_MISSING_TEXT, 'error', 'tap_to_talk');
-      return;
+      return this.fallBack(my, AGENT_MISSING_TEXT, 'No echo agent joined in 10 s. Is agent.py running with VOICE_ECHO_MODE=1?');
     }
     this.agentIdentity = agent;
     this.log(`agent ${agent} joined`);
@@ -585,6 +596,7 @@ class LiveKitVoice {
       method: 'POST',
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ trip_id: tripId }),
+      signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
     });
   }
 
@@ -667,7 +679,7 @@ class LiveKitVoice {
       })
       .on(E.ParticipantDisconnected, (p: RemoteParticipant) => {
         // Without a session_end first (that one stops the session itself): the agent crashed or was stopped.
-        if (my === this.session && p.identity === this.agentIdentity) this.stop(AGENT_GONE_TEXT, 'error');
+        if (my === this.session && p.identity === this.agentIdentity) this.fallBack(my, AGENT_GONE_TEXT);
       })
       .on(E.ActiveSpeakersChanged, (speakers: Participant[]) => {
         if (my !== this.session) return;
@@ -694,7 +706,7 @@ class LiveKitVoice {
         // Our own stop() has already bumped the session; anything else is a lost connection or a deleted room.
         if (my === this.session && this.state.phase !== 'idle') {
           this.log(`disconnected (reason ${String(reason ?? 'unknown')})`, 'error');
-          this.stop(MIC_MSG.lost, 'error');
+          this.fallBack(my, this.state.phase === 'connecting' ? undefined : 'Lost connection to the voice server.');
         }
       })
       .on(E.AudioPlaybackStatusChanged, () => {
@@ -721,7 +733,8 @@ class LiveKitVoice {
       return;
     }
     if (ev.kind === 'session_end') {
-      this.stop(sessionEndText(ev.reason), SESSION_END_INFO.has(ev.reason) ? 'info' : 'error');
+      if (SESSION_END_INFO.has(ev.reason)) this.stop(sessionEndText(ev.reason), 'info');
+      else this.fallBack(this.session, sessionEndText(ev.reason));
       return;
     }
     if (ev.kind === 'agent_mode') {
@@ -749,7 +762,7 @@ class LiveKitVoice {
   private tick() {
     const now = Date.now();
     if (this.agentWatch.gone(now, this.reconnecting)) {   // heartbeats stopped: the agent crashed or was stopped
-      this.stop(AGENT_GONE_TEXT, 'error');
+      this.fallBack(this.session, AGENT_GONE_TEXT);
       return;
     }
     this.tracker.sweep(now);
@@ -797,16 +810,17 @@ class LiveKitVoice {
     if (my === this.session) this.stop(text, 'error');
   }
 
-  /** Step 10: LiveKit can't start (token 403 / 503 / network, or the room connect): end this attempt quietly and
-   *  switch the page to the normal mic, which shows LIVE_FALLBACK_TEXT once. */
-  private fallBack(my: number) {
+  /** LiveKit can't be used: ends this attempt / session and switches the page to the text input, which shows why.
+   *  Tests (echo mode, a dev token) stay on LiveKit and show the error itself (testText where the user's says less). */
+  private fallBack(my: number, text: string = LIVE_FALLBACK_TEXT, testText: string = text) {
     if (my !== this.session) return;
+    if (this.state.echo || this.devToken) return this.stop(testText, 'error');
     this.stop();
-    fallBackToNormal();
+    fallBackToText(text);
   }
 
   /** Ends the session: the mic stops, the room is left (the agent then clears the call's memory). */
-  private stop(text?: string, tone: LiveNotice['tone'] = 'info', action?: LiveNotice['action']) {
+  private stop(text?: string, tone: LiveNotice['tone'] = 'info') {
     this.session++;
     if (this.tickTimer) clearInterval(this.tickTimer);
     if (this.heardTimer) clearTimeout(this.heardTimer);
@@ -831,18 +845,13 @@ class LiveKitVoice {
     void room?.disconnect().catch(() => {});
     if (this.audioEl) this.audioEl.srcObject = null;
     this.set({ phase: 'idle', heard: null });
-    if (text) this.showNotice(text, tone, action);
+    if (text) this.showNotice(text, tone);
   }
 
-  private showNotice(text: string, tone: LiveNotice['tone'], action?: LiveNotice['action']) {
+  private showNotice(text: string, tone: LiveNotice['tone']) {
     if (this.noticeTimer) clearTimeout(this.noticeTimer);
-    this.set({ notice: action ? { tone, text, action } : { tone, text } });
-    this.noticeTimer = setTimeout(() => this.set({ notice: null }), action ? ACTION_NOTICE_MS : NOTICE_MS);
-  }
-
-  /** The "Use tap-to-talk" button was used: the notice goes (the mic button switches engine). */
-  dismissNotice() {
-    this.clearNotice();
+    this.set({ notice: { tone, text } });
+    this.noticeTimer = setTimeout(() => this.set({ notice: null }), NOTICE_MS);
   }
 
   private clearNotice() {

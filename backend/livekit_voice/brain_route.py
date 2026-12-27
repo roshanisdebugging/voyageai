@@ -16,6 +16,9 @@ The brain is reused, not copied: voice.pipeline.decide_reply (voice/agent.py run
 and pending items), and voice/http_guards.py's trip-ownership check, location / screen-place checks, rate limits and
 demo-minutes check.
 
+The text route (routers/voice_text.py: typed turns, for when the live mic can't be used) runs the same functions
+(run_voice_turn, run_voice_control, run_voice_end) with the session's user.
+
 Trust: user_id and conversation_id come from the agent (the server-signed dispatch and the room name). Everything
 else that started in the browser (trip_id, screen, location, screen_place, voice_language: the page's
 "voice_context" message, forwarded by the agent) is a hint, checked here exactly as /ws/voice checks its "start":
@@ -29,7 +32,7 @@ import logging
 import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -221,6 +224,14 @@ def _takes_short_answer(body: TurnIn) -> bool:
 async def voice_turn(body: TurnIn, request: Request, background: BackgroundTasks,
                      x_agent_secret: Optional[str] = Header(default=None)) -> dict:
     _require_agent(request, x_agent_secret)
+    return await run_voice_turn(body, background)
+
+
+async def run_voice_turn(body: TurnIn, background: BackgroundTasks,
+                         after_limits: Optional[Callable[[], Optional[Tuple[str, str]]]] = None) -> dict:
+    """One brain turn for body.user_id, which the caller has already authenticated: the agent's route above, or the
+    text route (routers/voice_text.py, the session user). after_limits (blocking) runs once the per-user limits have
+    passed; it returns None, or (error code, message) to refuse the turn."""
     entered = time.perf_counter()
     hints = save_day.enabled()     # off: no short answers, no language lock, the response as before
     if hints and body.short_answer and not await run_in_threadpool(_takes_short_answer, body):
@@ -234,6 +245,9 @@ async def voice_turn(body: TurnIn, request: Request, background: BackgroundTasks
     limits_done = time.perf_counter()
     if limited:
         return {"ok": False, "error": limited, "message": m.ERROR_MESSAGES.get(limited, "Voice error.")}
+    refused = await run_in_threadpool(after_limits) if after_limits else None
+    if refused:
+        return {"ok": False, "error": refused[0], "message": refused[1]}
     demo_msg = await run_in_threadpool(_demo_voice_message, body.user_id)
     if demo_msg:
         return {"ok": False, "error": m.ErrorCode.DEMO_LIMIT, "message": demo_msg}
@@ -372,6 +386,11 @@ def voice_debug_failure(body: DebugFailureIn, request: Request, x_agent_secret: 
 async def voice_control(body: ControlIn, request: Request, x_agent_secret: Optional[str] = Header(default=None)) -> dict:
     """/ws/voice's confirm / cancel / draft_done (voice/ws.py), for the agent. Same calls, same confirm_result."""
     _require_agent(request, x_agent_secret)
+    return await run_voice_control(body)
+
+
+async def run_voice_control(body: ControlIn) -> dict:
+    """confirm / cancel / draft_done for body.user_id, already authenticated by the caller (see run_voice_turn)."""
     from redis_client import redis_conn as rc
     from voice import agent as voice_agent
     lang = voice_languages.template_lang(body.voice_language, body.conversation_id) or "hi"
@@ -452,6 +471,10 @@ async def voice_warm(request: Request, x_agent_secret: Optional[str] = Header(de
 @router.post("/internal/voice/end")
 async def voice_end(body: EndIn, request: Request, x_agent_secret: Optional[str] = Header(default=None)) -> dict:
     _require_agent(request, x_agent_secret)
+    return await run_voice_end(body)
+
+
+async def run_voice_end(body: EndIn) -> dict:
     # As /ws/voice when its socket closes: memory, map actions, draft and pending confirmation go with the call.
     await run_in_threadpool(pipeline.end_session, body.user_id, body.conversation_id, [body.conversation_id])
     logger.info("[VOICE] livekit session ended")

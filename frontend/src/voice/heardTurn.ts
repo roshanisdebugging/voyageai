@@ -2,7 +2,7 @@
  * What the voice strip shows: the last words heard and the action the reply took. Display only: it listens to the
  * same server messages MicButton does and never sends anything (tests/heardTurn.test.mjs).
  */
-import type { VoiceServerMessage } from './voiceSocket';
+import type { VoiceServerMessage } from './voiceMessages';
 
 export interface HeardTurn { turnId: string; text: string; action: string | null }
 

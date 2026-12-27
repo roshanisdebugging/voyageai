@@ -37,6 +37,7 @@ from routers.trip_export import build_trip_export_router
 from routers.trips import build_trips_router
 from routers.tts import build_tts_router
 from routers.user import build_user_router
+from routers.voice_text import build_voice_text_router
 from routers.ws_app import build_ws_app_router, broadcast_trip_update_to_clients
 from voice import debug_store as voice_debug_store
 
@@ -144,6 +145,8 @@ install_error_handlers(app, is_allowed_origin)
 app.include_router(build_token_router(get_current_user))
 # LiveKit: /internal/voice/* for the agent worker only (secret header; blocked at the proxies).
 app.include_router(livekit_brain_router)
+# Typed voice turns, for when the live mic can't be used: /api/voice/text/*.
+app.include_router(build_voice_text_router(get_current_user))
 
 # Paid plans (Razorpay Subscriptions): /api/billing/* and POST /api/webhooks/razorpay.
 app.include_router(build_billing_router(get_current_user))

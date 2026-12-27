@@ -1,7 +1,7 @@
 # LiveKit voice: setting up a machine
 
-The checklist to run the always-on LiveKit voice from a clean checkout. The push-to-talk voice (`/ws/voice`) needs
-only the backend and is not covered here. Details of how the agent works: `backend/livekit_voice/README.md`.
+The checklist to run the always-on LiveKit voice from a clean checkout. Without it users type
+instead, which needs only the backend. Details of how the agent works: `backend/livekit_voice/README.md`.
 
 ## 1. What you need first
 
@@ -40,8 +40,8 @@ npm install
 - [ ] `AGENT_INTERNAL_SECRET`: a new long random string per machine, e.g.
       `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Never reuse the laptop's on a server.
 - [ ] `LIVEKIT_VOICE_ALLOWED_USERS`: the user ids allowed to start a LiveKit session (empty = nobody).
-- [ ] `MIC_OPTION=livekit` in `backend/.env` to give the allowed users the LiveKit mic (unset or `normal` = everyone gets
-      the push-to-talk mic; restart uvicorn after changing it). See "The mic switch" below.
+- [ ] `MIC_OPTION=livekit` in `backend/.env` to give the allowed users the LiveKit mic (unset or `normal` = everyone
+      types; restart uvicorn after changing it). See "The mic switch" below.
 - [ ] `frontend/.env`: `VITE_VOICE_ENGINE` is no longer needed (used only with an older backend without
       `/api/voice/engine`).
 
@@ -49,7 +49,7 @@ npm install
 
 Tamil, Malayalam, Telugu, Kannada, Marathi, Gujarati, Punjabi and Odia are on by default, marked "beta" in the language
 selector. No native speaker has reviewed them (their strings are in `docs/lang_review/`). Only the LiveKit voice offers
-them; tap-to-talk doesn't.
+them; the text input doesn't.
 
 | Setting | Where | Unset | A list (`ta,ml`) | Empty (`NAME=`) |
 |---|---|---|---|---|
@@ -109,6 +109,7 @@ The agent does not reload itself: restart it (Ctrl+C, then `.\run_livekit_agent.
 |---|---|---|
 | `VOICE_DEBUG_WAV`, `STT_COMPARE`, `VOICE_LOG_TRANSCRIPTS` | may be `1` | unset (off) |
 | `VOICE_DEBUG_STORE`, `VOICE_DEBUG_DATABASE_URL`, `VOICE_DEBUG_AUDIO_DIR` | may be set (local DB) | unset |
+| `VOICE_TEXT_GLOBAL_PER_DAY` | default 2000 | what a day of typed turns may cost you |
 | `BARGE_IN` | may be `1` (with headphones) | unset (off) unless browser echo cancellation is verified |
 | `VOICE_STT_PER_MIN` | default 20 | default 20 (or lower) |
 | `AGENT_INTERNAL_SECRET` | its own | a new random value |
@@ -133,18 +134,20 @@ On a server also:
 
 Which mic a user gets, decided by the backend (`GET /api/voice/engine`, asked once after login):
 
-| `MIC_OPTION` | user in `LIVEKIT_VOICE_ALLOWED_USERS` | LiveKit configured (`LIVEKIT_URL`, `_API_KEY`, `_API_SECRET`, `AGENT_INTERNAL_SECRET`) | mic |
+| `MIC_OPTION` | user in `LIVEKIT_VOICE_ALLOWED_USERS` | LiveKit configured (`LIVEKIT_URL`, `_API_KEY`, `_API_SECRET`, `AGENT_INTERNAL_SECRET`) | the user gets |
 |---|---|---|---|
 | `livekit` | yes | yes | LiveKit |
-| `livekit` | no, or the list is empty | any | normal |
-| `livekit` | yes | something missing | normal |
-| `normal`, unset, anything else | any | any | normal (the token route refuses LiveKit too) |
+| `livekit` | no, or the list is empty | any | typing |
+| `livekit` | yes | something missing | typing |
+| `normal`, unset, anything else | any | any | typing (the token route refuses LiveKit too) |
 
 - Turn LiveKit off for everyone: `MIC_OPTION=normal` (or remove it), then restart uvicorn. Pages already open switch
-  at their next LiveKit start (the token is refused and they fall back to the normal mic).
+  at their next LiveKit start (the token is refused and they fall back to typing).
 - On the page the order is: the per-browser override `localStorage.setItem('cruiser_voice_engine', 'livekit')` (or
-  `'normal'`), then the backend's answer, then `VITE_VOICE_ENGINE` (only if the backend has no such route), then normal.
+  `'text'`), then the backend's answer, then `VITE_VOICE_ENGINE` (only if the backend has no such route), then text.
   The override cannot get around the backend: with `MIC_OPTION=normal` or a user not on the list, the token is refused
-  and the page falls back to the normal mic with "Live voice isn't available, using tap-to-talk."
-- `MIC_OPTION=livekit` needs the agent worker running; without it the page offers "Use tap-to-talk" after 10 s.
-- The normal mic is unchanged: `venv\Scripts\python -m scripts.check_ws_voice_unchanged` checks its files.
+  and the page falls back to typing with "Live voice isn't available. You can type instead."
+- `MIC_OPTION=livekit` needs the agent worker running; without it the page switches to typing after 10 s.
+- Typed turns (`/api/voice/text/*`) work whatever `MIC_OPTION` is. They have the same limits per user as spoken ones, plus
+  `VOICE_TEXT_GLOBAL_PER_DAY` (`backend/.env`, default 2000, 0 = none) a day over all users: past it everyone gets
+  "Voice is busy right now. Please try again later."

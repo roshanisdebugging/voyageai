@@ -2,7 +2,7 @@
  * useLiveKitVoice(enabled, inputs): the LiveKit engine's state for MicButton (phase, notice, "Heard:" line), and the
  * page context it sends to the agent ("voice_context"): screen, open trip (a hint the backend ownership-checks),
  * location (only when the browser has granted it), the place page on screen, the voice language.
- * With enabled=false it does nothing at all (no listeners, no download): the websocket mic is untouched.
+ * With enabled=false it does nothing at all (no listeners, no download): the text input doesn't need it.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isReviewShowing } from '../reviewState';
@@ -57,7 +57,7 @@ export function useLiveKitVoice(enabled: boolean, inputs: LiveInputs): LiveState
       const { inputs: i, granted: g } = latest.current;
       const allowed = g === true || (g === null && !!i.location);   // never asks for location itself
       return {
-        // On the wizard's review step "haan" means Proceed (as MicButton's /ws/voice start).
+        // On the wizard's review step "haan" means Proceed.
         screen: i.pathname === '/trips/new' && isReviewShowing() ? '/trips/new#review' : i.pathname,
         trip_id: i.tripId,
         location: allowed ? roundLocation(i.location) : null,

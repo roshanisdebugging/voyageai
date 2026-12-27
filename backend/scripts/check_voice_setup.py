@@ -144,7 +144,7 @@ def check_settings(values: dict) -> None:
     print(f"INFO privacy / barge-in switches on: {', '.join(on) if on else 'none'} "
           f"(on a server all of these must be off)")
     mic = "livekit" if (values.get("MIC_OPTION") or "").strip().lower() == "livekit" else "normal"
-    print(f"INFO MIC_OPTION: {mic}" + ("" if mic == "livekit" else " (everyone gets the push-to-talk mic; set "
+    print(f"INFO MIC_OPTION: {mic}" + ("" if mic == "livekit" else " (everyone types instead; set "
                                                                   "MIC_OPTION=livekit for the LiveKit mic)"))
     custom = bool((values.get("BACKEND_INTERNAL_URL") or "").strip())
     print(f"INFO BACKEND_INTERNAL_URL: {'set' if custom else 'default http://127.0.0.1:8000'}")

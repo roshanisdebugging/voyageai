@@ -1,5 +1,5 @@
 // LiveKit voice engine (src/voice/livekit/liveKitMessages.ts, voiceEngine.ts, micStatus.ts liveStatusFor):
-// the flag, the agent's messages -> /ws/voice's message types, the listening / thinking / speaking tracker.
+// the flag, the agent's messages -> voiceMessages.ts's message types, the listening / thinking / speaking tracker.
 // Run from frontend/: npm test
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,12 +17,12 @@ const { resolveVoiceEngine, VOICE_ENGINE, VOICE_ENGINE_KEY } = E;
 const { mapAgentMessage, PhaseTracker, roundLocation, contextMessage, sessionEndText, STUCK_MS } = M;
 
 // 1. The flag
-check('default is websocket', resolveVoiceEngine(undefined, null) === 'websocket');
+check('default is text', resolveVoiceEngine(undefined, null) === 'text');
 check('VITE_VOICE_ENGINE=livekit turns it on', resolveVoiceEngine('livekit', null) === 'livekit');
-check('the browser override wins (livekit over env websocket)', resolveVoiceEngine('websocket', 'livekit') === 'livekit');
-check('the browser override wins (websocket over env livekit)', resolveVoiceEngine('livekit', 'websocket') === 'websocket');
-check('unknown values mean websocket', resolveVoiceEngine('LiveKit', 'yes') === 'websocket' && resolveVoiceEngine(1, {}) === 'websocket');
-check('no window / env in node: websocket', VOICE_ENGINE === 'websocket');
+check('the browser override wins (livekit over env text)', resolveVoiceEngine('text', 'livekit') === 'livekit');
+check('the browser override wins (text over env livekit)', resolveVoiceEngine('livekit', 'text') === 'text');
+check('unknown values mean text', resolveVoiceEngine('LiveKit', 'yes') === 'text' && resolveVoiceEngine(1, {}) === 'text');
+check('no window / env in node: text', VOICE_ENGINE === 'text');
 check('override key name', VOICE_ENGINE_KEY === 'cruiser_voice_engine');
 
 // 2. transcript -> transcript (+ heard)
@@ -36,7 +36,7 @@ check('echo of the hint: no heard', tr({ text: 'x', echo: true }).every((e) => e
 check('empty text: no heard', tr({ text: '  ' }).every((e) => e.kind !== 'heard'));
 check('transcript on the wrong topic is ignored', mapAgentMessage('reply', { type: 'transcript', id: 'u', results: {} }).length === 0);
 
-// 3. reply_meta -> the same "reply" as /ws/voice (audio on the track)
+// 3. reply_meta -> a "reply" (audio on the track)
 const meta = { type: 'reply_meta', id: 'utt-002', reply_text: 'Jaipur ka plan khol diya.', action: 'open_trip',
   ui_actions: [{ type: 'open_trip', trip_id: 't1' }, { type: 'navigate', to: '/trip' }], note: 'Details badal sakti hain.',
   note_attribution: 'Google Maps', pending_confirmation: { id: 'p1', summary: 'Add ₹500 expense?', title: 'Add this expense?' },
@@ -67,7 +67,7 @@ check('brain error without a message gets a plain one', ev[0].msg.message === 'S
 
 // 5. voice_control
 ev = mapAgentMessage('voice_control', { type: 'confirm_result', pending_id: 'p1', ok: true, reply_text: 'Expense add ho gaya.', ui_actions: [{ type: 'refresh', what: 'expenses' }], request_id: 'r1' });
-check('confirm_result -> the same shape as /ws/voice', J(ev[0].msg) === J({ type: 'confirm_result', pending_id: 'p1', ok: true, reply_text: 'Expense add ho gaya.', ui_actions: [{ type: 'refresh', what: 'expenses' }] }), J(ev));
+check('confirm_result -> the voiceMessages.ts shape', J(ev[0].msg) === J({ type: 'confirm_result', pending_id: 'p1', ok: true, reply_text: 'Expense add ho gaya.', ui_actions: [{ type: 'refresh', what: 'expenses' }] }), J(ev));
 check('confirm_result: ok only when exactly true', mapAgentMessage('voice_control', { type: 'confirm_result', ok: 'yes' })[0].msg.ok === false);
 check('session_end -> session_end', J(mapAgentMessage('voice_control', { type: 'session_end', reason: 'idle' })) === J([{ kind: 'session_end', reason: 'idle' }]));
 check('session_end texts', sessionEndText('idle').includes('2 minutes') && sessionEndText('max_length').includes('10-minute') && sessionEndText('x') === 'The voice session ended.');
@@ -124,7 +124,7 @@ t.sweep(3000 + STUCK_MS + 1);
 check('a lost reply stops counting after STUCK_MS', t.phase() === 'listening');
 
 // 7. context
-check('roundLocation as /ws/voice start', J(roundLocation({ lat: 26.9239451, lng: 75.8267237, accuracy_m: 18.6 })) === J({ lat: 26.92395, lng: 75.82672, accuracy_m: 19 }));
+check('roundLocation: 5 decimals, whole metres', J(roundLocation({ lat: 26.9239451, lng: 75.8267237, accuracy_m: 18.6 })) === J({ lat: 26.92395, lng: 75.82672, accuracy_m: 19 }));
 check('roundLocation: missing / NaN -> null', roundLocation(null) === null && roundLocation({ lat: NaN, lng: 1, accuracy_m: 5 }) === null);
 const cm = JSON.parse(contextMessage({ screen: '/trip', trip_id: 't1', location: null, screen_place: null, voice_language: 'auto' }));
 check('voice_context message', cm.type === 'voice_context' && cm.trip_id === 't1' && cm.screen === '/trip' && cm.location === null);
@@ -135,11 +135,10 @@ check('voice_context is well under the agent\'s 2 KB cap', contextMessage({ scre
 check('live pill: connecting', S.liveStatusFor('connecting')?.text === 'Connecting...');
 check('live pill says the mic is on in every session state', ['listening', 'thinking', 'speaking', 'reconnecting'].every((p) => S.liveStatusFor(p)?.text.startsWith('Mic on')));
 check('live pill: idle shows nothing', S.liveStatusFor('idle') === null);
-check('push-to-talk pill unchanged', S.micStatusFor('recording', 24)?.text === 'Listening... 24s' && S.micStatusFor('waiting', 0)?.text === 'Thinking...');
 
 // Step 9, item 4: failure behaviour (the page rows)
 {
-  const { TtsFallback, TTS_NOTICE_TEXT, SESSION_END_INFO, AGENT_GONE_TEXT, AGENT_MISSING_TEXT, TAP_TO_TALK_LABEL } = M;
+  const { TtsFallback, TTS_NOTICE_TEXT, SESSION_END_INFO, AGENT_GONE_TEXT, AGENT_MISSING_TEXT } = M;
   // TTS down: each failed reply's text is shown; one notice after 2 in a row; never again in the session.
   const fb = new TtsFallback();
   const run = (id, text, audio, f = fb) => {
@@ -170,15 +169,14 @@ check('push-to-talk pill unchanged', S.micStatusFor('recording', 24)?.text === '
     check(`session_end ${reason}: its own text, an error`, t.startsWith('Mic turned off') && t !== sessionEndText('x') && !SESSION_END_INFO.has(reason), t);
   }
   check('idle / max_length stay info', SESSION_END_INFO.has('idle') && SESSION_END_INFO.has('max_length'));
-  check('agent gone without session_end (crash) text', AGENT_GONE_TEXT === 'Voice stopped. Tap to try again.');
-  check('agent not running: notice + "Use tap-to-talk"', AGENT_MISSING_TEXT.includes("isn't running") && TAP_TO_TALK_LABEL === 'Use tap-to-talk');
-  // "Use tap-to-talk": switches the engine for this page load (memory only) and tells MicButton (it remounts).
+  check('agent gone without session_end (crash) text', AGENT_GONE_TEXT === 'Voice stopped.');
+  check('agent not running: its text', AGENT_MISSING_TEXT.includes("isn't running"));
+  // The fallback switches the engine for this page load (memory only) and tells MicButton (it remounts).
   let calls = 0;
   const off = E.subscribeVoiceEngine(() => { calls++; });
   check('engine before: pending (null) until loadVoiceEngine answers (step 10)', E.currentVoiceEngine() === null);
-  E.switchToTapToTalk();
-  E.switchToTapToTalk();
-  check('after Use tap-to-talk: websocket, listeners told once', E.currentVoiceEngine() === 'websocket' && calls === 1, calls);
+  E.fallBackToText(AGENT_MISSING_TEXT);
+  check('after the fallback: text, listeners told once', E.currentVoiceEngine() === 'text' && calls === 1, calls);
   off();
 }
 

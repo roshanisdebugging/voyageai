@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import { ChevronDown, ChevronUp, MessageSquareText, PanelLeftClose } from 'lucide-react';
 import { useTrip } from '../../features/trip/TripContext';
 import { VoiceLanguageChip } from '../../voice/VoiceLanguageSelect';
 import { useVoiceAnchor } from '../../voice/useVoiceAnchor';
 import { setConfirmSlot } from '../../voice/voiceDock';
+import { currentVoiceEngine, subscribeVoiceEngine } from '../../voice/voiceEngine';
 import { GuideSlot } from './guideDock';
 
 interface Props {
@@ -34,6 +35,7 @@ const chipClass = 'shrink-0 !border-0 !bg-[var(--d-soft)] !shadow-none';
 /** Desktop: voice first (the orb), the typed Jarvis chat underneath when asked for. */
 export const AssistantPanel: React.FC<Props> = ({ fill, open, onClose, chatOpen, onToggleChat, micSlotRef }) => {
   const { currentTrip } = useTrip();
+  const typing = useSyncExternalStore(subscribeVoiceEngine, currentVoiceEngine) === 'text';   // no live mic: the orb opens a text input
   const visible = fill || open;
   const showChat = chatOpen;
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
@@ -71,10 +73,10 @@ export const AssistantPanel: React.FC<Props> = ({ fill, open, onClose, chatOpen,
 
           <div className={showChat ? 'min-w-0 flex-1' : 'flex shrink-0 flex-col items-center gap-2'}>
             <h2 className={showChat ? 'text-sm font-extrabold leading-snug text-[var(--color-text-primary)]' : 'max-w-[18rem] text-balance text-[22px] font-extrabold leading-7 text-[var(--color-text-primary)]'}>
-              Speak in Hindi, Bengali or English
+              {typing ? 'Type' : 'Speak'} in Hindi, Bengali or English
             </h2>
             <p className={`text-xs leading-4 text-[var(--color-text-secondary)] ${showChat ? 'mt-0.5' : 'max-w-[18rem]'}`}>
-              Spoken replies aren't listed in the chat.
+              {typing ? "These replies aren't listed in the chat." : "Spoken replies aren't listed in the chat."}
             </p>
             {!showChat && <VoiceLanguageChip className={`mt-1 !min-h-9 !px-4 ${chipClass}`} />}
           </div>
@@ -82,7 +84,7 @@ export const AssistantPanel: React.FC<Props> = ({ fill, open, onClose, chatOpen,
 
           {!showChat && (
             <div data-voice-examples className="mt-8 w-full max-w-[19rem] shrink-0">
-              <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">Try saying</p>
+              <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">{typing ? 'Try typing' : 'Try saying'}</p>
               <ul className="space-y-2">
                 {examples((currentTrip?.totalDays ?? 0) >= 2, Boolean(currentTrip)).map((e) => (
                   <li key={e.lang} lang={e.lang} className="text-sm leading-6 text-[var(--color-text-primary)]">
